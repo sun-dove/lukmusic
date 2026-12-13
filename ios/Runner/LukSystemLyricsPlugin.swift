@@ -66,6 +66,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var retiring = Set<String>()
   private var dismissed = false
   private var cardLyrics = false
+  private var playback: LukLyricsActivity.Playback?
   private var snapshot: LukWidgetSnapshot?
   private var timer: Timer?
   private var message: String?
@@ -125,10 +126,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "ready":
       if let client = args["owner"] as? String, client != authority {
-        authority = client; timeline = LukLyricsTimeline(); cardLyrics = false
+        authority = client; timeline = LukLyricsTimeline(); cardLyrics = false; playback = nil
       }
       ready = true
       Task { @MainActor [weak self] in
+        LukWidgetPlayback.currentTrackID = { [weak self] in self?.playback?.trackID }
         LukWidgetPlayback.command = { [weak self] action in
           guard let self, self.ready else { throw LukPlaybackError.unavailable }
           let accepted: Bool = await withCheckedContinuation { continuation in
@@ -147,6 +149,13 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard args["owner"] as? String == authority,
             timeline.update(args, now: ProcessInfo.processInfo.systemUptime) else { result(false); return }
       cardLyrics = args["cardLyrics"] as? Bool ?? (previousKey == timeline.key && cardLyrics)
+      if args["showTransport"] as? Bool == true && !timeline.key.isEmpty {
+        playback = LukLyricsActivity.Playback(playing: timeline.playing, position: timeline.position,
+          duration: timeline.duration, speed: timeline.speed, now: Date(),
+          previous: previousKey == timeline.key ? playback : nil)
+      } else {
+        playback = nil
+      }
       let home = LukWidgetSnapshot(title: timeline.title, artist: timeline.artist, playing: timeline.playing)
       if snapshot != home {
         snapshot = home
@@ -287,8 +296,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func currentContent(at timestamp: Date) -> ActivityContent<LukLyricsActivity.ContentState> {
     let now = ProcessInfo.processInfo.systemUptime
-    let row = timeline.display(at: now)
-    let next = timeline.nextLine(at: now)
+    let row = timeline.activityDisplay(at: now)
+    let deadline = timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) }
     // ActivityKit 动态数据有容量上限；歌词时间轴本身保留全部行。
     func visible(_ text: String) -> String {
       guard text.utf8.count > 380 else { return text }
@@ -302,12 +311,16 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
     let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
       line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
-      cardLyrics: cardLyrics, nextLine: next.map { visible($0.line) })
-    return ActivityContent(state: state, staleDate: next.map { timestamp.addingTimeInterval($0.delay) })
+      cardLyrics: cardLyrics, playback: playback)
+    return ActivityContent(state: state, staleDate: deadline)
   }
 
   private func publish(force: Bool = false) {
     guard let current = activity, !timeline.key.isEmpty else { return }
+    if timeline.takeSampleRequest(at: ProcessInfo.processInfo.systemUptime) {
+      channel.invokeMethod("sample", arguments: ["key": timeline.key])
+      return
+    }
     let timestamp = Date()
     let content = currentContent(at: timestamp)
     let reported = current.content

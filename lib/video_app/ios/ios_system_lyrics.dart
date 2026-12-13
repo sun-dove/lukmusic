@@ -134,6 +134,23 @@ class IosSystemLyrics extends ChangeNotifier {
       await _state(data);
       return true;
     }
+    if (call.method == 'sample') {
+      final song = ref.read(playerProvider).currentSong;
+      if (!lockActive ||
+          song == null ||
+          data['key'] != lyricsOffsetSongKey(song)) {
+        return false;
+      }
+      final clock = _clock;
+      if (clock is IkPlaybackClockController) await clock.sampleNow();
+      if (_closed ||
+          !lockActive ||
+          ref.read(playerProvider).currentSong != song) {
+        return false;
+      }
+      await _sync(force: false);
+      return true;
+    }
     if (call.method != 'command') return false;
     if (data['action'] == 'open') {
       openPlayer?.call();
@@ -384,11 +401,20 @@ class IosSystemLyrics extends ChangeNotifier {
         !tick.pendingSeek &&
         (tick.status == IkPlaybackClockStatus.waitingMedia ||
             tick.status == IkPlaybackClockStatus.unavailable);
+    // 系统歌词等播放器报出新位置再换句。锁屏时旧样本的外推可能跨过句首。
+    final measured = _card != null && matching;
+    final expired =
+        measured &&
+        tick.status == IkPlaybackClockStatus.sampled &&
+        clock!.elapsed - tick.observedAt >=
+            IkPlaybackClockSnapshot.extrapolationLimit;
+    if (expired) _lastTick = null;
     final position = matching
-        ? tick.positionAt(clock!.elapsed)
+        ? tick.positionAt(measured ? tick.observedAt : clock!.elapsed)
         : player.position;
     final running =
         player.isPlaying &&
+        !expired &&
         !player.isTransitioning &&
         player.error == null &&
         (clock == null ||
@@ -433,6 +459,8 @@ class IosSystemLyrics extends ChangeNotifier {
     double seconds(Duration duration) => duration.inMicroseconds / 1000000;
     final revision = ++_revision;
     final appearance = _appearance;
+    final mixing =
+        _card != null && ref.read(iosPlaybackMixProvider)?.enabled == true;
     final packet = <String, Object?>{
       'owner': _owner,
       'revision': revision,
@@ -454,9 +482,11 @@ class IosSystemLyrics extends ChangeNotifier {
       'statusText': status,
       'discontinuity': force,
       if (resend) 'forcePublish': true,
-      if (_card != null)
-        'cardLyrics':
-            line != null && ref.read(iosPlaybackMixProvider)?.enabled != true,
+      if (_card != null) ...{
+        'cardLyrics': line != null && !mixing,
+        'showTransport': mixing,
+        'measuredLyrics': clock != null,
+      },
       if (appearance != null &&
           (resend || !identical(appearance, _sentAppearance)))
         'style': appearance,
@@ -599,6 +629,7 @@ class IosSystemLyricsControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final lyrics = ref.watch(iosSystemLyricsProvider);
+    final mix = ref.watch(iosPlaybackMixProvider);
     final hasSong = ref.watch(
       playerProvider.select((s) => s.currentSong != null),
     );
@@ -623,6 +654,13 @@ class IosSystemLyricsControls extends ConsumerWidget {
                 ? lyrics.setDesktopEnabled
                 : null,
           ),
+          if (mix != null && mix.enabled == true)
+            TextButton(
+              onPressed: mix.busy ? null : () => mix.setEnabled(false),
+              child: const Text('使用系统锁屏播放器（关闭同时播放）'),
+            ),
+          if (mix?.issue != null)
+            Semantics(liveRegion: true, child: Text(mix!.issue!)),
           if (lyrics.message.isNotEmpty)
             Padding(
               padding: const EdgeInsets.all(16),

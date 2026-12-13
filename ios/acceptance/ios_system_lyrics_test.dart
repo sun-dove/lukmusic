@@ -36,6 +36,24 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
         const PlayerState(currentSong: _song, duration: Duration(minutes: 5)),
       );
   int pauses = 0;
+  int toggles = 0;
+  final skips = <String>[];
+
+  @override
+  Future<void> skipToPrevious() async => skips.add('previous');
+  @override
+  Future<void> skipToNext() async => skips.add('next');
+  @override
+  Future<void> previousQueueEntry() => skipToPrevious();
+  @override
+  Future<void> nextQueueEntry() => skipToNext();
+
+  @override
+  Future<void> togglePlay() async {
+    toggles++;
+    state = state.copyWith(isPlaying: !state.isPlaying);
+  }
+
   void switchTo(Song song) =>
       state = PlayerState(currentSong: song, isPlaying: true);
   void restore(Song song, Duration position) =>
@@ -64,11 +82,12 @@ class _Clock implements IkPlaybackClockSource {
 
   void sample(
     int seconds, {
+    int milliseconds = 0,
     bool notify = true,
     Song song = _second,
     IkPlaybackClockStatus status = IkPlaybackClockStatus.sampled,
   }) {
-    elapsed = Duration(seconds: seconds);
+    elapsed = Duration(seconds: seconds, milliseconds: milliseconds);
     snapshot = IkPlaybackClockSnapshot(
       songKey: lyricsOffsetSongKey(song),
       mediaGeneration: 2,
@@ -263,7 +282,7 @@ void main() {
     expect(calls, isNot(contains('ready')));
   });
 
-  test('同时播放时单独的歌词条显示当前句，切换系统混音立即同步并保留播放卡数据', () async {
+  test('同时播放时显示带控制的歌词卡，切换系统混音立即同步并保留播放卡数据', () async {
     var system = true;
     final mix = IosPlaybackMix(
       readPreference: () => true,
@@ -274,18 +293,92 @@ void main() {
     await mix.restore();
     await beginSong(withCard: true, mix: mix);
     expect(packets.last['cardLyrics'], isFalse);
+    expect(packets.last['showTransport'], isTrue);
+    expect(packets.last['duration'], 300.0);
+    expect(packets.last['position'], 2.0);
+    expect(packets.last['measuredLyrics'], isTrue);
     expect(card.last, ('local:two', '新歌首句'));
     calls.clear();
     packets.clear();
     await mix.setEnabled(false);
     await Future<void>.delayed(Duration.zero);
     expect(packets.single['cardLyrics'], isTrue);
+    expect(packets.single['showTransport'], isFalse);
     await mix.setEnabled(true);
     await Future<void>.delayed(Duration.zero);
     expect(packets.last['cardLyrics'], isFalse);
+    expect(packets.last['showTransport'], isTrue);
     expect(packets, hasLength(2));
     expect(calls, isNot(contains('startLock')));
     expect(player.pauses, 0);
+  });
+
+  test('锁屏的暂停、续播和前后曲走原播放器，旧歌曲的通道命令失效', () async {
+    await beginSong(withCard: true);
+    expect(
+      await incoming('command', {'action': 'toggle', 'key': 'local:one'}),
+      isFalse,
+    );
+    expect(player.toggles, 0);
+    expect(
+      await incoming('command', {'action': 'toggle', 'key': 'local:two'}),
+      isTrue,
+    );
+    expect(player.toggles, 1);
+    expect(packets.last['speed'], 0.0);
+    expect(
+      await incoming('command', {'action': 'toggle', 'key': 'local:two'}),
+      isTrue,
+    );
+    expect(player.toggles, 2);
+    expect(packets.last['speed'], 1.0);
+    for (final action in ['previous', 'next']) {
+      expect(
+        await incoming('command', {'action': action, 'key': 'local:two'}),
+        isTrue,
+      );
+    }
+    expect(player.skips, ['previous', 'next']);
+  });
+
+  test('锁屏缺少新读数时保留5.9秒首句，收到6秒样本才换句', () async {
+    await beginSong(withCard: true);
+    clock.sample(5, milliseconds: 900);
+    clock.elapsed = const Duration(milliseconds: 6300);
+    await incoming('sample', {'key': 'local:two'});
+    expect(card.last, ('local:two', '新歌首句'));
+    expect(packets.last['position'], 5.9);
+    expect(packets.last['speed'], 0.0);
+    clock.sample(6);
+    await Future<void>.delayed(Duration.zero);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(packets.last['position'], 6.0);
+    expect(packets.last['speed'], 1.0);
+  });
+
+  test('活动到期只向播放器取样，缓冲、回拖和跨句后锁屏与岛同步', () async {
+    final service = await beginSong(withCard: true);
+    packets.clear();
+    calls.clear();
+    clock.sample(3, notify: false, status: IkPlaybackClockStatus.buffering);
+    expect(await incoming('sample', {'key': 'local:one'}), isFalse);
+    expect(packets, isEmpty);
+    expect(await incoming('sample', {'key': 'local:two'}), isTrue);
+    expect(packets.last['position'], 3.0);
+    expect(packets.last['speed'], 0.0);
+    expect(card.last, ('local:two', '新歌首句'));
+    clock.sample(8, notify: false);
+    await incoming('sample', {'key': 'local:two'});
+    expect(card.last, ('local:two', '新歌尾句'));
+    clock.sample(2, notify: false, status: IkPlaybackClockStatus.paused);
+    await incoming('sample', {'key': 'local:two'});
+    expect(card.last, ('local:two', '新歌首句'));
+    expect(packets.last['position'], 2.0);
+    expect(packets.last['speed'], 0.0);
+    expect(calls, isNot(contains('ready')));
+    expect(calls, isNot(contains('startLock')));
+    await service.setDesktopEnabled(false);
+    expect(await incoming('sample', {'key': 'local:two'}), isFalse);
   });
 
   test('完整歌词同步被拒后，同一首歌下次同步重发', () async {
@@ -557,6 +650,63 @@ void main() {
       preferences.dispose();
       await box.close();
     }
+  });
+
+  testWidgets('小屏大字可直接切换到系统锁屏播放器，保存失败仍可重试', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var system = true;
+    var stored = true;
+    var refused = true;
+    final mix = IosPlaybackMix(
+      readPreference: () => stored,
+      save: (value) async {
+        if (refused) throw StateError('未保存');
+        stored = value;
+      },
+      configure: (value) async => system = value,
+      readSystem: () async => system,
+    );
+    await mix.restore();
+    container.dispose();
+    clock.sample(2, notify: false);
+    player = _Player()..switchTo(_second);
+    container = makeContainer(withCard: true, mix: mix);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(1.8)),
+            child: Scaffold(
+              body: SingleChildScrollView(child: IosSystemLyricsControls()),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final control = find.text('使用系统锁屏播放器（关闭同时播放）');
+    expect(control.hitTestable(), findsOneWidget);
+    expect(find.byType(SwitchListTile), findsOneWidget);
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('未能保存'), findsOneWidget);
+    expect((system, stored), (true, true));
+    refused = false;
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    expect((system, stored), (false, false));
+    expect(control, findsNothing);
+    expect(find.textContaining('未能保存'), findsNothing);
+    expect(packets.last['showTransport'], isFalse);
+    expect(packets.last['cardLyrics'], isTrue);
+    expect(status['lockActive'], isTrue);
+    expect(player.pauses, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('仅保留桌面歌词开关，开启失败保留可重试操作并显示系统原因', (tester) async {

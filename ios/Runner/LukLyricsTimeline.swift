@@ -79,9 +79,11 @@ struct LukLyricsTimeline {
   private(set) var duration = 0.0
   private(set) var speed = 0.0
   private(set) var playing = false
+  private(set) var measuredLyrics = false
   private(set) var style = LukLyricsStyle()
   private(set) var position = 0.0
   private(set) var observedAt = 0.0
+  private var sampleRequested = false
   private var offset = 0.0
   private var statusText = "暂无歌词"
   private var lines: [LukLyricLine] = []
@@ -104,9 +106,11 @@ struct LukLyricsTimeline {
     duration = max(0, values["duration"] as? Double ?? 0)
     speed = max(0, values["speed"] as? Double ?? 0)
     playing = values["playing"] as? Bool ?? (speed > 0)
+    measuredLyrics = values["measuredLyrics"] as? Bool ?? false
     if let appearance = values["style"] as? [String: Any] { style = LukLyricsStyle(appearance) }
     offset = values["offset"] as? Double ?? 0
     observedAt = now
+    sampleRequested = false
     return true
   }
 
@@ -124,21 +128,44 @@ struct LukLyricsTimeline {
     return low
   }
 
+  private func lyricTime(_ position: Double) -> Double {
+    let time = max(0, position + offset)
+    // Flutter 的时间戳是整数微秒，浮点加减在恰好换句时可能少一个尾数。
+    return measuredLyrics ? (time * 1_000_000).rounded() / 1_000_000 : time
+  }
+
   func nextLine(at now: Double) -> (line: String, delay: TimeInterval)? {
     guard speed > 0 else { return nil }
     let position = seconds(at: now)
-    let next = firstIndex(after: max(0, position + offset))
+    let next = firstIndex(after: lyricTime(position))
     guard next < lines.count else { return nil }
     let start = lines[next].time - offset
     let delay = (start - position) / speed
     guard delay.isFinite, delay > 0, duration <= 0 || start <= duration else { return nil }
-    // 同一时间戳的多条歌词，按播放器实际选中的最后一条预送。
+    // 同一时间戳的多条歌词以最后一条为准。
     let index = firstIndex(after: lines[next].time) - 1
     return (lines[index].text, delay)
   }
 
+  func activityDisplay(at now: Double) -> LukLyricsDisplay {
+    // 真实媒体时钟按句发来位置，禁止定时器在缓冲或回拖期间自行推进歌词。
+    display(at: measuredLyrics ? observedAt : now)
+  }
+
+  func activityDeadline(at now: Double) -> Double? {
+    let anchor = measuredLyrics ? observedAt : now
+    return nextLine(at: anchor).map { anchor + $0.delay }
+  }
+
+  mutating func takeSampleRequest(at now: Double) -> Bool {
+    // 过期通知和定时器可能同时到达，每次播放器同步只补采一次。
+    guard measuredLyrics, !sampleRequested, let due = activityDeadline(at: now), now >= due else { return false }
+    sampleRequested = true
+    return true
+  }
+
   func display(at now: Double) -> LukLyricsDisplay {
-    let time = max(0, seconds(at: now) + offset)
+    let time = lyricTime(seconds(at: now))
     let low = firstIndex(after: time)
     guard low > 0 else {
       return LukLyricsDisplay(line: lines.isEmpty ? statusText : "前奏", detail: lines.first?.text ?? "", highlightedLength: nil)

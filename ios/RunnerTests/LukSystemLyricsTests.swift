@@ -26,12 +26,13 @@ final class LukSystemLyricsTests: XCTestCase {
   func testLockScreenLineMatchesPlayerAndLegacyActivity() throws {
     let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)
+    XCTAssertNil(content.playback)
     XCTAssertEqual(content.lockScreenText, "当前句")
     content.cardLyrics = true
-    XCTAssertEqual(content.lockScreenText, "译文")
+    XCTAssertEqual(content.lockScreenText, "当前句")
     XCTAssertEqual(content.line, "当前句")
     content.detail = "下一句"
-    XCTAssertEqual(content.lockScreenText, "下一句")
+    XCTAssertEqual(content.lockScreenText, "当前句")
     content.cardLyrics = false
     XCTAssertEqual(content.lockScreenText, "当前句")
     content.cardLyrics = true
@@ -39,18 +40,114 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(content.lockScreenText, "当前句")
   }
 
-  func testLiveActivityUsesNextTimedLineWhenTheUpdateIsLate() throws {
+  func testStaleActivityDoesNotSkipAheadOfPlayback() throws {
     let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)
     XCTAssertEqual(content.visibleLine(isStale: true), "当前句")
     content.cardLyrics = true
     content.nextLine = "下一句"
     XCTAssertEqual(content.visibleLine(isStale: false), "当前句")
-    XCTAssertEqual(content.visibleLine(isStale: false, lockScreen: true), "译文")
-    XCTAssertEqual(content.visibleLine(isStale: true), "下一句")
-    XCTAssertEqual(content.visibleLine(isStale: true, lockScreen: true), "下一句")
+    XCTAssertEqual(content.visibleLine(isStale: false, lockScreen: true), "当前句")
+    XCTAssertEqual(content.visibleLine(isStale: true), "当前句")
+    XCTAssertEqual(content.visibleLine(isStale: true, lockScreen: true), "当前句")
     content.playing = false
     XCTAssertEqual(content.visibleLine(isStale: true), "当前句")
+  }
+
+  func testActivityWaitsForMeasuredPositionAcrossBufferingSeekAndOffset() {
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["revision": 1, "key": "同曲", "position": 3.0,
+      "speed": 1.0, "measuredLyrics": true, "lines": [
+        ["time": 2.0, "text": "首句"], ["time": 8.0, "text": "第二句"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    XCTAssertEqual(timeline.activityDisplay(at: 110).line, "首句")
+    packet.removeValue(forKey: "lines")
+    packet["revision"] = 2; packet["position"] = 7.95; packet["speed"] = 0.0
+    XCTAssertTrue(timeline.update(packet, now: 110))
+    XCTAssertEqual(timeline.activityDisplay(at: 120).line, "首句")
+    packet["revision"] = 3; packet["position"] = 8.25; packet["offset"] = -0.25
+    XCTAssertTrue(timeline.update(packet, now: 120))
+    XCTAssertEqual(timeline.activityDisplay(at: 120).line, "第二句")
+    packet["revision"] = 4; packet["position"] = 3.0; packet["speed"] = 2.0
+    XCTAssertTrue(timeline.update(packet, now: 121))
+    XCTAssertEqual(timeline.activityDisplay(at: 129).line, "首句")
+    packet["revision"] = 5; packet.removeValue(forKey: "measuredLyrics")
+    XCTAssertTrue(timeline.update(packet, now: 130))
+    XCTAssertEqual(timeline.activityDisplay(at: 133).line, "第二句")
+  }
+
+  func testMeasuredLineAndDeadlineUseTheSameMicrosecondAsThePlayer() throws {
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["revision": 1, "key": "同曲", "position": 2.299999,
+      "speed": 1.0, "offset": -0.5, "measuredLyrics": true, "lines": [
+        ["time": 1.0, "text": "首句"], ["time": 1.8, "text": "第二句"], ["time": 4.0, "text": "末句"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    XCTAssertEqual(timeline.activityDisplay(at: 100).line, "首句")
+    packet["revision"] = 2; packet["position"] = 2.3
+    XCTAssertTrue(timeline.update(packet, now: 101))
+    XCTAssertEqual(timeline.activityDisplay(at: 101).line, "第二句")
+    XCTAssertEqual(try XCTUnwrap(timeline.nextLine(at: 101)).delay, 2.2, accuracy: 0.000001)
+  }
+
+  func testTimerCannotExtendTheStaleLineWhileWaitingForThePlayer() throws {
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["revision": 1, "key": "同曲", "position": 3.0,
+      "speed": 1.0, "measuredLyrics": true, "lines": [
+        ["time": 2.0, "text": "首句"], ["time": 8.0, "text": "第二句"], ["time": 12.0, "text": "末句"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    for now in [100.0, 104.9, 105.1, 110.0] {
+      XCTAssertEqual(timeline.activityDisplay(at: now).line, "首句")
+      XCTAssertEqual(try XCTUnwrap(timeline.activityDeadline(at: now)), 105, accuracy: 0.000001)
+    }
+    XCTAssertFalse(timeline.takeSampleRequest(at: 104.999))
+    XCTAssertTrue(timeline.takeSampleRequest(at: 105))
+    XCTAssertFalse(timeline.takeSampleRequest(at: 105.01))
+    XCTAssertFalse(timeline.takeSampleRequest(at: 110))
+    packet["revision"] = 2; packet["position"] = 8.0
+    XCTAssertTrue(timeline.update(packet, now: 111))
+    XCTAssertEqual(timeline.activityDisplay(at: 111).line, "第二句")
+    XCTAssertTrue(timeline.takeSampleRequest(at: 115))
+    packet["revision"] = 3; packet["speed"] = 0.0
+    XCTAssertTrue(timeline.update(packet, now: 116))
+    XCTAssertNil(timeline.activityDeadline(at: 118))
+    XCTAssertFalse(timeline.takeSampleRequest(at: 120))
+    packet["revision"] = 4; packet["speed"] = 1.0; packet.removeValue(forKey: "measuredLyrics")
+    XCTAssertTrue(timeline.update(packet, now: 120))
+    XCTAssertNil(timeline.activityDeadline(at: 125))
+    XCTAssertFalse(timeline.takeSampleRequest(at: 125))
+  }
+
+  func testMixedPlaybackProgressAndTransportDoNotShiftLyrics() throws {
+    let now = Date(timeIntervalSince1970: 100)
+    let first = LukLyricsActivity.Playback(playing: true, position: 8, duration: 40, speed: 2, now: now)
+    let range = try XCTUnwrap(first.interval)
+    XCTAssertNotNil(first.trackID)
+    XCTAssertEqual(range.lowerBound, now.addingTimeInterval(-4))
+    XCTAssertEqual(range.upperBound, now.addingTimeInterval(16))
+    let next = LukLyricsActivity.Playback(playing: true, position: 10.02, duration: 40, speed: 2,
+                                          now: now.addingTimeInterval(1), previous: first)
+    XCTAssertEqual(next, first)
+    let seek = LukLyricsActivity.Playback(playing: true, position: 2, duration: 40, speed: 2,
+                                          now: now.addingTimeInterval(1), previous: first)
+    XCTAssertNotEqual(seek, first)
+    XCTAssertEqual(seek.trackID, first.trackID)
+    let paused = LukLyricsActivity.Playback(playing: false, position: 10, duration: 40, speed: 0, now: now)
+    XCTAssertNil(paused.interval)
+    XCTAssertEqual(paused.progress, 0.25)
+    XCTAssertFalse(paused.playing)
+    let buffering = LukLyricsActivity.Playback(playing: true, position: 10, duration: 40, speed: 0, now: now)
+    XCTAssertTrue(buffering.playing)
+    XCTAssertNil(buffering.interval)
+    XCTAssertEqual(buffering.progress, paused.progress)
+    let unknown = LukLyricsActivity.Playback(playing: true, position: 3, duration: 0, speed: 1, now: now)
+    XCTAssertNotEqual(unknown.trackID, first.trackID)
+    XCTAssertNil(unknown.interval)
+    XCTAssertNil(unknown.progress)
+    var content = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "首句", detail: "下一句", playing: true)
+    content.playback = first
+    XCTAssertEqual(content.lockScreenText, "首句")
+    let data = try JSONEncoder().encode(content)
+    XCTAssertEqual(try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: data), content)
   }
 
   func testNextLineDeadlineFollowsTheMediaClock() throws {
@@ -123,25 +220,12 @@ final class LukSystemLyricsTests: XCTestCase {
                                  now: now.addingTimeInterval(5)))
   }
 
-  func testCompactIslandUsesBothSidesWithoutSplittingGraphemes() {
-    let short = LukLyricsActivity.ContentState.compactParts("无所谓")
-    XCTAssertNil(short.leading)
-    XCTAssertEqual(short.trailing, "无所谓")
-    let example = LukLyricsActivity.ContentState.compactParts("于是我学着欣赏平凡")
-    XCTAssertEqual(example.leading, "于是我学着")
-    XCTAssertEqual(example.trailing, "欣赏平凡")
-    for line in ["没必要的 吵吵 嚷嚷 夸张 只为能", "听我说👩‍👩‍👧‍👦再见e\u{301}了你", "one two three four"] {
+  func testCompactIslandKeepsWholeLineOnTheRight() {
+    for line in ["无所谓", "于是我学着欣赏平凡", "没必要的 吵吵 嚷嚷 夸张 只为能", "听我说👩‍👩‍👧‍👦再见e\u{301}了你", "one two three four"] {
       let parts = LukLyricsActivity.ContentState.compactParts(line)
-      let left = parts.leading ?? ""
-      XCTAssertFalse(left.isEmpty)
-      XCTAssertFalse(parts.trailing.isEmpty)
-      XCTAssertEqual(Array(left + parts.trailing).filter { !$0.isWhitespace }, Array(line).filter { !$0.isWhitespace })
-      XCTAssertTrue(line.hasPrefix(left))
-      XCTAssertTrue(line.hasSuffix(parts.trailing))
+      XCTAssertNil(parts.leading)
+      XCTAssertEqual(parts.trailing, line)
     }
-    let sentence = LukLyricsActivity.ContentState.compactParts("我浪费 我自愿啊")
-    XCTAssertEqual(sentence.leading, "我浪费")
-    XCTAssertEqual(sentence.trailing, "我自愿啊")
   }
 
   func testNativeTimelineAcrossAppsAndSeek() {
