@@ -115,13 +115,31 @@ struct LukLyricsTimeline {
     return duration > 0 ? min(time, duration) : time
   }
 
-  func display(at now: Double) -> LukLyricsDisplay {
-    let time = max(0, seconds(at: now) + offset)
+  private func firstIndex(after time: Double) -> Int {
     var low = 0, high = lines.count
     while low < high {
       let middle = (low + high) / 2
       if lines[middle].time <= time { low = middle + 1 } else { high = middle }
     }
+    return low
+  }
+
+  func nextLine(at now: Double) -> (line: String, delay: TimeInterval)? {
+    guard speed > 0 else { return nil }
+    let position = seconds(at: now)
+    let next = firstIndex(after: max(0, position + offset))
+    guard next < lines.count else { return nil }
+    let start = lines[next].time - offset
+    let delay = (start - position) / speed
+    guard delay.isFinite, delay > 0, duration <= 0 || start <= duration else { return nil }
+    // 同一时间戳的多条歌词，按播放器实际选中的最后一条预送。
+    let index = firstIndex(after: lines[next].time) - 1
+    return (lines[index].text, delay)
+  }
+
+  func display(at now: Double) -> LukLyricsDisplay {
+    let time = max(0, seconds(at: now) + offset)
+    let low = firstIndex(after: time)
     guard low > 0 else {
       return LukLyricsDisplay(line: lines.isEmpty ? statusText : "前奏", detail: lines.first?.text ?? "", highlightedLength: nil)
     }

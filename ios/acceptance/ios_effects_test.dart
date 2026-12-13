@@ -515,11 +515,14 @@ void main() {
     await mix.restore();
     await _openSettings(tester, box, mix: mix);
     final toggle = find.byKey(const ValueKey('ios-concurrent-playback'));
+    final hint = find.text('关闭后可在锁屏显示系统播放器和歌词');
+    expect(hint, findsNothing);
     expect(
       find.text(IkWorkspaceStrings.allowConcurrentPlayback),
       findsOneWidget,
     );
     await _tap(tester, toggle);
+    expect(hint, findsOneWidget);
     expect(
       (tester.widget<Switch>(toggle).value, stored, system),
       (true, true, true),
@@ -531,6 +534,12 @@ void main() {
       (true, true, true),
     );
     expect(find.textContaining('未能保存'), findsOneWidget);
+    expect(hint, findsNothing);
+    refuse = false;
+    await _tap(tester, toggle);
+    expect(hint, findsNothing);
+    expect(find.textContaining('未能保存'), findsNothing);
+    expect((stored, system), (false, false));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -539,6 +548,30 @@ void main() {
     (name: '普通屏', size: const Size(393, 852), scale: 1.0),
     (name: '短屏大字', size: const Size(320, 568), scale: 1.8),
   ]) {
+    testWidgets('iPhone ${scene.name} 同时播放时可看到锁屏播放器说明', (tester) async {
+      final mix = IosPlaybackMix(
+        readPreference: () => true,
+        save: (_) async {},
+        configure: (_) async {},
+        readSystem: () async => true,
+      );
+      await mix.restore();
+      await _openSettings(
+        tester,
+        box,
+        mix: mix,
+        size: scene.size,
+        textScale: scene.scale,
+      );
+      final hint = find.text('关闭后可在锁屏显示系统播放器和歌词');
+      expect(hint, findsOneWidget);
+      await tester.ensureVisible(hint);
+      await tester.pumpAndSettle();
+      expect(hint.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('iOS ${scene.name} 音质、淡入和睡眠五项独立保存并在重开后恢复', (tester) async {
       final runtime = await _openSettings(
         tester,

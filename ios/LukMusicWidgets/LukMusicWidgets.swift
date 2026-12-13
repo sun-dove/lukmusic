@@ -60,22 +60,33 @@ private struct LukPlayerWidget: Widget {
 }
 
 private struct LukLockLyrics: Widget {
+  private func compactText(_ text: String) -> some View {
+    Text(text).font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.8)
+  }
+
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      Label(context.state.lockScreenText, systemImage: context.state.playing ? "waveform" : "pause.fill")
+      Label(context.state.visibleLine(isStale: context.isStale, lockScreen: true),
+            systemImage: context.state.playing ? "waveform" : "pause.fill")
         .font(.subheadline).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal).padding(.vertical, 10)
         .widgetURL(URL(string: "lukmusic://player"))
     } dynamicIsland: { context in
-      DynamicIsland {
+      let line = context.state.visibleLine(isStale: context.isStale)
+      let parts = LukLyricsActivity.ContentState.compactParts(line)
+      return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) { Image(systemName: "music.note") }
         DynamicIslandExpandedRegion(.center) { Text(context.state.title).font(.caption).lineLimit(1) }
-        DynamicIslandExpandedRegion(.bottom) { Text(context.state.line).lineLimit(2) }
+        DynamicIslandExpandedRegion(.bottom) { Text(line).lineLimit(3).minimumScaleFactor(0.85) }
       } compactLeading: {
-        Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+        if let left = parts.leading {
+          compactText(left)
+        } else {
+          Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+        }
       } compactTrailing: {
-        Text(context.state.line).lineLimit(1).font(.caption2)
+        compactText(parts.trailing)
       } minimal: {
         Image(systemName: "music.note")
       }.widgetURL(URL(string: "lukmusic://player"))

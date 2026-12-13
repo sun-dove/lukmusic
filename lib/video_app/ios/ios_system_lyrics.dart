@@ -15,6 +15,7 @@ import '../ik/ik_playback_clock.dart';
 import '../ik/ik_player_lyrics_style.dart';
 import '../ik/ik_windows_preview.dart';
 import '../ik/mobile/ik_mobile_lyric_fonts.dart';
+import 'ios_playback_mix.dart';
 
 final iosNowPlayingLyricProvider = Provider<void Function(String, String?)?>(
   (ref) => null,
@@ -31,6 +32,12 @@ class IosSystemLyrics extends ChangeNotifier {
     _desktopWanted = _card != null && settings?.get(_desktopKey) != false;
     channel.setMethodCallHandler(_incoming);
     _ready = _initialize();
+    if (_card != null) {
+      ref.listen(
+        iosPlaybackMixProvider.select((mix) => mix?.enabled),
+        (_, _) => unawaited(_sync(force: true)),
+      );
+    }
     ref.listen(playerProvider, (_, next) {
       final previous = _player;
       _player = next;
@@ -235,7 +242,15 @@ class IosSystemLyrics extends ChangeNotifier {
     _clock = ref.read(ikMobilePlaybackClockProvider);
     _clockIdentity = null;
     _lastTick = null;
+    var previousSample = _clock?.snapshot.observedAt;
     _clockSubscription = _clock?.snapshots.listen((tick) {
+      // 回主屏未必收到解锁通知。采样恢复时只补发一次，平时仍按句更新。
+      final interrupted =
+          lockActive &&
+          _refreshing == null &&
+          previousSample != null &&
+          tick.observedAt - previousSample! >= const Duration(seconds: 3);
+      previousSample = tick.observedAt;
       final identity = (
         tick.songKey,
         tick.mediaGeneration,
@@ -248,6 +263,7 @@ class IosSystemLyrics extends ChangeNotifier {
       final change = identity != _clockIdentity;
       final now = _elapsed.elapsed;
       if (!change &&
+          !interrupted &&
           _lastTick != null &&
           now - _lastTick! < const Duration(seconds: 1)) {
         if (_card != null) unawaited(_sync(force: false, cardOnly: true));
@@ -255,7 +271,7 @@ class IosSystemLyrics extends ChangeNotifier {
       }
       _clockIdentity = identity;
       _lastTick = now;
-      unawaited(_sync(force: change));
+      unawaited(_sync(force: change || interrupted, resend: interrupted));
     });
     if (_card == null && Hive.isBoxOpen('settings')) {
       final box = Hive.box('settings');
@@ -438,7 +454,9 @@ class IosSystemLyrics extends ChangeNotifier {
       'statusText': status,
       'discontinuity': force,
       if (resend) 'forcePublish': true,
-      if (_card != null) 'cardLyrics': line != null,
+      if (_card != null)
+        'cardLyrics':
+            line != null && ref.read(iosPlaybackMixProvider)?.enabled != true,
       if (appearance != null &&
           (resend || !identical(appearance, _sentAppearance)))
         'style': appearance,

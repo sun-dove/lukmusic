@@ -834,7 +834,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     value: iosMix.enabled!,
                     onChanged: iosMix.busy ? null : iosMix.setEnabled,
                   ),
-            description: iosMix.issue,
+            description:
+                iosMix.issue ??
+                (iosMix.enabled == true ? '关闭后可在锁屏显示系统播放器和歌词' : null),
           ),
         if (widget.mobileSection && PlatformUtils.isAndroid)
           _row(

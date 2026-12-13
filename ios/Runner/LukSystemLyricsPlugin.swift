@@ -8,12 +8,31 @@ struct LukLyricsPublication {
   private(set) var committed: Content?
   private var pending: Content?
   private var generation = 0
+  private var deadline: Date?
+  private var retryAfter: Date?
 
   mutating func request(_ next: Content, force: Bool = false) -> Int? {
     guard force || next != (pending ?? committed) else { return nil }
     generation += 1
     pending = next
     return generation
+  }
+
+  mutating func request(_ next: Content, staleDate: Date?, reported: Content, reportedDate: Date?,
+                        now: Date, force: Bool = false) -> Int? {
+    // 定位或变速可能只改变换句时间。忽略普通采样抖动，避免每次计时都更新活动。
+    func deadlineChanged(from previous: Date?) -> Bool {
+      guard let previous, let staleDate else { return previous != staleDate }
+      return abs(staleDate.timeIntervalSince(previous)) > 0.35 || (previous <= now && staleDate > now)
+    }
+    let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
+    let retry = !changed && now >= (retryAfter ?? .distantFuture)
+      && (reported != next || deadlineChanged(from: reportedDate))
+    guard changed || retry || (force && pending == nil) else { return nil }
+    deadline = staleDate
+    // update 返回后系统可能仍保留旧句。每次只补发一次，并且只补当前句。
+    retryAfter = retry ? nil : now.addingTimeInterval(2)
+    return request(next, force: true)
   }
 
   mutating func finish(_ ticket: Int) {
@@ -26,6 +45,13 @@ struct LukLyricsPublication {
     generation += 1
     pending = nil
     committed = content
+    deadline = nil
+    retryAfter = nil
+  }
+
+  mutating func restore(_ content: Content, staleDate: Date?) {
+    reset(content)
+    deadline = staleDate
   }
 }
 
@@ -57,6 +83,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     super.init()
     NotificationCenter.default.addObserver(self, selector: #selector(unlocked(_:)),
       name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
+      name: UIApplication.didEnterBackgroundNotification, object: nil)
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -109,7 +137,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           if !accepted { throw LukPlaybackError.noTrack }
         }
       }
-      restoreActivity(reconnect: true)
+      restoreActivity()
       result(state)
     case "state":
       restoreActivity()
@@ -161,9 +189,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           guard UIApplication.shared.applicationState == .active else {
             result(failure("foreground", "请在 LukMusic 前台开启桌面歌词")); return
           }
-          let content = currentContent()
           let new = try Activity.request(attributes: LukLyricsActivity(session: UUID()),
-            content: ActivityContent(state: content, staleDate: nil), pushType: nil)
+            content: currentContent(at: Date()), pushType: nil)
           observe(new); notify()
         } else {
           publish(force: true)
@@ -181,18 +208,26 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func unlocked(_ notification: Notification) {
     guard ready else { return }
-    restoreActivity(reconnect: true)
-    publish(force: true)
+    restoreActivity()
+    publish()
     channel.invokeMethod("refresh", arguments: [:])
   }
 
-  private func restoreActivity(reconnect: Bool = false) {
-    if activity?.activityState == .dismissed { dismissed = true }
-    let available = Activity<LukLyricsActivity>.activities.filter {
-      !retiring.contains($0.id) && ($0.activityState == .active || $0.activityState == .stale)
+  @objc private func enteredBackground(_ notification: Notification) {
+    guard ready, activity != nil else { return }
+    publish(force: true)
+  }
+
+  private func restoreActivity() {
+    func usable(_ item: Activity<LukLyricsActivity>) -> Bool {
+      !retiring.contains(item.id) && (item.activityState == .active || item.activityState == .stale)
     }
-    if let existing = available.first(where: { $0.id == activity?.id }) ?? available.first {
-      if reconnect || existing.id != activity?.id || observation == nil { observe(existing) }
+    if activity?.activityState == .dismissed { dismissed = true }
+    // 解锁时系统的活动列表可能暂时为空。保留有效句柄及其进行中的更新。
+    if let current = activity, usable(current) {
+      if observation == nil { observe(current) }
+    } else if let existing = Activity<LukLyricsActivity>.activities.first(where: usable) {
+      observe(existing)
     } else if activity != nil {
       detachActivity()
     }
@@ -201,7 +236,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func observe(_ current: Activity<LukLyricsActivity>) {
     publication?.cancel(); publication = nil
-    updates.reset(current.content.state)
+    updates.restore(current.content.state, staleDate: current.content.staleDate)
     dismissed = false
     activity = current
     observation?.cancel()
@@ -212,7 +247,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           self.dismissed = status == .dismissed
           self.detachActivity(); self.notify(); return
         }
-        if status == .stale { self.publish(force: true) }
+        if status == .stale { self.publish() }
       }
     }
     schedule()
@@ -250,8 +285,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     timer = ticker; RunLoop.main.add(ticker, forMode: .common)
   }
 
-  private func currentContent() -> LukLyricsActivity.ContentState {
-    let row = timeline.display(at: ProcessInfo.processInfo.systemUptime)
+  private func currentContent(at timestamp: Date) -> ActivityContent<LukLyricsActivity.ContentState> {
+    let now = ProcessInfo.processInfo.systemUptime
+    let row = timeline.display(at: now)
+    let next = timeline.nextLine(at: now)
     // ActivityKit 动态数据有容量上限；歌词时间轴本身保留全部行。
     func visible(_ text: String) -> String {
       guard text.utf8.count > 380 else { return text }
@@ -263,20 +300,22 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       return result + "…"
     }
-    return .init(title: visible(timeline.title), artist: visible(timeline.artist),
-                 line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
-                 cardLyrics: cardLyrics)
+    let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
+      line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
+      cardLyrics: cardLyrics, nextLine: next.map { visible($0.line) })
+    return ActivityContent(state: state, staleDate: next.map { timestamp.addingTimeInterval($0.delay) })
   }
 
   private func publish(force: Bool = false) {
     guard let current = activity, !timeline.key.isEmpty else { return }
-    let next = currentContent()
-    guard let ticket = updates.request(next, force: force) else { return }
-    publication?.cancel()
     let timestamp = Date()
+    let content = currentContent(at: timestamp)
+    let reported = current.content
+    guard let ticket = updates.request(content.state, staleDate: content.staleDate,
+      reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force) else { return }
+    publication?.cancel()
     publication = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.activity?.id == current.id else { return }
-      let content = ActivityContent(state: next, staleDate: nil)
       if #available(iOS 17.2, *) {
         await current.update(content, timestamp: timestamp)
       } else {

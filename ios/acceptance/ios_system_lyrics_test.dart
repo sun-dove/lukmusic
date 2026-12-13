@@ -13,6 +13,7 @@ import 'package:mconnect/models/song.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
+import 'package:mconnect/video_app/ios/ios_playback_mix.dart';
 import 'package:mconnect/video_app/ios/ios_system_lyrics.dart';
 
 const _chan = IosSystemLyrics.channel;
@@ -145,9 +146,13 @@ void main() {
     if (Hive.isBoxOpen('settings')) await Hive.box('settings').close();
   });
 
-  ProviderContainer makeContainer({bool withCard = false}) {
+  ProviderContainer makeContainer({
+    bool withCard = false,
+    IosPlaybackMix? mix,
+  }) {
     return ProviderContainer(
       overrides: [
+        if (mix != null) iosPlaybackMixProvider.overrideWith((ref) => mix),
         if (withCard)
           iosNowPlayingLyricProvider.overrideWithValue(
             (key, line) => card.add((key, line)),
@@ -198,11 +203,14 @@ void main() {
     return data == null ? null : codec.decodeEnvelope(data);
   }
 
-  Future<IosSystemLyrics> beginSong({bool withCard = false}) async {
+  Future<IosSystemLyrics> beginSong({
+    bool withCard = false,
+    IosPlaybackMix? mix,
+  }) async {
     if (withCard) {
       container.dispose();
       player = _Player();
-      container = makeContainer(withCard: true);
+      container = makeContainer(withCard: true, mix: mix);
     }
     final service = container.read(iosSystemLyricsProvider);
     await service.refresh();
@@ -234,6 +242,50 @@ void main() {
     expect(packets.last['speed'], 1.0);
     expect(packets.last['lines'], hasLength(2));
     expect(packets.last['forcePublish'], true);
+  });
+
+  test('主屏采样中断后无解锁通知，第一帧补发一次完整时间轴', () async {
+    await beginSong(withCard: true);
+    clock.sample(2);
+    await Future<void>.delayed(Duration.zero);
+    calls.clear();
+    packets.clear();
+    clock.sample(8);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.single['position'], 8.0);
+    expect(packets.single['forcePublish'], isTrue);
+    expect(packets.single['lines'], hasLength(2));
+    expect(card.last, ('local:two', '新歌尾句'));
+    clock.sample(9);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.where((p) => p['forcePublish'] == true), hasLength(1));
+    expect(calls, isNot(contains('startLock')));
+    expect(calls, isNot(contains('ready')));
+  });
+
+  test('同时播放时单独的歌词条显示当前句，切换系统混音立即同步并保留播放卡数据', () async {
+    var system = true;
+    final mix = IosPlaybackMix(
+      readPreference: () => true,
+      save: (_) async {},
+      configure: (value) async => system = value,
+      readSystem: () async => system,
+    );
+    await mix.restore();
+    await beginSong(withCard: true, mix: mix);
+    expect(packets.last['cardLyrics'], isFalse);
+    expect(card.last, ('local:two', '新歌首句'));
+    calls.clear();
+    packets.clear();
+    await mix.setEnabled(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.single['cardLyrics'], isTrue);
+    await mix.setEnabled(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.last['cardLyrics'], isFalse);
+    expect(packets, hasLength(2));
+    expect(calls, isNot(contains('startLock')));
+    expect(player.pauses, 0);
   });
 
   test('完整歌词同步被拒后，同一首歌下次同步重发', () async {
