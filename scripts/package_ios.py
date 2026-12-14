@@ -132,6 +132,23 @@ record = {
     },
     'ipa': ipa.name, 'sha256': hashlib.sha256(ipa.read_bytes()).hexdigest(),
 }
+if os.environ.get('IOS_PRODUCT_XCODE_VERSION'):
+    acceptance_path = Path(os.environ['IOS_ACCEPTANCE_REPORT'])
+    acceptance = json.loads(acceptance_path.read_text(encoding='utf-8'))
+    record['toolchains'] = {
+        'acceptance': acceptance['toolchain'],
+        'product': {
+            'runner': os.environ['IOS_PRODUCT_RUNNER'],
+            'xcode': os.environ['IOS_PRODUCT_XCODE_VERSION'],
+            'iphoneosSDK': os.environ['IOS_PRODUCT_IOS_SDK'],
+        },
+    }
+    record['validation']['acceptanceEvidence'] = {
+        'sourceCommit': acceptance['sourceCommit'],
+        'profile': acceptance['profile'],
+        'acceptanceSha256': hashlib.sha256(acceptance_path.read_bytes()).hexdigest(),
+        'reportSha256': acceptance['reports'],
+    }
 if product_only:
     record['validation']['nativeSandboxScope'] = {
         'suite': 'RunnerTests/LxSandboxTests', 'passed': 9, 'failed': 0, 'skipped': 0,

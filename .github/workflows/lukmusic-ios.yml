@@ -53,6 +53,7 @@ on:
       - 'assets/**'
       - 'scripts/verify_ios_runtime.py'
       - 'scripts/package_ios.py'
+      - 'scripts/ios_product_acceptance.py'
       - 'scripts/prepare_ios_audio.py'
       - 'scripts/prepare_ios_codec_probes.py'
       - 'scripts/prepare_ios_silence_probe.py'
@@ -378,24 +379,18 @@ jobs:
           python3 scripts/verify_ios_runtime.py --gate network --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Network.log" --network-report "$RUNNER_TEMP/LukMusic-Network.json" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
 
-      - name: 构建 iPhone arm64 自用安装包
-        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
-        env:
-          IOS_EFFECTS_PROOF_SHA256: ${{ steps.audio_evidence.outputs.proof_sha256 }}
+      - name: 导出经核验的发行验收报告
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
         run: |
-          set -o pipefail
-          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
-          args=(--profile "$IOS_ACCEPTANCE_PROFILE")
-          if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then args+=(--effects-dir "$RUNNER_TEMP/lukmusic-product-effects"); fi
-          python3 scripts/package_ios.py "${args[@]}" --verify-extensions
+          python3 scripts/ios_product_acceptance.py create --profile "$IOS_ACCEPTANCE_PROFILE" --output "$RUNNER_TEMP/LukMusic-iPhone-acceptance"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
+        if: ${{ success() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
         with:
-          name: LukMusic-iPhone-unsigned
+          name: LukMusic-iPhone-acceptance
           if-no-files-found: error
-          retention-days: 14
-          path: build/lukmusic-ios/*
+          retention-days: 7
+          path: ${{ runner.temp }}/LukMusic-iPhone-acceptance/*
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -414,6 +409,118 @@ jobs:
             ${{ runner.temp }}/LukMusic-Network.json
             ${{ runner.temp }}/LukMusic-ProductBuild.log
             ${{ runner.temp }}/LukMusic-Sandbox.xcresult
+
+  ios-product-xcode27:
+    needs: ios
+    if: >-
+      needs.ios.result == 'success' &&
+      !inputs.skip-package &&
+      !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only &&
+      !inputs.pcm-codec-only && !inputs.pcm-silence-only
+    permissions:
+      contents: read
+      actions: read
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IOS_BUILD_DEFINES: ios/lukmusic-defines.json
+      IOS_PRODUCT_EFFECTS_RUN: ${{ inputs.product-effects-run }}
+      IOS_ACCEPTANCE_PROFILE: ${{ inputs.offline-sources && 'product-offline' || inputs.product-only && 'product-only' || 'full' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.product-effects-run && '0' || '1' }}
+
+      - name: 核对 Xcode 27.2 设备工具链
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift_version="$(xcrun swiftc --version)"
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          [[ "$(xcodebuild -version | sed -n '1s/^Xcode //p')" == '27.2' ]]
+          [[ "$swift_version" == *'Swift version 6.4'* ]]
+          [[ "$sdk_version" == '27.2' ]]
+          {
+            echo 'IOS_PRODUCT_RUNNER=xcode-27'
+            echo 'IOS_PRODUCT_XCODE_VERSION=27.2'
+            echo "IOS_PRODUCT_IOS_SDK=$sdk_version"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: LukMusic-iPhone-acceptance
+          path: ${{ runner.temp }}/LukMusic-iPhone-acceptance
+
+      - name: 核对同一提交的完整模拟器验收报告
+        run: |
+          python3 scripts/ios_product_acceptance.py verify \
+            --directory "$RUNNER_TEMP/LukMusic-iPhone-acceptance" \
+            --expected-head "$GITHUB_SHA" --profile "$IOS_ACCEPTANCE_PROFILE"
+          echo "IOS_ACCEPTANCE_REPORT=$RUNNER_TEMP/LukMusic-iPhone-acceptance/acceptance.json" >> "$GITHUB_ENV"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+
+      - name: 解析固定的 Flutter 依赖
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          python3 - <<'PY'
+          import json, os
+          version = json.load(open('lukmusic-version.json', encoding='utf-8'))
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write(f"LUKMUSIC_VERSION={version['version']}\nLUKMUSIC_BUILD={version['build']}\n")
+          PY
+
+      - name: 核实已通过的独立音效运行
+        id: audio_evidence
+        if: ${{ inputs.product-effects-run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ios_product_effects.py --run-id "$IOS_PRODUCT_EFFECTS_RUN" \
+            --output "$RUNNER_TEMP/lukmusic-product-effects"
+          echo "IOS_BUILD_DEFINES=$RUNNER_TEMP/lukmusic-product-effects/dart-defines.json" >> "$GITHUB_ENV"
+
+      - name: 准备固定版本的产品音效插件
+        if: ${{ inputs.product-effects-run != '' }}
+        run: |
+          cp pubspec.lock "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          python3 scripts/prepare_ios_effects.py
+          flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("发行构建须保持 just_audio 0.9.46") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio"; abort("音效插件准备修改了其他锁定依赖") unless a == b' "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+
+      - name: 构建含 Dynamic Island 限宽适配的 iPhone arm64 产品
+        env:
+          IOS_EFFECTS_PROOF_SHA256: ${{ steps.audio_evidence.outputs.proof_sha256 }}
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart \
+            --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" \
+            --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
+          args=(--profile "$IOS_ACCEPTANCE_PROFILE" --verify-extensions)
+          if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then args+=(--effects-dir "$RUNNER_TEMP/lukmusic-product-effects"); fi
+          python3 scripts/package_ios.py "${args[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LukMusic-iPhone-unsigned
+          if-no-files-found: error
+          retention-days: 14
+          path: build/lukmusic-ios/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LukMusic-iPhone-xcode27-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+          path: ${{ runner.temp }}/LukMusic-ProductBuild.log
 
   effects:
     if: ${{ inputs.effects-only && !inputs.product-effects-run }}
