@@ -323,7 +323,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: IkPlaybackProgress(
-              clock: clock,
+              clock: _DelayedDisplayClock(clock),
               songKey: _key,
               fallback: _ms(60000),
               duration: _ms(276000),
@@ -342,7 +342,8 @@ void main() {
       backend.complete(60000);
       await tester.pump();
       await tester.pump();
-      expect(slider().value, 60000);
+      expect(clock.snapshot.position, _ms(60000));
+      expect(slider().value, 60001);
       Future<void> sample(
         int ms, {
         bool completed = false,
@@ -366,7 +367,8 @@ void main() {
       await sample(192500);
       final ios = platform == AppPlatform.ios;
       expect(clock.snapshot.pendingSeek, !ios);
-      expect(slider().value, ios ? 192500 : 192000);
+      if (ios) expect(clock.snapshot.position, _ms(192500));
+      expect(slider().value, ios ? 192501 : 192000);
       slider().onChanged!(192000);
       backend.complete(60000, completed: true);
       await tester.pump();
@@ -382,7 +384,8 @@ void main() {
       backend.complete(2000);
       await tester.pump();
       await tester.pump();
-      expect(slider().value, 2000);
+      expect(clock.snapshot.position, _ms(2000));
+      expect(slider().value, 2001);
       expect(clock.snapshot.pendingSeek, isFalse);
       await tester.pumpWidget(const SizedBox());
       await clock.dispose();
@@ -433,6 +436,19 @@ void main() {
     await stream.cancel();
     await clock.dispose();
   });
+}
+
+// 保留各平台实际的定位确认逻辑，将显示端读数固定在采样后 1 毫秒。
+class _DelayedDisplayClock implements IkPlaybackClockSource {
+  _DelayedDisplayClock(this.source);
+  final IkPlaybackClockSource source;
+
+  @override
+  IkPlaybackClockSnapshot get snapshot => source.snapshot;
+  @override
+  Stream<IkPlaybackClockSnapshot> get snapshots => source.snapshots;
+  @override
+  Duration get elapsed => snapshot.observedAt + _ms(1);
 }
 
 class _Clock implements IkPlaybackClockSource {
