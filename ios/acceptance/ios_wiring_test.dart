@@ -11,14 +11,18 @@ import 'package:mconnect/features/local_music/data/local_music_repository.dart';
 import 'package:mconnect/features/player/data/playback_keep_alive_service.dart';
 import 'package:mconnect/features/player/data/playback_notification_service.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
+import 'package:mconnect/l10n/ik_source_recovery_strings.dart';
 import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
+import 'package:mconnect/platform/base/music_platform.dart';
 import 'package:mconnect/video_app/built_in/catalog_coordinator.dart';
 import 'package:mconnect/video_app/built_in/catalog_player.dart';
 import 'package:mconnect/video_app/ios/ios_local_music_picker.dart';
+import 'package:mconnect/video_app/lx_source/lx_source.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
 import 'package:mconnect/video_app/multi_source/source_collection.dart';
+import 'package:mconnect/video_app/multi_source/source_coordinator.dart';
 import 'package:path/path.dart' as p;
 
 // 正式接线门：检查等待、取消和持久化契约；真实解码与系统文件授权另做真机验收。
@@ -45,6 +49,188 @@ void main() {
     artists: [],
     duration: Duration(minutes: 4),
   );
+
+  const online = Song(
+    id: 'online',
+    platform: PlatformType.qq,
+    name: '在线歌曲',
+    artists: [],
+    duration: Duration(seconds: 276),
+  );
+  const early = Duration(seconds: 60);
+  Future<_PlaybackHarness> startOnline({
+    bool autoSwitch = true,
+    bool recovery = true,
+  }) async {
+    final harness = _PlaybackHarness(online: true);
+    addTearDown(harness.close);
+    harness.player.enableAutomaticSourcePlayback();
+    if (recovery) harness.player.enableIncompleteMediaRecovery();
+    harness.settings.value = SourceCollection(
+      autoSwitch: autoSwitch,
+      sourceFirst: true,
+      entries: [
+        for (final id in ['first', 'backup'])
+          SourceEntry(
+            id,
+            LxSourceConfig(
+              name: id,
+              enabled: true,
+              origin: Uri.parse('https://example.invalid/$id'),
+              version: '1',
+              script: '',
+              sha256: '',
+              sources: const {
+                'tx': ['128k'],
+              },
+            ),
+          ),
+      ],
+    );
+    final request = harness.player.playPlaylist([online, second]);
+    harness.catalog.pending.single.complete();
+    await request;
+    expect(harness.state.error, isNull);
+    expect(harness.audio.urls.single, endsWith('/first'));
+    return harness;
+  }
+
+  test('在线音源在 60/276 秒提前结束时切换同曲候选并续播', () async {
+    final harness = await startOnline();
+    harness.audio.completeAt(early);
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(2));
+    expect(harness.audio.urls.last, endsWith('/backup'));
+    expect(harness.audio.position, early);
+    expect(harness.state.currentSong, online);
+    expect(harness.state.currentIndex, 0);
+    expect(harness.state.isPlaying, isTrue);
+    expect(harness.state.error, isNull);
+  });
+
+  test('在线音源旧入口沿用原完成事件处理', () async {
+    final harness = await startOnline(recovery: false);
+    harness.audio.completeAt(early);
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(1));
+    expect(harness.state.currentSong, online);
+    expect(harness.state.error, isNull);
+  });
+
+  for (final autoSwitch in [false, true]) {
+    test('在线音源自动切换${autoSwitch ? '开启' : '关闭'}，按设置尝试候选，耗尽后停止并提示', () async {
+      final harness = await startOnline(autoSwitch: autoSwitch);
+      final sources = ['first', if (autoSwitch) 'backup', 'official'];
+      for (final id in sources) {
+        expect(harness.audio.urls.last, endsWith('/$id'));
+        harness.audio.completeAt(early);
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(harness.audio.urls, hasLength(sources.length));
+      expect(harness.state.currentSong, online);
+      expect(harness.state.isPlaying, isFalse);
+      expect(harness.state.error, IkSourceRecoveryStrings.songUnavailable);
+      expect(harness.catalog.pending, hasLength(1));
+    });
+  }
+
+  test('在线音源暂停时收到提前结束，用户继续后才换源', () async {
+    final harness = await startOnline();
+    await harness.player.pause();
+    harness.audio.completeAt(early);
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(1));
+    expect(harness.state.isPlaying, isFalse);
+    await harness.player.togglePlay();
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls.last, endsWith('/backup'));
+    expect(harness.state.isPlaying, isTrue);
+  });
+
+  test('在线音源正常曲尾按原队列切歌', () async {
+    final harness = await startOnline();
+    harness.audio.completeAt(const Duration(seconds: 274));
+    expect(harness.catalog.pending, hasLength(2));
+    harness.catalog.pending.last.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(2));
+    expect(harness.state.currentSong, second);
+    expect(harness.state.currentIndex, 1);
+  });
+
+  test('在线音源定位中的迟到完成事件遇到就绪读数应作废', () async {
+    final harness = await startOnline();
+    final seek = harness.audio.nextSeek = Completer<void>();
+    const target = Duration(seconds: 194);
+    final pending = harness.player.seek(target);
+    harness.audio.completeAt(early);
+    harness.audio.position = target;
+    harness.audio._emit(ProcessingState.ready);
+    seek.complete();
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(1));
+    expect(harness.audio.position, target);
+    expect(harness.state.isPlaying, isTrue);
+    expect(harness.catalog.pending, hasLength(1));
+  });
+
+  test('在线音源定位已返回，随后的提前结束保留原续播位置', () async {
+    final harness = await startOnline();
+    const target = Duration(milliseconds: 194424);
+    await harness.player.seek(target);
+    harness.audio.completeAt(early);
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls.last, endsWith('/backup'));
+    expect(harness.audio.position, target);
+    expect(harness.state.position, target);
+  });
+
+  test('在线音源连续回拖，上一代定位完成事件不能误判新位置', () async {
+    final harness = await startOnline();
+    final seek = harness.audio.nextSeek = Completer<void>();
+    final firstSeek = harness.player.seek(const Duration(seconds: 188));
+    harness.audio.completeAt(early);
+    const latest = Duration(seconds: 28);
+    await harness.player.seek(latest);
+    seek.complete();
+    await firstSeek;
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(1));
+    expect(harness.audio.position, latest);
+    expect(harness.state.currentSong, online);
+  });
+
+  test('在线音源定位至曲尾却提前结束时以实际落点判定，换源后恢复目标', () async {
+    final harness = await startOnline();
+    final seek = harness.audio.nextSeek = Completer<void>();
+    const target = Duration(seconds: 275);
+    final pending = harness.player.seek(target);
+    harness.audio.completeAt(early);
+    seek.complete();
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls.last, endsWith('/backup'));
+    expect(harness.audio.position, target);
+    expect(harness.state.currentIndex, 0);
+    expect(harness.catalog.pending, hasLength(1));
+  });
+
+  test('在线音源定位期间手动切歌，旧完成和定位回执无法触发换源', () async {
+    final harness = await startOnline();
+    final seek = harness.audio.nextSeek = Completer<void>();
+    final pending = harness.player.seek(const Duration(seconds: 155));
+    harness.audio.completeAt(early);
+    final switchSong = harness.player.nextQueueEntry();
+    harness.catalog.pending.last.complete();
+    await switchSong;
+    seek.complete();
+    await pending;
+    await Future<void>.delayed(Duration.zero);
+    expect(harness.audio.urls, hasLength(2));
+    expect(harness.state.currentSong, second);
+    expect(harness.state.currentIndex, 1);
+  });
 
   test('目录准备完成前不创建音频后端，完成后起播并更新通知', () async {
     final harness = _PlaybackHarness();
@@ -364,9 +550,10 @@ class _Catalog implements IkSourceCatalogCoordinator {
 }
 
 class _PlaybackHarness {
-  _PlaybackHarness({bool legacy = false}) {
+  _PlaybackHarness({bool legacy = false, bool online = false}) {
     final router = PreparedSourceRouter(
-      platformResolver: (_) => throw StateError('本地播放不应请求网络平台'),
+      platformResolver: (_) =>
+          online ? _OnlinePlatform() : throw StateError('本地播放不应请求网络平台'),
       fixedQuality: (_) => AudioLevel.low,
     );
     player = legacy
@@ -380,7 +567,14 @@ class _PlaybackHarness {
             catalogCoordinator: catalog,
             settings: settings,
             router: router,
-            resolve: (_, _, _) async => throw StateError('本地播放不应请求音源'),
+            quickSourceRecovery: online,
+            preservePlaybackOnSettingsChange: online,
+            resolve: (_, candidate, _) async => online
+                ? ResolvedSource(
+                    candidate,
+                    Uri.parse('https://example.invalid/${candidate.id}'),
+                  )
+                : throw StateError('本地播放不应请求音源'),
             audioControllerFactory: () {
               created++;
               return audio;
@@ -421,9 +615,16 @@ class _PlaybackHarness {
   }
 }
 
+class _OnlinePlatform extends Fake implements MusicPlatform {
+  @override
+  PlatformType get platformType => PlatformType.qq;
+}
+
 class _Audio implements PlayerAudioController {
   final urls = <String>[];
   final _states = StreamController<AudioPlaybackState>.broadcast(sync: true);
+  final _positions = StreamController<Duration>.broadcast(sync: true);
+  Completer<void>? nextSeek;
   @override
   bool playing = false;
   @override
@@ -431,7 +632,7 @@ class _Audio implements PlayerAudioController {
   @override
   double volume = 1;
   @override
-  Stream<Duration> get positionStream => const Stream.empty();
+  Stream<Duration> get positionStream => _positions.stream;
   @override
   Stream<Duration?> get durationStream => const Stream.empty();
   @override
@@ -439,9 +640,17 @@ class _Audio implements PlayerAudioController {
 
   void _emit(ProcessingState state) =>
       _states.add(AudioPlaybackState(playing: playing, processingState: state));
+
+  void completeAt(Duration at) {
+    position = at;
+    _positions.add(position);
+    _emit(ProcessingState.completed);
+  }
+
   @override
   Future<void> setUrl(String url) async {
     urls.add(url);
+    position = Duration.zero;
     _emit(ProcessingState.ready);
   }
 
@@ -464,7 +673,13 @@ class _Audio implements PlayerAudioController {
   }
 
   @override
-  Future<void> seek(Duration value) async => position = value;
+  Future<void> seek(Duration value) async {
+    final pending = nextSeek;
+    nextSeek = null;
+    position = value;
+    if (pending != null) await pending.future;
+  }
+
   @override
   Future<void> setVolume(double value) async => volume = value;
   @override
@@ -475,6 +690,7 @@ class _Audio implements PlayerAudioController {
   @override
   Future<void> dispose() async {
     if (!_states.isClosed) await _states.close();
+    if (!_positions.isClosed) await _positions.close();
   }
 }
 

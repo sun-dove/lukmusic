@@ -381,6 +381,20 @@ void main() {
     expect(await incoming('sample', {'key': 'local:two'}), isFalse);
   });
 
+  test('播放器提前完成时系统卡收起歌词，混音卡停止计时并显示播放按钮', () async {
+    await beginSong(withCard: true);
+    clock.sample(60, status: IkPlaybackClockStatus.completed);
+    await Future<void>.delayed(Duration.zero);
+    expect(card.last, ('local:two', null));
+    expect(packets.last['position'], 60.0);
+    expect(packets.last['speed'], 0.0);
+    expect(packets.last['playing'], isFalse);
+    clock.sample(61);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.last['playing'], isTrue);
+    expect(packets.last['speed'], 1.0);
+  });
+
   test('完整歌词同步被拒后，同一首歌下次同步重发', () async {
     rejectLyrics = true;
     await beginSong();

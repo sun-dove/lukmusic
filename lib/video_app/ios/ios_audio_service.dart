@@ -305,7 +305,11 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
         player?.processingState == just_audio.ProcessingState.loading) {
       _clearNowPlayingLyric();
     }
-    final playing = hasSong && error == null && player?.playing == true;
+    final playing =
+        hasSong &&
+        error == null &&
+        player?.playing == true &&
+        player?.processingState != just_audio.ProcessingState.completed;
     final position = player?.position ?? _position;
     _publishedPosition = position;
     playbackState.add(

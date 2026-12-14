@@ -126,6 +126,8 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
   bool _pausePending = false;
   bool _seekCommandPending = false;
   bool _sawSeeking = false;
+  bool _acceptSettledSeek = false;
+  Duration? _seekCandidate;
   int _pauseSequence = 0;
   int _observationGeneration = 0;
   Duration? _seekTarget;
@@ -139,6 +141,8 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
 
   @override
   Duration get elapsed => _monotonicNow?.call() ?? _stopwatch.elapsed;
+
+  void enableSettledSeekReadings() => _acceptSettledSeek = true;
 
   IkPlaybackClockBinding attach(IkPlaybackClockBackend? backend) {
     final owner = Object();
@@ -159,6 +163,7 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
     _pausePending = false;
     _seekCommandPending = false;
     _sawSeeking = false;
+    _seekCandidate = null;
     _seekTarget = null;
     _stopTimer();
     _publish(
@@ -207,6 +212,23 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
     return _isCurrent?.call() == true;
   }
 
+  // iOS 的 just_audio 没有独立的 seeking 信号。定位返回后连续两次
+  // 读到一致的实际落点才采纳，避免一帧迟到的旧位置导致歌词回跳。
+  bool _settledSeek(IkPlaybackClockReading reading) {
+    if (!_acceptSettledSeek) return false;
+    final previous = _seekCandidate;
+    if (reading.idle != false ||
+        reading.buffering != false ||
+        (reading.coreIdle != false && reading.completed != true)) {
+      _seekCandidate = null;
+      return false;
+    }
+    _seekCandidate = reading.position;
+    return previous != null &&
+        (reading.position - previous).abs() <=
+            IkPlaybackClockSnapshot.extrapolationLimit;
+  }
+
   Future<void> sampleNow() async {
     final owner = _owner;
     final backend = _backend;
@@ -243,6 +265,7 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
         return;
       }
       if (reading == null || reading.identity != identity) {
+        _seekCandidate = null;
         _freeze(IkPlaybackClockStatus.unavailable);
         return;
       }
@@ -252,11 +275,13 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
           (reading.seeking != false ||
               (!_sawSeeking &&
                   (reading.position - target).abs() >
-                      IkPlaybackClockSnapshot.extrapolationLimit))) {
+                      IkPlaybackClockSnapshot.extrapolationLimit &&
+                  !_settledSeek(reading)))) {
         _freeze(IkPlaybackClockStatus.pendingSeek);
         return;
       }
       _seekTarget = null;
+      _seekCandidate = null;
       _sawSeeking = false;
       final status = reading.completed == true
           ? IkPlaybackClockStatus.completed
@@ -294,6 +319,7 @@ class IkPlaybackClockController implements IkPlaybackClockSource {
     } catch (_) {
       if (_valid(owner, mediaGeneration) &&
           observationGeneration == _observationGeneration) {
+        _seekCandidate = null;
         _freeze(IkPlaybackClockStatus.unavailable);
       }
     } finally {
@@ -426,6 +452,7 @@ class IkPlaybackClockBinding {
     _clock._seekTarget = target;
     _clock._seekCommandPending = true;
     _clock._sawSeeking = false;
+    _clock._seekCandidate = null;
     final previous = _clock.snapshot;
     _clock._publish(
       IkPlaybackClockSnapshot(

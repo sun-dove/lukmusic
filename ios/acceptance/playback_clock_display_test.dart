@@ -291,6 +291,104 @@ void main() {
     await clock.close();
   });
 
+  for (final platform in [
+    AppPlatform.ios,
+    AppPlatform.android,
+    AppPlatform.windows,
+  ]) {
+    testWidgets('${platform.name} 定位落点偏离时按后端能力确认进度', (tester) async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      addTearDown(() {
+        // ignore: invalid_use_of_visible_for_testing_member
+        PlatformUtils.setDebugOverride(null);
+      });
+      final router =
+          PreparedSourceRouter(
+              platformResolver: (_) => throw StateError('无需解析'),
+              fixedQuality: (_) => throw StateError('无需取流'),
+            )
+            ..enableIosPlaybackClock()
+            ..enableAndroidLyricClock()
+            ..enableWindowsPlaybackClock();
+      final clock = router.playbackClock! as IkPlaybackClockController;
+      final backend = _Backend();
+      final binding = clock.attach(backend);
+      final media = binding.beginMedia(
+        songKey: _key,
+        url: 'a',
+        isCurrent: () => true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: IkPlaybackProgress(
+              clock: clock,
+              songKey: _key,
+              fallback: _ms(60000),
+              duration: _ms(276000),
+              onSeek: (target) => binding.finishSeek(
+                binding.beginSeek(target)!,
+                succeeded: true,
+              ),
+              builder: (_, slider) => slider,
+            ),
+          ),
+        ),
+      );
+      Slider slider() => tester.widget<Slider>(find.byType(Slider));
+      binding.loaded(media);
+      await tester.pump();
+      backend.complete(60000);
+      await tester.pump();
+      await tester.pump();
+      expect(slider().value, 60000);
+      Future<void> sample(
+        int ms, {
+        bool completed = false,
+        bool buffering = false,
+      }) async {
+        await tester.pump(const Duration(milliseconds: 100));
+        backend.complete(ms, completed: completed, buffering: buffering);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      slider().onChanged!(192000);
+      backend.complete(60000);
+      await tester.pump();
+      await tester.pump();
+      expect(clock.snapshot.pendingSeek, isTrue);
+      expect(slider().value, 192000);
+      await sample(60000, buffering: true);
+      expect(clock.snapshot.pendingSeek, isTrue);
+      await sample(192400);
+      await sample(192500);
+      final ios = platform == AppPlatform.ios;
+      expect(clock.snapshot.pendingSeek, !ios);
+      expect(slider().value, ios ? 192500 : 192000);
+      slider().onChanged!(192000);
+      backend.complete(60000, completed: true);
+      await tester.pump();
+      await sample(60000, completed: true);
+      expect(
+        clock.snapshot.status,
+        ios
+            ? IkPlaybackClockStatus.completed
+            : IkPlaybackClockStatus.pendingSeek,
+      );
+      expect(slider().value, ios ? 60000 : 192000);
+      slider().onChanged!(2000);
+      backend.complete(2000);
+      await tester.pump();
+      await tester.pump();
+      expect(slider().value, 2000);
+      expect(clock.snapshot.pendingSeek, isFalse);
+      await tester.pumpWidget(const SizedBox());
+      await clock.dispose();
+    });
+  }
+
   test('定位及换歌后丢弃迟到的媒体读取', () async {
     final backend = _Backend();
     final clock = IkPlaybackClockController(sampleInterval: Duration.zero);
@@ -391,7 +489,7 @@ class _Backend implements IkPlaybackClockBackend {
     return next.future;
   }
 
-  void complete(int ms) {
+  void complete(int ms, {bool completed = false, bool buffering = false}) {
     final (id, request) = reads.removeAt(0);
     request.complete(
       IkPlaybackClockReading(
@@ -399,11 +497,11 @@ class _Backend implements IkPlaybackClockBackend {
         position: _ms(ms),
         speed: 1,
         paused: false,
-        buffering: false,
+        buffering: buffering,
         seeking: false,
-        completed: false,
+        completed: completed,
         idle: false,
-        coreIdle: false,
+        coreIdle: buffering || completed,
       ),
     );
   }

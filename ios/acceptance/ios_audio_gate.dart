@@ -289,6 +289,22 @@ void main() {
     );
     audio.player.setDuration(const Duration(seconds: 190));
     expect(handler.mediaItem.value?.duration, const Duration(seconds: 190));
+    audio.player.setPosition(const Duration(seconds: 60));
+    audio.player.emit(
+      playing: true,
+      processing: just_audio.ProcessingState.completed,
+    );
+    expect(handler.playbackState.value.playing, isFalse);
+    expect(handler.playbackState.value.controls[1].action, MediaAction.play);
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 60),
+    );
+    audio.player.emit(
+      playing: true,
+      processing: just_audio.ProcessingState.ready,
+    );
+    expect(handler.playbackState.value.controls[1].action, MediaAction.pause);
     handler.detach();
   });
 

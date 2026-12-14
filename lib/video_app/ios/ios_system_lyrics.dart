@@ -469,7 +469,10 @@ class IosSystemLyrics extends ChangeNotifier {
       'artist': song?.artistNames ?? '',
       'position': seconds(position),
       'playing':
-          player.isPlaying && !player.isTransitioning && player.error == null,
+          player.isPlaying &&
+          !player.isTransitioning &&
+          player.error == null &&
+          !(matching && tick.status == IkPlaybackClockStatus.completed),
       'duration': seconds(
         matching ? tick.duration ?? player.duration : player.duration,
       ),

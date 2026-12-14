@@ -69,6 +69,7 @@ class _IncompleteMedia {
   SourceFailure? failure;
   Duration position = Duration.zero;
   Duration? seeking;
+  Duration? iosResumeTarget;
   int seekGeneration = 0;
   bool completionDuringSeek = false;
   Duration? completionPosition;
@@ -101,7 +102,8 @@ class _IncompleteMedia {
   void reject(SourceFailure error, Duration at) {
     if (failure != null) return;
     failure = error;
-    position = at;
+    final target = iosResumeTarget;
+    position = target != null && target > at ? target : at;
     report();
   }
 
@@ -152,7 +154,8 @@ class PreparedSourceRouter {
 
   void enableIosPlaybackClock() {
     if (PlatformUtils.isIos) {
-      _playbackClock ??= IkPlaybackClockController();
+      _playbackClock ??= IkPlaybackClockController()
+        ..enableSettledSeekReadings();
     }
   }
 
@@ -415,7 +418,8 @@ class _SourceAudio
 
   _IncompleteMedia? get _incompleteMedia {
     final context = router._incompleteMedia;
-    return delegate is MediaKitWindowsAudioController &&
+    return (PlatformUtils.isIos ||
+                delegate is MediaKitWindowsAudioController) &&
             context?.token == _loaded &&
             context?.token == router.mediaToken &&
             _current
@@ -425,6 +429,12 @@ class _SourceAudio
 
   bool _acceptPlaybackState(AudioPlaybackState event) {
     final context = _incompleteMedia;
+    if (context != null &&
+        PlatformUtils.isIos &&
+        context.seeking != null &&
+        event.processingState != ProcessingState.completed) {
+      context.completionDuringSeek = false;
+    }
     if (context != null &&
         !context.paused &&
         context.seeking == null &&
@@ -445,13 +455,15 @@ class _SourceAudio
         context.completionDuringSeek = true;
         return false;
       }
-      if (context.endedBeforeTail()) {
+      // iOS 定位时界面进度可能仍是请求值，完成判定使用播放器实际落点。
+      final actual = PlatformUtils.isIos ? delegate.position : null;
+      if (context.endedBeforeTail(at: actual)) {
         context.reject(
           const SourceFailure(
             'incomplete',
             IkMediaCompletionStrings.endedEarly,
           ),
-          delegate.position,
+          actual ?? delegate.position,
         );
         return false;
       }
@@ -822,6 +834,9 @@ class _SourceAudio
     final clockSeek = _clock?.beginSeek(value);
     final context = _incompleteMedia;
     context?.seeking = value;
+    if (context != null && PlatformUtils.isIos) {
+      context.completionDuringSeek = false;
+    }
     context?.completionSeekGeneration = null;
     final completionGeneration = context == null
         ? null
@@ -836,7 +851,9 @@ class _SourceAudio
     if (_loaded == token) router._observePosition = null;
     try {
       final operation = delegate.seek(value);
-      await (context != null && context.expected > Duration.zero
+      await (context != null &&
+              !PlatformUtils.isIos &&
+              context.expected > Duration.zero
           ? operation.timeout(const Duration(seconds: 2))
           : operation);
       completedSeek = true;
@@ -853,12 +870,18 @@ class _SourceAudio
       }
       if (context != null && completionGeneration == context.seekGeneration) {
         context.seeking = null;
+        if (PlatformUtils.isIos) {
+          context.iosResumeTarget = completedSeek ? value : null;
+        }
         if (context.completionDuringSeek &&
             !context.stopped &&
             identical(context, _incompleteMedia)) {
           context.completionDuringSeek = false;
           final actual = delegate.position;
-          final endedAt = completedSeek && value > actual ? value : actual;
+          final endedAt =
+              !PlatformUtils.isIos && completedSeek && value > actual
+              ? value
+              : actual;
           if (context.endedBeforeTail(at: endedAt)) {
             context.reject(
               const SourceFailure(
@@ -1032,7 +1055,9 @@ class MultiSourceVideoPlayerNotifier extends VideoPlayerNotifier {
       final renew = incomplete == null
           ? (!_sessionResilient && session is! AutomaticSourceSession) ||
                 _activeHeard
-          : _activeHeard && !_incompleteRenewed;
+          : !_incompleteRenewed &&
+                (_activeHeard ||
+                    (PlatformUtils.isIos && session.budgetExpired));
       if (incomplete != null) {
         balancedPlanner?.forgetSuccess(_song!, source.candidate);
         if (renew) _incompleteRenewed = true;
@@ -1379,11 +1404,12 @@ class MultiSourceVideoPlayerNotifier extends VideoPlayerNotifier {
     _sessionResilient = resilient;
     _sessionIncomplete =
         _incompleteRecovery &&
-        PlatformUtils.isWindows &&
         quickSourceRecovery &&
-        policy.autoSwitch &&
-        qualityOverride == null &&
-        song.platform != PlatformType.local;
+        song.platform != PlatformType.local &&
+        (PlatformUtils.isIos ||
+            (PlatformUtils.isWindows &&
+                policy.autoSwitch &&
+                qualityOverride == null));
     _incompleteRenewed = false;
     _activeHeard = false;
     Duration resolveWindow(SourceCandidate candidate) =>

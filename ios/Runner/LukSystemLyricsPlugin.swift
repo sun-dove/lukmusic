@@ -7,6 +7,7 @@ struct LukLyricsPublication {
   typealias Content = LukLyricsActivity.ContentState
   private(set) var committed: Content?
   private var pending: Content?
+  private var pendingUntil: Date?
   private var generation = 0
   private var deadline: Date?
   private var retryAfter: Date?
@@ -26,9 +27,13 @@ struct LukLyricsPublication {
       return abs(staleDate.timeIntervalSince(previous)) > 0.35 || (previous <= now && staleDate > now)
     }
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
+    // 普通换句先合并在时间轴中。暂停、切歌和恢复可立即取代慢请求。
+    if let pending, let pendingUntil, now < pendingUntil,
+       !force, pending.playing == next.playing { return nil }
     let retry = !changed && now >= (retryAfter ?? .distantFuture)
       && (reported != next || deadlineChanged(from: reportedDate))
     guard changed || retry || (force && pending == nil) else { return nil }
+    pendingUntil = now.addingTimeInterval(5)
     deadline = staleDate
     // update 返回后系统可能仍保留旧句。每次只补发一次，并且只补当前句。
     retryAfter = retry ? nil : now.addingTimeInterval(2)
@@ -39,11 +44,13 @@ struct LukLyricsPublication {
     guard ticket == generation, let pending else { return }
     committed = pending
     self.pending = nil
+    pendingUntil = nil
   }
 
   mutating func reset(_ content: Content? = nil) {
     generation += 1
     pending = nil
+    pendingUntil = nil
     committed = content
     deadline = nil
     retryAfter = nil
@@ -171,7 +178,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         endActivity()
       } else {
         picture.refresh(force: args["discontinuity"] as? Bool == true)
-        publish(force: args["forcePublish"] as? Bool == true)
+        publish(force: previousKey != timeline.key || args["forcePublish"] as? Bool == true)
       }
       result(true)
     case "startPicture":
@@ -337,6 +344,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
       self.updates.finish(ticket)
       self.publication = nil
+      // 等待期间可能跨过多句，直接发布最新播放器样本。
+      self.publish()
     }
   }
 }

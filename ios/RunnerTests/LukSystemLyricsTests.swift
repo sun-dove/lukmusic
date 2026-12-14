@@ -203,6 +203,70 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNotNil(updates.request(line, staleDate: nil, reported: line, reportedDate: later, now: now))
   }
 
+  func testSlowActivityUpdateCoalescesShortLinesUntilCompletion() throws {
+    let old = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "旧句", detail: "", playing: true)
+    let start = Date(timeIntervalSince1970: 100)
+    var updates = LukLyricsPublication()
+    updates.restore(old, staleDate: nil)
+    var current = old
+    current.line = "第一句"
+    let first = try XCTUnwrap(updates.request(current, staleDate: start.addingTimeInterval(1.75),
+                                             reported: old, reportedDate: nil, now: start))
+    let firstLine = current
+    current.line = "第二句"
+    XCTAssertNil(updates.request(current, staleDate: start.addingTimeInterval(2),
+                                 reported: old, reportedDate: nil, now: start.addingTimeInterval(1.75)))
+    current.line = "第三句"
+    XCTAssertNil(updates.request(current, staleDate: nil, reported: old, reportedDate: nil,
+                                 now: start.addingTimeInterval(2)))
+    updates.finish(first)
+    XCTAssertEqual(updates.committed, firstLine)
+    let latest = try XCTUnwrap(updates.request(current, staleDate: nil, reported: firstLine,
+                                              reportedDate: nil, now: start.addingTimeInterval(2.2)))
+    updates.finish(latest)
+    XCTAssertEqual(updates.committed, current)
+  }
+
+  func testHungActivityUpdateRetriesOnlyOnceAndIgnoresLateCompletion() throws {
+    let old = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "旧句", detail: "", playing: true)
+    var next = old
+    next.line = "当前句"
+    let start = Date(timeIntervalSince1970: 100)
+    var updates = LukLyricsPublication()
+    func send(_ seconds: Double) -> Int? {
+      updates.request(next, staleDate: nil, reported: old, reportedDate: nil, now: start.addingTimeInterval(seconds))
+    }
+    let first = try XCTUnwrap(send(0))
+    XCTAssertNil(send(2))
+    let retry = try XCTUnwrap(send(5))
+    updates.finish(first)
+    XCTAssertNil(updates.committed)
+    XCTAssertNil(send(10))
+    next.title = "新歌"
+    let latest = try XCTUnwrap(send(11))
+    updates.finish(latest)
+    updates.finish(retry)
+    XCTAssertEqual(updates.committed, next)
+  }
+
+  func testPauseAndForcedTrackChangeCanReplaceSlowUpdates() throws {
+    let old = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "旧句", detail: "", playing: true)
+    var next = old
+    let now = Date(timeIntervalSince1970: 100)
+    var updates = LukLyricsPublication()
+    let first = try XCTUnwrap(updates.request(old, staleDate: nil, reported: old, reportedDate: nil, now: now))
+    next.playing = false
+    let pause = try XCTUnwrap(updates.request(next, staleDate: nil, reported: old, reportedDate: nil, now: now))
+    next.title = "新歌"
+    let track = try XCTUnwrap(updates.request(next, staleDate: nil, reported: old, reportedDate: nil,
+                                              now: now, force: true))
+    updates.finish(pause)
+    updates.finish(first)
+    XCTAssertNil(updates.committed)
+    updates.finish(track)
+    XCTAssertEqual(updates.committed, next)
+  }
+
   func testSeekWithinSameLineRetriesAnExpiredSystemDeadline() throws {
     let line = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "当前句", detail: "", playing: true,
                                               nextLine: "下一句")
