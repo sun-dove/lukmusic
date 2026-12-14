@@ -7,6 +7,29 @@ import '../../../l10n/video_strings.dart';
 import '../../ios/ios_ui_capabilities.dart';
 import 'ik_mobile_scope.dart';
 
+bool ikMobileListRouteShowsMiniPlayer(String path) {
+  const listRoutes = {
+    '/queue',
+    '/recommendations',
+    '/daily',
+    '/toplists',
+    '/new-songs',
+    '/history',
+    '/local-music',
+    '/likes',
+    '/platform-playlists',
+    '/downloads',
+    '/offline-cache',
+    '/listening-stats',
+    '/smart-playlists',
+  };
+  return listRoutes.contains(path) ||
+      path.startsWith('/playlist/') ||
+      path.startsWith('/album/') ||
+      path.startsWith('/artist/') ||
+      path.startsWith('/toplist/');
+}
+
 class IkMobileShell extends StatelessWidget {
   const IkMobileShell({
     super.key,
@@ -16,8 +39,10 @@ class IkMobileShell extends StatelessWidget {
     required this.onSettings,
     required this.onAccount,
     this.onRecent,
+    this.secondaryMiniPlayer,
     required this.pages,
     required this.miniPlayer,
+    this.routeMiniPlayer,
     required this.showRouteBody,
     this.routeBody,
   });
@@ -27,8 +52,10 @@ class IkMobileShell extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onSettings, onAccount;
   final VoidCallback? onRecent;
+  final Widget? secondaryMiniPlayer;
   final List<Widget> pages;
   final Widget miniPlayer;
+  final Widget? routeMiniPlayer;
   final bool showRouteBody;
   final Widget? routeBody;
 
@@ -197,12 +224,42 @@ class IkMobileShell extends StatelessWidget {
                           ),
                         ),
                       )
+                    : index == 3 && !keyboard && secondaryMiniPlayer != null
+                    ? ColoredBox(
+                        color: theme.colorScheme.surface,
+                        child: MediaQuery(
+                          data: navigationMedia,
+                          child: SafeArea(
+                            top: false,
+                            child: secondaryMiniPlayer!,
+                          ),
+                        ),
+                      )
                     : null,
               ),
             ),
           ),
           if (routeBody != null)
-            Offstage(offstage: !showRouteBody, child: routeBody!),
+            Offstage(
+              offstage: !showRouteBody,
+              child: routeMiniPlayer == null || keyboard
+                  ? routeBody!
+                  : Column(
+                      children: [
+                        Expanded(child: routeBody!),
+                        ColoredBox(
+                          color: theme.colorScheme.surface,
+                          child: MediaQuery(
+                            data: navigationMedia,
+                            child: SafeArea(
+                              top: false,
+                              child: routeMiniPlayer!,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
         ],
       ),
     );

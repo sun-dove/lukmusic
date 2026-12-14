@@ -40,8 +40,8 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(content.lockScreenText, "当前句")
   }
 
-  func testMinimalDynamicIslandShowsCurrentLyricExcerpt() {
-    XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" 窝囊废 我自愿 "), "窝囊")
+  func testMinimalDynamicIslandKeepsCurrentLyricAvailableToSystemLayout() {
+    XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" 窝囊废 我自愿 "), "窝囊废 我自愿")
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine("歌词"), "歌词")
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" \n\t"), "")
   }

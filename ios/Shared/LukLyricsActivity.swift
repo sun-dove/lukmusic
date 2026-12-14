@@ -25,7 +25,7 @@ struct LukLyricsActivity: ActivityAttributes {
     }
 
     static func minimalLine(_ line: String) -> String {
-      String(line.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
+      line.trimmingCharacters(in: .whitespacesAndNewlines)
     }
   }
 

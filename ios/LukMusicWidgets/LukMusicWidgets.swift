@@ -79,15 +79,53 @@ private struct LukLockLyrics: Widget {
         DynamicIslandExpandedRegion(.center) { Text(context.state.title).font(.caption).lineLimit(1) }
         DynamicIslandExpandedRegion(.bottom) { Text(line).lineLimit(3).minimumScaleFactor(0.85) }
       } compactLeading: {
-        Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+        if #available(iOS 27.0, *) {
+          CompactLeadingLyrics(line: line, playing: context.state.playing)
+        } else {
+          Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+        }
       } compactTrailing: {
-        Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
-          .font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.8)
+        if #available(iOS 27.0, *) {
+          CompactTrailingLyrics(line: line)
+        } else {
+          Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
+            .font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.8)
+        }
       } minimal: {
         Text(LukLyricsActivity.ContentState.minimalLine(line))
-          .font(.system(size: 11, weight: .semibold))
-          .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.5)
+          .font(.system(size: 9, weight: .semibold))
+          .lineLimit(2).allowsTightening(true).minimumScaleFactor(0.5)
       }.widgetURL(URL(string: "lukmusic://player"))
+    }
+  }
+}
+
+@available(iOS 27.0, *)
+private struct CompactLeadingLyrics: View {
+  @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
+  let line: String
+  let playing: Bool
+
+  var body: some View {
+    if limitedInWidth {
+      Text(line).font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.6)
+    } else {
+      Image(systemName: playing ? "waveform" : "pause.fill")
+    }
+  }
+}
+
+@available(iOS 27.0, *)
+private struct CompactTrailingLyrics: View {
+  @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
+  let line: String
+
+  var body: some View {
+    if limitedInWidth {
+      EmptyView()
+    } else {
+      Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
+        .font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.8)
     }
   }
 }

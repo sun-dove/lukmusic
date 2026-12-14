@@ -168,6 +168,7 @@ class IkPlaybackBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final previewControls = ikWindowsPagePreviewEnabled;
+    final stableTools = previewControls && _seekPreview && inlineLyrics;
     // 可见时提示按整窗定位，进入独立播放器时一起移除主栏的滑块和提示浮层。
     if (previewControls && !Visibility.of(context)) {
       return const SizedBox.shrink();
@@ -708,7 +709,9 @@ class IkPlaybackBar extends ConsumerWidget {
                   child: supplement,
                 )
               : SizedBox(width: width, child: supplement);
-          if (availableSupplement >= supplementMinimum) {
+          // 按同一窗口能容纳的最长歌手信息决定换行，避免切歌改变底栏高度。
+          final extraSongWidth = stableTools ? maximumSongWidth - songWidth : 0;
+          if (availableSupplement >= supplementMinimum + extraSongWidth) {
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -803,9 +806,11 @@ class IkPlaybackBar extends ConsumerWidget {
                             (inlineLyrics && song != null))) {
                       final songScale =
                           MediaQuery.textScalerOf(context).scale(13) / 13;
-                      final songWidth = naturalSongWidth(context)
-                          .clamp(64.0, 64 + 148 * songScale)
-                          .toDouble();
+                      final songWidth = stableTools
+                          ? 64 + 148 * songScale
+                          : naturalSongWidth(context)
+                                .clamp(64.0, 64 + 148 * songScale)
+                                .toDouble();
                       final requiredLeft =
                           songWidth +
                           (likeButton == null ? 0 : 46) +
@@ -868,7 +873,9 @@ class IkPlaybackBar extends ConsumerWidget {
                             Expanded(
                               child: contentAdaptive
                                   ? Align(
-                                      alignment: Alignment(2 * outward - 1, 0),
+                                      alignment: stableTools
+                                          ? Alignment.centerRight
+                                          : Alignment(2 * outward - 1, 0),
                                       child: roomyTools(),
                                     )
                                   : roomyTools(),

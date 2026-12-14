@@ -4251,6 +4251,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             : _settingsPage(),
       ];
       if (widget.mobileExperience) {
+        final miniPlayer = IkMobileMiniPlayer(
+          onOpen: _openPlayer,
+          onSongMore: (song) => unawaited(_ikSongMore(song)),
+        );
         return IkWorkspaceNavigation(
           register: (owner, check) => _leaveChecks[owner] = check,
           unregister: (owner) => _leaveChecks.remove(owner),
@@ -4264,10 +4268,15 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 ? () => unawaited(_selectWorkspace(3))
                 : null,
             pages: pages,
-            miniPlayer: IkMobileMiniPlayer(
-              onOpen: _openPlayer,
-              onSongMore: (song) => unawaited(_ikSongMore(song)),
-            ),
+            miniPlayer: miniPlayer,
+            secondaryMiniPlayer: _index == 3 && player.currentSong != null
+                ? miniPlayer
+                : null,
+            routeMiniPlayer:
+                ikMobileListRouteShowsMiniPlayer(widget.routePath) &&
+                    player.currentSong != null
+                ? miniPlayer
+                : null,
             routeBody: widget.routeBody,
             showRouteBody: widget.routePath != '/' || _imperativePages > 0,
           ),
