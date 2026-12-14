@@ -40,6 +40,12 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(content.lockScreenText, "当前句")
   }
 
+  func testMinimalDynamicIslandShowsCurrentLyricExcerpt() {
+    XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" 窝囊废 我自愿 "), "窝囊")
+    XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine("歌词"), "歌词")
+    XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" \n\t"), "")
+  }
+
   func testStaleActivityDoesNotSkipAheadOfPlayback() throws {
     let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)

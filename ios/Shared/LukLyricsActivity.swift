@@ -23,6 +23,10 @@ struct LukLyricsActivity: ActivityAttributes {
     static func compactParts(_ line: String) -> (leading: String?, trailing: String) {
       (nil, line.trimmingCharacters(in: .whitespacesAndNewlines))
     }
+
+    static func minimalLine(_ line: String) -> String {
+      String(line.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
+    }
   }
 
   struct Playback: Codable, Hashable {

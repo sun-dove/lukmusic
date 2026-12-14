@@ -69,39 +69,9 @@ private struct LukPlayerWidget: Widget {
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      let state = context.state
-      let line = state.visibleLine(isStale: context.isStale, lockScreen: true)
-      VStack(spacing: 7) {
-        if let playback = state.playback {
-          HStack(spacing: 12) {
-            Image(systemName: "music.note").font(.title2)
-              .frame(width: 42, height: 42)
-              .background(Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-              .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-              Text(line).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-              Text([state.artist, state.title].filter { !$0.isEmpty }.joined(separator: " / "))
-                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-          }
-          if let interval = playback.interval {
-            ProgressView(timerInterval: interval, countsDown: false) {
-              EmptyView()
-            } currentValueLabel: {
-              EmptyView()
-            }
-          } else if let progress = playback.progress {
-            ProgressView(value: progress)
-          }
-          Transport(playing: playback.playing, trackID: playback.trackID)
-        } else {
-          Label(line, systemImage: state.playing ? "waveform" : "pause.fill")
-            .font(.subheadline).lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-      }
-      .padding(.horizontal).padding(.vertical, 10)
-      .widgetURL(URL(string: "lukmusic://player"))
+      EmptyView()
+        .frame(width: 0, height: 0)
+        .activityBackgroundTint(.clear)
     } dynamicIsland: { context in
       let line = context.state.visibleLine(isStale: context.isStale)
       return DynamicIsland {
@@ -114,7 +84,9 @@ private struct LukLockLyrics: Widget {
         Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
           .font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.8)
       } minimal: {
-        Image(systemName: "music.note")
+        Text(LukLyricsActivity.ContentState.minimalLine(line))
+          .font(.system(size: 11, weight: .semibold))
+          .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.5)
       }.widgetURL(URL(string: "lukmusic://player"))
     }
   }
