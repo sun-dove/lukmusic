@@ -31,6 +31,9 @@ if ($SqliteBinaryDirectory) {
     & (Join-Path $PSScriptRoot 'prepare_ik_sqlite_offline.ps1') -BuildDirectory $buildRoot -BinaryDirectory $SqliteBinaryDirectory
 }
 if ($AudioWorker) { $AudioWorker = (Resolve-Path -LiteralPath $AudioWorker).Path }
+$bundle = Join-Path ([IO.Path]::GetTempPath()) ('lm-' + [Guid]::NewGuid().ToString('N'))
+$bundleCreated = $false
+$buildSucceeded = $false
 Push-Location $buildRoot
 try {
     $flutter = Join-Path $FlutterSdk 'bin/flutter.bat'
@@ -38,8 +41,8 @@ try {
     & $flutter build windows --release --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build @dartDefineArguments
     if ($LASTEXITCODE -ne 0) { throw "$($version.name) Windows主程序构建失败。" }
     $compiledBundle = Join-Path $buildRoot 'build/windows/x64/runner/Release'
-    $bundle = Join-Path $buildRoot ('build/ik-bundles/' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+    New-Item -ItemType Directory -Path $bundle | Out-Null
+    $bundleCreated = $true
     foreach ($file in Get-ChildItem -LiteralPath $compiledBundle -File) {
         if ($file.Extension -eq '.dll' -or $file.Name -eq 'lukmusic.exe') { Copy-Item -LiteralPath $file.FullName -Destination $bundle }
     }
@@ -77,4 +80,23 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "$($version.name) Windows安装器编译失败。" }
     } else { Write-Output '未找到Inno Setup，本次只生成完整便携ZIP。' }
     Get-ChildItem -LiteralPath $release -File | Where-Object { $_.Extension -in @('.zip', '.exe') } | Get-FileHash -Algorithm SHA256 | Select-Object Hash,Path
-} finally { Pop-Location }
+    $buildSucceeded = $true
+} finally {
+    Pop-Location
+    if ($bundleCreated -and (Test-Path -LiteralPath $bundle)) {
+        try {
+            $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+            $bundlePath = [IO.Path]::GetFullPath($bundle).TrimEnd('\', '/')
+            $expectedBundlePath = Join-Path $tempRoot ([IO.Path]::GetFileName($bundle))
+            if (-not $bundlePath.Equals($expectedBundlePath, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($bundle) -notmatch '^lm-[0-9a-f]{32}$') {
+                throw '拒绝清理临时 Windows 发行包目录，因为其路径不符合本次构建生成的位置。'
+            }
+            Remove-Item -LiteralPath $bundlePath -Recurse -Force -ErrorAction Stop
+            if (Test-Path -LiteralPath $bundlePath) { throw '未能清理本次构建创建的临时 Windows 发行包目录。' }
+        } catch {
+            if ($buildSucceeded) { throw }
+            Write-Warning "清理 Windows 临时发行包目录失败：$($_.Exception.Message)"
+        }
+    }
+}

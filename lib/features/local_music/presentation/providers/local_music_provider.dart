@@ -614,9 +614,12 @@ class LocalMusicNotifier extends StateNotifier<LocalMusicState> {
     }
   }
 
-  Future<void> pickAndScanDirectory() => scanPickedDirectory(_picker.pickAndScanDirectory);
+  Future<void> pickAndScanDirectory() =>
+      scanPickedDirectory(_picker.pickAndScanDirectory);
 
-  Future<void> scanPickedDirectory(Future<LocalMusicPickResult?> Function() pick) async {
+  Future<void> scanPickedDirectory(
+    Future<LocalMusicPickResult?> Function() pick,
+  ) async {
     state = state.copyWith(isScanning: true, error: () => null);
     try {
       final result = await pick();

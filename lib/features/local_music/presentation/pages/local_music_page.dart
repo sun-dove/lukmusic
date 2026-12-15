@@ -77,7 +77,11 @@ class LocalMusicPage extends ConsumerWidget {
               FilledButton.icon(
                 onPressed: notifier.pickAndScanDirectory,
                 icon: const Icon(Icons.folder_open, size: 18),
-                label: Text(notifier is IosFolderLibraryNotifier ? '导入音乐或歌词文件' : IkLibraryRevisionStrings.chooseFolder),
+                label: Text(
+                  notifier is IosFolderLibraryNotifier
+                      ? '导入音乐或歌词文件'
+                      : IkLibraryRevisionStrings.chooseFolder,
+                ),
               ),
             ],
           ),
@@ -248,7 +252,9 @@ class _Header extends StatelessWidget {
                     ? null
                     : notifier.pickAndScanDirectory,
                 icon: const Icon(Icons.folder),
-                label: Text(notifier is IosFolderLibraryNotifier ? '导入文件' : '选择文件夹'),
+                label: Text(
+                  notifier is IosFolderLibraryNotifier ? '导入文件' : '选择文件夹',
+                ),
               ),
             ],
           ),
