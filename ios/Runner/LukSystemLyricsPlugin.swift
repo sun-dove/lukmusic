@@ -72,7 +72,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var updates = LukLyricsPublication()
   private var retiring = Set<String>()
   private var dismissed = false
-  private var waitingForUnlock = !UIApplication.shared.isProtectedDataAvailable
+  private var waitingForUnlock = false
   private var resumeAfterUnlock = false
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
@@ -140,6 +140,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     case "ready":
       if let client = args["owner"] as? String, client != authority {
         authority = client; timeline = LukLyricsTimeline(); cardLyrics = false; playback = nil
+      }
+      if !UIApplication.shared.isProtectedDataAvailable {
+        retireForLock()
+      } else if UIApplication.shared.applicationState == .active {
+        waitingForUnlock = false
       }
       ready = true
       Task { @MainActor [weak self] in
@@ -262,6 +267,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     waitingForUnlock = false
     guard ready else { return }
     restoreActivity()
+    notify()
     publish()
     channel.invokeMethod("refresh", arguments: [:])
   }
@@ -330,6 +336,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard let self else { return }
       self.retiring.remove(old.id)
       if self.resumeAfterUnlock && !self.waitingForUnlock && self.retiring.isEmpty {
+        self.notify()
         self.channel.invokeMethod("refresh", arguments: [:])
       }
     }
