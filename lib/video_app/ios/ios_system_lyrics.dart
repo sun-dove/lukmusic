@@ -109,7 +109,7 @@ class IosSystemLyrics extends ChangeNotifier {
       final revision = result['revision'];
       if (revision is int && revision > _revision) _revision = revision;
       await _state(result);
-      if (_card != null && !_desktopWanted && lockActive && !busy) {
+      if (_card != null && !_desktopWanted && !busy) {
         await _changeActivity('stopLock');
       }
     } on MissingPluginException {
@@ -589,7 +589,10 @@ class IosSystemLyrics extends ChangeNotifier {
       if (!_closed) notifyListeners();
     }
     if (_closed || (enabled && _player?.currentSong == null)) return;
-    await action(enabled ? 'startLock' : 'stopLock');
+    await _changeActivity(
+      enabled ? 'startLock' : 'stopLock',
+      syncFirst: enabled,
+    );
   }
 
   Future<void> action(String method) async {

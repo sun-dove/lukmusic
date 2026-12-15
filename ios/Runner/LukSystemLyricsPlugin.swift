@@ -251,16 +251,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       dismissed = true
     }
     // 锁屏与灵动岛共用活动。普通返回主屏时仍由原句柄继续发布。
-    let current = activity
-    if let current {
+    if let current = activity {
       resumeAfterUnlock = !dismissed && (current.activityState == .active || current.activityState == .stale)
-      detachActivity()
-      retire(current)
     }
-    for item in Activity<LukLyricsActivity>.activities where item.id != current?.id {
-      retire(item)
-    }
-    notify()
+    endActivity()
   }
 
   @objc private func unlocked(_ notification: Notification) {
@@ -323,9 +317,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func endActivity() {
-    guard let old = activity else { return }
-    detachActivity()
-    retire(old)
+    // 系统枚举和本地句柄可能暂时不一致，两边都要收回。retire 按活动 ID 去重。
+    if let current = activity {
+      detachActivity()
+      retire(current)
+    }
+    for item in Activity<LukLyricsActivity>.activities {
+      retire(item)
+    }
     notify()
   }
 

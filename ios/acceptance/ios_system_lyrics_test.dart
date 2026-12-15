@@ -444,6 +444,57 @@ void main() {
     expect(player.pauses, 0);
   });
 
+  test('已关闭桌面歌词时重连即使没有当前句柄也清理旧活动', () async {
+    final box = await Hive.openBox('settings', bytes: Uint8List(0));
+    await box.put('ik.ios.desktopLyrics', false);
+    final service = await beginSong(withCard: true);
+    expect(service.desktopEnabled, isFalse);
+    expect(calls, isNot(contains('startLock')));
+    calls.clear();
+    await service.refresh();
+    expect(calls, containsAllInOrder(['ready', 'stopLock', 'sync']));
+    expect(calls.where((method) => method == 'stopLock'), hasLength(1));
+    clock.sample(8);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(calls, isNot(contains('startLock')));
+    expect(player.pauses, 0);
+  });
+
+  testWidgets('关闭桌面歌词直接撤出活动，系统卡继续换句', (tester) async {
+    container.dispose();
+    clock.sample(2, notify: false);
+    player = _Player()..switchTo(_second);
+    container = makeContainer(withCard: true);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: IosSystemLyricsControls()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('灵动岛正在显示歌词'), findsOneWidget);
+    calls.clear();
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(calls.first, 'stopLock');
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    clock.sample(8);
+    await tester.pumpAndSettle();
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(calls, isNot(contains('startLock')));
+    expect(player.pauses, 0);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('灵动岛正在显示歌词'), findsOneWidget);
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('锁定时只保留系统播放卡，解锁回前台恢复原先暂停的灵动岛', () async {
     final service = await beginSong(withCard: true);
     calls.clear();
