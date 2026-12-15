@@ -28,8 +28,15 @@ foreach ($file in @('pubspec.yaml','pubspec.lock','analysis_options.yaml','l10n.
     $source = Join-Path $sourceRoot $file
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $OutputDirectory $file) }
 }
+if ($Platform -eq 'android') {
+    Push-Location $OutputDirectory
+    try {
+        & (Join-Path $FlutterSdk 'bin/flutter.bat') pub get --offline --enforce-lockfile | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw '请先获取 Android 固定依赖。' }
+    } finally { Pop-Location }
+}
 if ($EnableSpatialAudio -and $Platform -eq 'android') {
-    $sourcePackages = Get-Content -LiteralPath (Join-Path $sourceRoot '.dart_tool/package_config.json') -Raw | ConvertFrom-Json
+    $sourcePackages = Get-Content -LiteralPath (Join-Path $OutputDirectory '.dart_tool/package_config.json') -Raw | ConvertFrom-Json
     $audioPackage = $sourcePackages.packages | Where-Object { $_.name -eq 'just_audio' }
     if (-not $audioPackage -or -not ([uri]$audioPackage.rootUri).IsFile) { throw '请先解析完整项目依赖，以定位固定 just_audio 包。' }
     $audioSource = ([uri]$audioPackage.rootUri).LocalPath
@@ -44,6 +51,10 @@ if ($EnableSpatialAudio -and $Platform -eq 'android') {
     $licenseText += "`n`nMIT KEMAR HRTF data — Bill Gardner / Keith Martin, MIT Media Lab, 1994`n`n" + $hrtfLicense
     [IO.File]::WriteAllText($audioLicense, $licenseText, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $OutputDirectory 'pubspec_overrides.yaml'), "dependency_overrides:`n  just_audio:`n    path: .ik-packages/just_audio`n", [Text.UTF8Encoding]::new($false))
+}
+if ($Platform -eq 'android') {
+    & $Python (Join-Path $OutputDirectory 'scripts/prepare_android_notification.py') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Android 媒体通知接入失败。' }
 }
 $excluded = @()
 if (-not $FullDependencies) {
