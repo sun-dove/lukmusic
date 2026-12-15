@@ -152,7 +152,7 @@ class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
   ) async {
     state = update(state);
     try {
-      await _enqueueSave(update, publishAfterWrite: false);
+      await _enqueueSave(update, publishAfterWrite: true);
     } catch (e, s) {
       debugPrint('FloatingLyricsNotifier save failed: $e');
       debugPrint('$s');

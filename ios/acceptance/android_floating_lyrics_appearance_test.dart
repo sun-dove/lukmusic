@@ -132,6 +132,31 @@ void main() {
     notifier.dispose();
   });
 
+  test('外观保存进行中发生锁定更新后界面状态与持久值一致', () async {
+    final notifier = FloatingLyricsNotifier();
+    final lockWrite = Completer<void>();
+    final subscription = settingsBox
+        .watch(key: 'floating_lyrics_settings')
+        .listen((_) {
+          if (!lockWrite.isCompleted) {
+            lockWrite.complete(notifier.setLocked(true));
+          }
+        });
+
+    await notifier.updateAppearance(backgroundOpacity: 0.42);
+    await lockWrite.future.timeout(const Duration(seconds: 3));
+    await subscription.cancel();
+
+    final persisted = FloatingLyricsSettings.fromJson(
+      settingsBox.get('floating_lyrics_settings') as Map,
+    );
+    expect(notifier.state.backgroundOpacity, 0.42);
+    expect(notifier.state.isLocked, isTrue);
+    expect(persisted.backgroundOpacity, notifier.state.backgroundOpacity);
+    expect(persisted.isLocked, notifier.state.isLocked);
+    notifier.dispose();
+  });
+
   test('严格启用先入队时后续外观保存仍保留启用状态', () async {
     final notifier = IkStrictFloatingLyricsNotifier();
     final enabling = notifier.saveEnabledStrict(true);
