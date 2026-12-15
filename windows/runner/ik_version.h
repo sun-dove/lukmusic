@@ -1,4 +1,4 @@
 // 由独立版本清单生成。
-#define IK_VERSION_NUMBER 0,6,7,35
+#define IK_VERSION_NUMBER 0,6,7,36
 #define IK_VERSION_STRING "0.6.7"
 #define IK_APP_NAME "LukMusic"

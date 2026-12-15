@@ -1314,7 +1314,11 @@ class FloatingLyricsController(
     }
 
     private fun showUnlockMenu(anchor: View) {
-        PopupMenu(activity, anchor, Gravity.END).apply {
+        val location = IntArray(2)
+        anchor.getLocationOnScreen(location)
+        val leftHalf = location[0] + anchor.width / 2 < anchor.resources.displayMetrics.widthPixels / 2
+        val alignStart = leftHalf == (anchor.layoutDirection == View.LAYOUT_DIRECTION_LTR)
+        PopupMenu(activity, anchor, if (alignStart) Gravity.START else Gravity.END).apply {
             menu.add("解锁桌面歌词").setOnMenuItemClickListener {
                 toggleLock()
                 true
