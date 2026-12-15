@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/ik_playback_notice_strings.dart';
 import '../../l10n/ik_strings.dart';
+import 'ik_windows_preview.dart';
 
 /// 仅由新版播放栏在静态失败时挂载，不保存播放器状态。
 class IkPlaybackNotice extends StatefulWidget {
@@ -69,6 +70,13 @@ class _IkPlaybackNoticeState extends State<IkPlaybackNotice> {
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       textStyle: const TextStyle(fontSize: 12),
     );
+    final shortTitle = ikWindowsPagePreviewEnabled && widget._summaryOnly;
+    final title = Text(
+      widget.title,
+      maxLines: shortTitle ? 1 : null,
+      overflow: shortTitle ? TextOverflow.ellipsis : null,
+      style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+    );
     return Wrap(
       key: const ValueKey('ik-playback-compact-status'),
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -77,10 +85,13 @@ class _IkPlaybackNoticeState extends State<IkPlaybackNotice> {
       children: [
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: Text(
-            widget.title,
-            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-          ),
+          child: shortTitle
+              ? Tooltip(
+                  message: widget.title,
+                  excludeFromSemantics: true,
+                  child: title,
+                )
+              : title,
         ),
         if (widget.onAction != null)
           TextButton(

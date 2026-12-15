@@ -168,7 +168,7 @@ class IkPlaybackBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final previewControls = ikWindowsPagePreviewEnabled;
-    final stableTools = previewControls && _seekPreview && inlineLyrics;
+    final stableTools = previewControls && _seekPreview;
     // 可见时提示按整窗定位，进入独立播放器时一起移除主栏的滑块和提示浮层。
     if (previewControls && !Visibility.of(context)) {
       return const SizedBox.shrink();
@@ -279,9 +279,9 @@ class IkPlaybackBar extends ConsumerWidget {
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  if (song != null)
+                  if (song != null || stableTools)
                     Text(
-                      song.artistNames,
+                      song?.artistNames ?? '',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -588,6 +588,11 @@ class IkPlaybackBar extends ConsumerWidget {
         .toDouble();
     final roomyToolsWidth =
         144 + toolButtons.length * toolButtonWidth + toolButtons.length * 12;
+    // 左侧按封面、曲名、喜欢与评论、歌词或状态共用的空间排版。
+    final songScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+    final auxiliaryWidth = 110 * songScale;
+    final minimumLeftWidth =
+        64 + 52 * songScale + 46 + 40 + 12 + auxiliaryWidth;
     Widget roomyTools() {
       return Wrap(
         alignment: WrapAlignment.end,
@@ -648,8 +653,9 @@ class IkPlaybackBar extends ConsumerWidget {
           final heartGap = likeButton == null ? 0.0 : 6.0;
           final commentsWidth = commentsButton == null ? 0.0 : 40.0;
           final naturalWidth = naturalSongWidth(context);
+          final reserve = stableTools ? 12 + auxiliaryWidth : 0.0;
           final maximumSongWidth =
-              (size.maxWidth - heartWidth - heartGap - commentsWidth)
+              (size.maxWidth - heartWidth - heartGap - commentsWidth - reserve)
                   .clamp(64.0, 64 + 148 * scale)
                   .toDouble();
           final songWidth = naturalWidth < maximumSongWidth
@@ -700,8 +706,9 @@ class IkPlaybackBar extends ConsumerWidget {
               heartGap -
               commentsWidth -
               12;
-          final supplementMinimum =
-              (playbackNotice == null ? 120 : 160) * scale;
+          final supplementMinimum = stableTools
+              ? auxiliaryWidth
+              : (playbackNotice == null ? 120 : 160) * scale;
           Widget fitSupplement(double width) =>
               hugContent && playbackNotice != null
               ? ConstrainedBox(
@@ -709,9 +716,7 @@ class IkPlaybackBar extends ConsumerWidget {
                   child: supplement,
                 )
               : SizedBox(width: width, child: supplement);
-          // 按同一窗口能容纳的最长歌手信息决定换行，避免切歌改变底栏高度。
-          final extraSongWidth = stableTools ? maximumSongWidth - songWidth : 0;
-          if (availableSupplement >= supplementMinimum + extraSongWidth) {
+          if (availableSupplement >= supplementMinimum) {
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -795,22 +800,24 @@ class IkPlaybackBar extends ConsumerWidget {
                   final contentWidth = contentAdaptive
                       ? size.maxWidth
                       : size.maxWidth.clamp(0.0, 1560.0).toDouble();
-                  var centerWidth =
-                      (contentWidth - 2 * (roomyToolsWidth + groupGap))
-                          .clamp(0.0, 680.0)
-                          .toDouble();
+                  // 主界面和详情页共用同一组边界，缓冲及重试只更新左侧内容。
+                  final sideWidth =
+                      stableTools && minimumLeftWidth > roomyToolsWidth
+                      ? minimumLeftWidth
+                      : roomyToolsWidth;
+                  final remaining = contentWidth - 2 * (sideWidth + groupGap);
+                  var centerWidth = stableTools
+                      ? remaining
+                      : remaining.clamp(0.0, 680.0).toDouble();
                   final minimumCenterWidth = 240 + 40 * scale;
                   if (centerWidth >= minimumCenterWidth) {
-                    if (_adaptiveAuxiliary &&
+                    if (!stableTools &&
+                        _adaptiveAuxiliary &&
                         (compactNotice != null ||
                             (inlineLyrics && song != null))) {
-                      final songScale =
-                          MediaQuery.textScalerOf(context).scale(13) / 13;
-                      final songWidth = stableTools
-                          ? 64 + 148 * songScale
-                          : naturalSongWidth(context)
-                                .clamp(64.0, 64 + 148 * songScale)
-                                .toDouble();
+                      final songWidth = naturalSongWidth(context)
+                          .clamp(64.0, 64 + 148 * songScale)
+                          .toDouble();
                       final requiredLeft =
                           songWidth +
                           (likeButton == null ? 0 : 46) +
@@ -838,7 +845,7 @@ class IkPlaybackBar extends ConsumerWidget {
                         (contentWidth - centerWidth) / 2 -
                         roomyToolsWidth -
                         groupGap;
-                    final gap = contentAdaptive
+                    final gap = contentAdaptive && !stableTools
                         ? (groupGap + sideSlack * .05)
                               .clamp(groupGap, 28.0)
                               .toDouble()
@@ -886,7 +893,10 @@ class IkPlaybackBar extends ConsumerWidget {
                     );
                   }
                   final sideBySide =
-                      size.maxWidth >= roomyToolsWidth + 20 + 280 * scale;
+                      size.maxWidth >=
+                      roomyToolsWidth +
+                          20 +
+                          (stableTools ? minimumLeftWidth : 280 * scale);
                   final responsiveControls = size.maxWidth >= 240
                       ? controls
                       : Column(
