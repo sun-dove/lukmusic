@@ -673,15 +673,94 @@ void main() {
 
   testWidgets('移动端设置目录不显示解释副标题且保留入口语义', (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
-    await showAppearance(tester);
+    var selectedSection = '';
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: IkMobileScope.configured(
+            refinedPages: true,
+            compactDetails: true,
+            onRecent: () {},
+            child: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text(IkWorkspaceStrings.settings)),
+                body: IkMobileSettingsMenu(
+                  onSection: (section) {
+                    selectedSection = section;
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => Scaffold(
+                          appBar: AppBar(
+                            title: const Text(IkWorkspaceStrings.appearance),
+                          ),
+                          body: IkSettingsWorkspace.mobile(
+                            preferences: preferences,
+                            appearance: appearance,
+                            unified: unified,
+                            initialSection: section,
+                            onThemeChanged: () {},
+                            onAccount: (_) {},
+                            onSync: (_) {},
+                            onSources: () {},
+                            onDirectory: () {},
+                            onDownloads: () {},
+                            onCache: () {},
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  onSourceCatalog: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(
+      tester,
+      find.byKey(const ValueKey('ik-mobile-settings-appearance')),
+    );
+    final appearanceSectionSelected = selectedSection == 'appearance';
+    final appearanceWorkspaceCount = find
+        .byType(IkSettingsWorkspace)
+        .evaluate()
+        .length;
     await tap(tester, find.byType(BackButton).last);
 
-    expect(find.text(IkMobileStrings.audioHint), findsNothing);
-    expect(find.text(IkMobileStrings.appearanceHint), findsNothing);
-    expect(find.bySemanticsLabel(IkMobileStrings.audioHint), findsNothing);
-    expect(find.text(IkWorkspaceStrings.audio), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    final audioHintCount = find
+        .text(IkMobileStrings.audioHint)
+        .evaluate()
+        .length;
+    final appearanceHintCount = find
+        .text(IkMobileStrings.appearanceHint)
+        .evaluate()
+        .length;
+    final audioHintSemanticsCount = find
+        .bySemanticsLabel(IkMobileStrings.audioHint)
+        .evaluate()
+        .length;
+    final audioEntryCount = find
+        .bySemanticsLabel(IkWorkspaceStrings.audio)
+        .evaluate()
+        .length;
+    final testException = tester.takeException();
+    semantics.dispose();
+
+    expect(appearanceSectionSelected, isTrue);
+    expect(appearanceWorkspaceCount, 1);
+    expect(audioHintCount, 0);
+    expect(appearanceHintCount, 0);
+    expect(audioHintSemanticsCount, 0);
+    expect(audioEntryCount, 1);
+    expect(testException, isNull);
   });
 
   testWidgets('字体选择先预览，取消不应用，确认后使用同一持久化键', (tester) async {
