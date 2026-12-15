@@ -67,10 +67,11 @@ private struct LukPlayerWidget: Widget {
 
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
-    ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      EmptyView()
-        .frame(width: 0, height: 0)
+    ActivityConfiguration(for: LukLyricsActivity.self) { _ in
+      Color.clear
+        .frame(height: 1)
         .activityBackgroundTint(.clear)
+        .accessibilityHidden(true)
     } dynamicIsland: { context in
       let line = context.state.visibleLine(isStale: context.isStale)
       return DynamicIsland {
@@ -92,25 +93,58 @@ private struct LukLockLyrics: Widget {
         if #available(iOS 27.0, *) {
           CompactTrailingLyrics(line: line)
         } else {
-          Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
-            .font(.caption2).lineLimit(2, reservesSpace: true).allowsTightening(true).minimumScaleFactor(0.6)
+          IslandLyricText(line: line)
         }
 #else
-        Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
-          .font(.caption2).lineLimit(2, reservesSpace: true).allowsTightening(true).minimumScaleFactor(0.6)
+        IslandLyricText(line: line)
 #endif
       } minimal: {
-        Text(LukLyricsActivity.ContentState.minimalLine(line))
-          .font(.system(size: 9, weight: .semibold))
-          .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
-          .allowsTightening(true).minimumScaleFactor(0.5)
+#if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+          MinimalLyrics(line: line)
+        } else {
+          IslandLyricText(line: line, minimal: true)
+        }
+#else
+        IslandLyricText(line: line, minimal: true)
+#endif
       }.contentMargins(.all, 0, for: .minimal)
+        .contentMargins(.horizontal, 3, for: .compactLeading)
+        .contentMargins(.horizontal, 3, for: .compactTrailing)
         .widgetURL(URL(string: "lukmusic://player"))
-    }
+    }.contentMarginsDisabled()
+  }
+}
+
+private struct IslandLyricText: View {
+  let line: String
+  var minimal = false
+  var limited = false
+
+  var body: some View {
+    let text = minimal ? LukLyricsActivity.ContentState.minimalLine(line)
+      : LukLyricsActivity.ContentState.compactParts(line).trailing
+    let dense = minimal && text.count > (limited ? 6 : 8)
+    let minimalSize: CGFloat = dense ? 8.5 : 10
+    let size: CGFloat = minimal ? minimalSize : 11
+    Text(text)
+      .font(.system(size: limited ? 8 : size, weight: .medium))
+      .lineLimit(dense ? 3 : 2).multilineTextAlignment(.center)
+      .allowsTightening(true).minimumScaleFactor(0.75)
   }
 }
 
 #if compiler(>=6.4)
+@available(iOS 27.0, *)
+private struct MinimalLyrics: View {
+  @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
+  let line: String
+
+  var body: some View {
+    IslandLyricText(line: line, minimal: true, limited: limitedInWidth)
+  }
+}
+
 @available(iOS 27.0, *)
 private struct CompactLeadingLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
@@ -119,7 +153,7 @@ private struct CompactLeadingLyrics: View {
 
   var body: some View {
     if limitedInWidth {
-      Text(line).font(.caption2).lineLimit(2).allowsTightening(true).minimumScaleFactor(0.6)
+      IslandLyricText(line: line, minimal: true, limited: true)
     } else {
       Image(systemName: playing ? "waveform" : "pause.fill")
     }
@@ -135,8 +169,7 @@ private struct CompactTrailingLyrics: View {
     if limitedInWidth {
       EmptyView()
     } else {
-      Text(LukLyricsActivity.ContentState.compactParts(line).trailing)
-        .font(.caption2).lineLimit(2, reservesSpace: true).allowsTightening(true).minimumScaleFactor(0.6)
+      IslandLyricText(line: line)
     }
   }
 }
