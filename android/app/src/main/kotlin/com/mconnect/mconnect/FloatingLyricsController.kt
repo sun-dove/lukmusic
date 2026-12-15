@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -30,6 +31,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.TextView
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.abs
@@ -68,6 +70,8 @@ class FloatingLyricsController(
         activity.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var overlayView: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var lockedControlView: View? = null
+    private var lockedControlParams: WindowManager.LayoutParams? = null
     private var lyricText: TextView? = null
     private var nextText: TextView? = null
     private var translationText: TextView? = null
@@ -89,6 +93,7 @@ class FloatingLyricsController(
     private var isPlaying = false
     private var hasSong = false
     private var singleLine: Boolean? = null
+    private var showLockIcon = true
     private var appliedFontKey: String? = null
 
     /// True between an explicit `hide` and the next `show`.
@@ -269,6 +274,7 @@ class FloatingLyricsController(
             windowManager.updateViewLayout(view, params)
         } catch (_: Exception) {
         }
+        updateLockedControlPosition()
     }
 
     private fun createOverlay(data: Map<*, *>) {
@@ -425,6 +431,7 @@ class FloatingLyricsController(
             // whenever that layout changes.
             applyProgressSpans(appliedProgress.coerceAtLeast(0.0))
             updateFrameLoop()
+            updateLockedControlPosition()
         }
 
         windowManager.addView(root, params)
@@ -636,7 +643,10 @@ class FloatingLyricsController(
                         // Vertical only: the window spans the full width, so the
                         // horizontal offset stays pinned at 0.
                         params.y = clampY(startY + dy.toInt())
-                        overlayView?.let { windowManager.updateViewLayout(it, params) }
+                        overlayView?.let {
+                            windowManager.updateViewLayout(it, params)
+                            updateLockedControlPosition()
+                        }
                     }
                     true
                 }
@@ -724,6 +734,7 @@ class FloatingLyricsController(
 
     private fun applyData(data: Map<*, *>) {
         singleLine = data["singleLine"] as? Boolean
+        showLockIcon = bool(data["showLockIcon"], showLockIcon)
         applyFont(data["fontFamily"] as? String, data["nativeFontFile"] as? String)
         applyBaseStyle(
             color = intColor(data["textColor"], textColor),
@@ -736,7 +747,19 @@ class FloatingLyricsController(
                     .coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE),
             ),
             shadow = number(data["shadowOpacity"], shadowOpacity).coerceIn(0.0, 1.0),
-            background = intColor(data["backgroundColor"], backgroundColor),
+            background = data["backgroundColor"]?.let {
+                val color = intColor(it, backgroundColor)
+                val opacity = number(
+                    data["backgroundOpacity"],
+                    Color.alpha(color) / 255.0,
+                ).coerceIn(0.0, 1.0)
+                Color.argb(
+                    (opacity * 255).roundToInt(),
+                    Color.red(color),
+                    Color.green(color),
+                    Color.blue(color),
+                )
+            } ?: backgroundColor,
         )
         applyTexts(
             text = string(data["text"]),
@@ -878,6 +901,7 @@ class FloatingLyricsController(
                 Color.argb((shadowOpacity * 220).toInt(), 0, 0, 0),
             )
         }
+        lyricText?.post { updateLockedControlPosition() }
     }
 
     private fun applyTexts(
@@ -888,6 +912,10 @@ class FloatingLyricsController(
         sessionKey: String?,
         motionEnabled: Boolean,
     ) {
+        val geometryChanged = appliedLyricText != text ||
+            appliedLyricLineKey != lineKey ||
+            appliedNextText != next ||
+            appliedTranslation != translation
         if (appliedLyricText != text || appliedLyricLineKey != lineKey) {
             val contentChanged = appliedLyricText != text
             val animateTransition = !appliedLyricText.isNullOrEmpty() &&
@@ -943,6 +971,9 @@ class FloatingLyricsController(
                 isSelected = translation.isNotBlank()
                 visibility = if (translation.isBlank()) View.GONE else View.VISIBLE
             }
+        }
+        if (geometryChanged) {
+            lyricText?.post { updateLockedControlPosition() }
         }
     }
 
@@ -1172,23 +1203,163 @@ class FloatingLyricsController(
     }
 
     private fun applyLockUi(locked: Boolean) {
-        if (appliedLocked == locked) return
+        val changed = appliedLocked != locked
         appliedLocked = locked
         isLocked = locked
         lockButton?.setImageResource(
             if (locked) R.drawable.fl_ic_lock else R.drawable.fl_ic_unlock,
         )
-        applyWindowFlags()
+        if (changed) applyWindowFlags()
         applyControlsVisibility()
+        updateLockedControlWindow()
     }
 
-    /** Locked windows become fully click-through: touches reach what is below. */
+    /** The lyric window stays click-through while its small sibling handles unlock taps. */
     private fun applyWindowFlags() {
         val params = layoutParams ?: return
         val view = overlayView ?: return
         val flags = windowFlags(isLocked)
-        if (params.flags == flags) return
+        val alpha = if (isLocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val inputManager =
+                activity.getSystemService(Context.INPUT_SERVICE) as InputManager
+            inputManager.maximumObscuringOpacityForTouch
+        } else {
+            1f
+        }
+        if (params.flags == flags && params.alpha == alpha) return
         params.flags = flags
+        params.alpha = alpha
+        try {
+            windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateLockedControlWindow() {
+        if (!isLocked || overlayView == null) {
+            lockedControlView?.let {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Exception) {
+                }
+            }
+            lockedControlView = null
+            lockedControlParams = null
+            return
+        }
+
+        val existing = lockedControlView
+        if (existing != null && existing.tag == showLockIcon) {
+            updateLockedControlPosition()
+            return
+        }
+        if (existing != null) {
+            try {
+                windowManager.removeView(existing)
+            } catch (_: Exception) {
+            }
+        }
+
+        val content: View = if (showLockIcon) {
+            iconButton(R.drawable.fl_ic_lock, "解锁桌面歌词") { toggleLock() }.apply {
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+        } else {
+            TextView(activity).apply {
+                text = "⋮"
+                textSize = 22f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                contentDescription = "桌面歌词解锁菜单"
+                isClickable = true
+                isFocusable = false
+            }
+        }
+        val root = FrameLayout(activity).apply {
+            tag = showLockIcon
+            background = toolbarBackground()
+            addView(
+                content,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+        }
+        if (!showLockIcon) {
+            content.setOnClickListener { showUnlockMenu(root) }
+        }
+        val params = WindowManager.LayoutParams(
+            dp(48),
+            dp(48),
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            alpha = 1f
+        }
+        try {
+            windowManager.addView(root, params)
+            lockedControlView = root
+            lockedControlParams = params
+            updateLockedControlPosition()
+        } catch (_: Exception) {
+            lockedControlView = null
+            lockedControlParams = null
+        }
+    }
+
+    private fun showUnlockMenu(anchor: View) {
+        PopupMenu(activity, anchor).apply {
+            menu.add("解锁桌面歌词").setOnMenuItemClickListener {
+                toggleLock()
+                true
+            }
+        }.show()
+    }
+
+    private fun updateLockedControlPosition() {
+        val view = lockedControlView ?: return
+        val params = lockedControlParams ?: return
+        val main = layoutParams ?: return
+        val text = lyricText ?: return
+        val root = overlayView ?: return
+        val textLayout = text.layout ?: return
+        val textLocation = IntArray(2)
+        val rootLocation = IntArray(2)
+        text.getLocationOnScreen(textLocation)
+        root.getLocationOnScreen(rootLocation)
+
+        val lineLeft = (textLayout.getLineLeft(0) - text.scrollX)
+            .coerceIn(0f, text.width.toFloat())
+        val lineRight = (textLayout.getLineRight(0) - text.scrollX)
+            .coerceIn(lineLeft, text.width.toFloat())
+        val textX = main.x + textLocation[0] - rootLocation[0]
+        val textY = main.y + textLocation[1] - rootLocation[1]
+        val lyricLeft = textX + lineLeft.roundToInt()
+        val lyricRight = textX + lineRight.roundToInt()
+        val controlSize = dp(48)
+        val gap = dp(6)
+        val screenWidth = activity.resources.displayMetrics.widthPixels
+        val leftCandidate = lyricLeft - controlSize - gap
+        val rightCandidate = lyricRight + gap
+        val nextX = when {
+            leftCandidate >= 0 -> leftCandidate
+            rightCandidate + controlSize <= screenWidth -> rightCandidate
+            else -> (screenWidth - controlSize).coerceAtLeast(0)
+        }
+        val lineTop = text.paddingTop + textLayout.getLineTop(0)
+        val lineHeight = textLayout.getLineBottom(0) - textLayout.getLineTop(0)
+        val nextY = (
+            textY + lineTop + (lineHeight - controlSize).coerceAtLeast(0) / 2
+        ).coerceIn(0, (screenHeightPx() - controlSize).coerceAtLeast(0))
+        if (params.x == nextX && params.y == nextY) return
+        params.x = nextX
+        params.y = nextY
         try {
             windowManager.updateViewLayout(view, params)
         } catch (_: Exception) {
@@ -1196,9 +1367,9 @@ class FloatingLyricsController(
     }
 
     private fun applyControlsVisibility() {
-        val rowVisible = isLocked || controlsVisible
+        val rowVisible = !isLocked && controlsVisible
         controlRow?.visibility = if (rowVisible) View.VISIBLE else View.GONE
-        lockButton?.visibility = View.VISIBLE
+        lockButton?.visibility = if (showLockIcon) View.VISIBLE else View.GONE
         closeButton?.visibility = if (!isLocked && controlsVisible) View.VISIBLE else View.GONE
         settingsButton?.visibility = if (!isLocked && controlsVisible) View.VISIBLE else View.GONE
         settingsRow?.visibility =
@@ -1239,14 +1410,16 @@ class FloatingLyricsController(
     private fun clampPosition() {
         val params = layoutParams ?: return
         val clamped = clampY(params.y)
-        if (clamped == params.y) return
-        params.y = clamped
-        overlayView?.let {
-            try {
-                windowManager.updateViewLayout(it, params)
-            } catch (_: Exception) {
+        if (clamped != params.y) {
+            params.y = clamped
+            overlayView?.let {
+                try {
+                    windowManager.updateViewLayout(it, params)
+                } catch (_: Exception) {
+                }
             }
         }
+        updateLockedControlPosition()
     }
 
     private fun clampY(value: Int): Int {
@@ -1288,6 +1461,14 @@ class FloatingLyricsController(
 
     private fun removeOverlay() {
         stopFrameLoop()
+        lockedControlView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
+        lockedControlView = null
+        lockedControlParams = null
         overlayView?.let {
             try {
                 windowManager.removeView(it)

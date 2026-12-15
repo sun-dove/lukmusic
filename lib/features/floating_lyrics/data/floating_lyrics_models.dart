@@ -6,6 +6,8 @@ class FloatingLyricsSettings {
   final Color textColor;
   final Color highlightColor;
   final Color backgroundColor;
+  final double? backgroundOpacity;
+  final bool showLockIcon;
   final double fontSize;
   final double strokeWidth;
   final double shadowOpacity;
@@ -26,6 +28,8 @@ class FloatingLyricsSettings {
     this.textColor = const Color(0xFFFFFFFF),
     this.highlightColor = const Color(0xFFFFD44A),
     this.backgroundColor = Colors.transparent,
+    this.backgroundOpacity,
+    this.showLockIcon = true,
     this.fontSize = 23,
     this.strokeWidth = 0.7,
     this.shadowOpacity = 0.78,
@@ -43,6 +47,8 @@ class FloatingLyricsSettings {
     Color? textColor,
     Color? highlightColor,
     Color? backgroundColor,
+    double? backgroundOpacity,
+    bool? showLockIcon,
     double? fontSize,
     double? strokeWidth,
     double? shadowOpacity,
@@ -60,6 +66,8 @@ class FloatingLyricsSettings {
       textColor: textColor ?? this.textColor,
       highlightColor: highlightColor ?? this.highlightColor,
       backgroundColor: backgroundColor ?? this.backgroundColor,
+      backgroundOpacity: backgroundOpacity ?? this.backgroundOpacity,
+      showLockIcon: showLockIcon ?? this.showLockIcon,
       fontSize: fontSize ?? this.fontSize,
       strokeWidth: strokeWidth ?? this.strokeWidth,
       shadowOpacity: shadowOpacity ?? this.shadowOpacity,
@@ -79,6 +87,8 @@ class FloatingLyricsSettings {
       'textColor': textColor.toARGB32(),
       'highlightColor': highlightColor.toARGB32(),
       'backgroundColor': backgroundColor.toARGB32(),
+      if (backgroundOpacity != null) 'backgroundOpacity': backgroundOpacity,
+      'showLockIcon': showLockIcon,
       'fontSize': fontSize,
       'strokeWidth': strokeWidth,
       'shadowOpacity': shadowOpacity,
@@ -104,6 +114,11 @@ class FloatingLyricsSettings {
       backgroundColor: Color(
         json['backgroundColor'] as int? ?? Colors.transparent.toARGB32(),
       ),
+      backgroundOpacity: (json['backgroundOpacity'] as num?)?.toDouble().clamp(
+        0.0,
+        1.0,
+      ),
+      showLockIcon: json['showLockIcon'] as bool? ?? true,
       fontSize: (json['fontSize'] as num?)?.toDouble() ?? 23,
       strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 0.7,
       shadowOpacity: (json['shadowOpacity'] as num?)?.toDouble() ?? 0.78,

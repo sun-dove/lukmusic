@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../core/platform/platform_utils.dart';
 import '../../features/floating_lyrics/data/floating_lyrics_models.dart';
@@ -44,7 +43,7 @@ class IkStrictFloatingLyricsNotifier extends FloatingLyricsNotifier {
     Future<void> Function(FloatingLyricsSettings)? save,
     String? defaultFontFamily,
     String? defaultNativeFontFile,
-  }) : _write = save ?? _saveSettings {
+  }) : _write = save {
     final resolvedFont = ikAndroidFontImport
         ? IkMobileLyricFonts(null).resolveFamily(state.fontFamily)
         : state.fontFamily;
@@ -66,19 +65,30 @@ class IkStrictFloatingLyricsNotifier extends FloatingLyricsNotifier {
       );
     }
   }
-  final Future<void> Function(FloatingLyricsSettings) _write;
-  static Future<void> _saveSettings(FloatingLyricsSettings value) async {
-    final box = await Hive.openBox('settings');
-    await box.put('floating_lyrics_settings', value.toJson());
-  }
+  final Future<void> Function(FloatingLyricsSettings)? _write;
 
   Future<void> saveEnabledStrict(bool enabled) async {
-    final next = state.copyWith(
-      enabled: enabled,
-      isLocked: enabled ? state.isLocked : false,
-    );
-    await _write(next);
-    if (mounted) state = next;
+    final customWrite = _write;
+    if (customWrite == null) {
+      await saveSettingsChange(
+        (current) => current.copyWith(
+          enabled: enabled,
+          isLocked: enabled ? current.isLocked : false,
+        ),
+      );
+    } else {
+      final next = state.copyWith(
+        enabled: enabled,
+        isLocked: enabled ? state.isLocked : false,
+      );
+      await customWrite(next);
+      if (mounted) {
+        state = state.copyWith(
+          enabled: enabled,
+          isLocked: enabled ? state.isLocked : false,
+        );
+      }
+    }
   }
 }
 

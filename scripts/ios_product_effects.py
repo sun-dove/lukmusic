@@ -30,6 +30,44 @@ INPUTS = (
     'scripts/prepare_ios_effects.py', 'scripts/prepare_ios_effects_acceptance.py',
     'scripts/verify_ios_effects_runtime.py',
 )
+INPUT_SCHEMA = 2
+PRODUCT_DISPLAY_INPUTS = (
+    'ios/LukMusicWidgets/LukMusicWidgets.swift',
+    'ios/README.md',
+    'lib/video_app/ik/ik_version.dart',
+)
+REQUIRED_EFFECT_INPUTS = (
+    'assets/audio-effects/AOSP-LICENSE',
+    'ios/Runner.xcodeproj/project.pbxproj',
+    'ios/Runner/LukLyricsTimeline.swift',
+    'ios/Runner/LukSystemLyricsPlugin.swift',
+    'ios/RunnerTests/LukMusicEffectsDspTests.mm',
+    'ios/RunnerTests/LukMusicEffectsLifecycleTests.mm',
+    'ios/RunnerTests/LukMusicPcmTapTests.swift',
+    'ios/RunnerTests/LukShareFolderTests.swift',
+    'ios/RunnerTests/LukSystemLyricsTests.swift',
+    'ios/Shared/LukLyricsActivity.swift',
+    'ios/acceptance/ios_audio_gate.dart',
+    'ios/acceptance/ios_effects_bridge_test.dart',
+    'ios/acceptance/ios_effects_runtime_gate.dart',
+    'ios/acceptance/ios_effects_test.dart',
+    'ios/acceptance/native_host.dart',
+    'lib/features/player/data/impulse_audio_capability.dart',
+    'lib/features/player/data/spatial_audio_capability.dart',
+    'lib/video_app/ik/ik_audio_runtime.dart',
+    'lib/video_app/ios/ios_audio_service.dart',
+    'lib/video_app/ios/ios_effects_bridge.dart',
+    'native/ik_impulse/data/Clear.wav',
+    'native/ik_impulse/ik_impulse.cpp',
+    'native/ik_spatial/ios/LukMusicIosEffectsSession.mm',
+    'native/ik_spatial/prepare_ios.py',
+    'pubspec.lock',
+    'pubspec.yaml',
+    'scripts/prepare_ios_audio.py',
+    'scripts/prepare_ios_effects.py',
+    'scripts/prepare_ios_effects_acceptance.py',
+    'scripts/verify_ios_effects_runtime.py',
+)
 
 
 def require(condition, message):
@@ -50,17 +88,49 @@ def gate_definition(workflow):
     return b'\0'.join([job, *globals_])
 
 
+def digest_entries(entries, workflow):
+    selected = dict(entries)
+    for path in PRODUCT_DISPLAY_INPUTS:
+        require(selected.pop(path, None), f'缺少产品展示输入：{path}')
+    require(all(path in selected for path in REQUIRED_EFFECT_INPUTS), '音效行为输入清单不完整')
+    return hashlib.sha256(b'\0'.join([
+        f'ios-effects-inputs-{INPUT_SCHEMA}'.encode(),
+        *(selected[path] for path in sorted(selected)), gate_definition(workflow),
+    ])).hexdigest()
+
+
+def verify_scope_contract():
+    paths = sorted(set(REQUIRED_EFFECT_INPUTS + PRODUCT_DISPLAY_INPUTS))
+    entries = {
+        path: b'100644 blob ' + hashlib.sha1(path.encode()).hexdigest().encode() + b'\t' + path.encode()
+        for path in paths
+    }
+    workflow = (b'on:\n  workflow_dispatch:\n\njobs:\n  effects:\n    runs-on: macos-15-intel\n'
+                b'    steps:\n      - run: verify\n  product:\n    runs-on: xcode-27\n')
+    original = digest_entries(entries, workflow)
+    for path in PRODUCT_DISPLAY_INPUTS:
+        changed = dict(entries)
+        changed[path] = changed[path].replace(b'blob ', b'blob 1', 1)
+        require(digest_entries(changed, workflow) == original,
+                f'产品展示路径错误地使独立音效报告失效：{path}')
+    for path in REQUIRED_EFFECT_INPUTS:
+        changed = dict(entries)
+        changed[path] = changed[path].replace(b'blob ', b'blob 1', 1)
+        require(digest_entries(changed, workflow) != original,
+                f'音效行为路径没有使旧报告失效：{path}')
+    require(digest_entries(entries, workflow.replace(b'macos-15-intel', b'xcode-27')) != original,
+            '音效工作流工具链变化没有使旧报告失效')
+
+
 def tree_digest(root, commit):
     require(re.fullmatch(r'[0-9a-f]{40}', commit), '音效提交标识不完整')
+    verify_scope_contract()
     tree = subprocess.check_output(['git', 'ls-tree', '-r', '-z', commit, '--', *INPUTS], cwd=root)
     entries = {entry.split(b'\t', 1)[1].decode(): entry for entry in tree.split(b'\0') if entry}
     require(all(source in entries or any(path.startswith(source + '/') for path in entries)
                 for source in INPUTS), '音效验证所需文件不完整')
-    # 此 Widget 测试在当前产品预检中按默认及产品配置各执行一次，
-    # 不参与独立测试宿主、16 项 XCTest、7 个播放器场景或独立 MP3 用例的编译。
-    require(entries.pop('ios/acceptance/ios_effects_test.dart', None), '缺少产品音效界面门')
     workflow = subprocess.check_output(['git', 'show', f'{commit}:{WORKFLOW}'], cwd=root)
-    return hashlib.sha256(b'\0'.join([*entries.values(), gate_definition(workflow)])).hexdigest()
+    return digest_entries(entries, workflow)
 
 
 def check_mp3_seek(report, commit):
@@ -169,8 +239,11 @@ def prepare(root, run_id, output):
     pages = json.loads(subprocess.check_output(
         github(f'{endpoint}/attempts/{attempt}/jobs?per_page=100', '--paginate', '--slurp')))
     jobs = [job for page in pages for job in page['jobs']]
-    require(sorted((job['name'], job['conclusion']) for job in jobs)
-            == [('effects', 'success'), ('ios', 'skipped')], '指定运行不是通过的独立音效模式')
+    job_results = sorted((job['name'], job['conclusion']) for job in jobs)
+    require(job_results in (
+        [('effects', 'success'), ('ios', 'skipped')],
+        [('effects', 'success'), ('ios', 'skipped'), ('ios-product-xcode27', 'skipped')],
+    ), '指定运行不是通过的独立音效模式')
     pages = json.loads(subprocess.check_output(
         github(f'{endpoint}/artifacts?per_page=100', '--paginate', '--slurp')))
     matches = [item for page in pages for item in page['artifacts'] if item['name'] == ARTIFACT]
@@ -196,7 +269,9 @@ def prepare(root, run_id, output):
             scope = check_reports(root, archive, commit)
     proof = {'repository': REPOSITORY, 'workflow': WORKFLOW, 'branch': BRANCH,
              'runId': int(run_id), 'attempt': attempt, 'sourceCommit': commit, 'productCommit': product,
-             'validatedInputsSha256': digest, 'artifactId': artifact['id'],
+             'validatedInputsSchema': INPUT_SCHEMA, 'validatedInputsSha256': digest,
+             'productDisplayInputs': list(PRODUCT_DISPLAY_INPUTS),
+             'artifactId': artifact['id'],
              'artifactSha256': sha, 'scope': scope}
     output.mkdir(parents=True, exist_ok=False)
     baseline = json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8'))
@@ -347,8 +422,15 @@ def release_record(root, app, directory):
     require(hashlib.sha256(raw).hexdigest() == os.environ.get('IOS_EFFECTS_PROOF_SHA256'),
             '打包时的音效证据与本作业已审核结果不同')
     proof = json.loads(raw)
+    product = os.environ.get('GITHUB_SHA', '')
+    source = proof.get('sourceCommit', '')
+    digest = tree_digest(root, source)
     require(str(proof['runId']) == os.environ.get('IOS_PRODUCT_EFFECTS_RUN') and
-            proof['productCommit'] == os.environ.get('GITHUB_SHA'), '音效证据与本次产品运行不符')
+            proof.get('productCommit') == product and
+            proof.get('validatedInputsSchema') == INPUT_SCHEMA and
+            proof.get('validatedInputsSha256') == digest == tree_digest(root, product) and
+            proof.get('productDisplayInputs') == list(PRODUCT_DISPLAY_INPUTS),
+            '音效报告来源提交、精确输入范围或产品源码不匹配')
     baseline = json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8'))
     defines = json.loads((directory / 'dart-defines.json').read_text(encoding='utf-8'))
     require(defines == {**baseline, **DEFINES}, '音效产品 define 与基础配置不符')

@@ -31,6 +31,7 @@ import 'package:mconnect/features/audio_effects/presentation/providers/audio_eff
 import 'package:mconnect/features/audio_effects/presentation/providers/sleep_timer_provider.dart';
 import 'package:mconnect/features/floating_lyrics/data/floating_lyrics_service.dart';
 import 'package:mconnect/features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_android_floating_lyrics_appearance.dart';
 import 'package:mconnect/features/settings/presentation/widgets/scrobble_settings_section.dart';
 import 'package:mconnect/l10n/l10n.dart';
 import 'package:mconnect/l10n/platform_labels.dart';
@@ -562,7 +563,9 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),
             title: Text(context.l10n.floatingLyricsLock),
-            subtitle: Text(context.l10n.floatingLyricsLockSubtitle),
+            subtitle: Platform.isAndroid
+                ? null
+                : Text(context.l10n.floatingLyricsLockSubtitle),
             key: const Key('floating-lyrics-lock-tile'),
             value: floatingLyrics.isLocked,
             onChanged: floatingLyrics.enabled
@@ -609,16 +612,22 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
             divisions: 20,
             onChanged: floatingLyricsNotifier.setStrokeWidth,
           ),
-          _SliderTile(
-            title: context.l10n.floatingLyricsShadowOpacity,
-            subtitle: '${(floatingLyrics.shadowOpacity * 100).round()}%',
-            icon: Icons.blur_on,
-            value: floatingLyrics.shadowOpacity,
-            min: 0,
-            max: 1,
-            divisions: 20,
-            onChanged: floatingLyricsNotifier.setShadowOpacity,
-          ),
+          if (Platform.isAndroid)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: IkAndroidFloatingLyricsAppearance(),
+            )
+          else
+            _SliderTile(
+              title: context.l10n.floatingLyricsShadowOpacity,
+              subtitle: '${(floatingLyrics.shadowOpacity * 100).round()}%',
+              icon: Icons.blur_on,
+              value: floatingLyrics.shadowOpacity,
+              min: 0,
+              max: 1,
+              divisions: 20,
+              onChanged: floatingLyricsNotifier.setShadowOpacity,
+            ),
         ],
       ),
     );

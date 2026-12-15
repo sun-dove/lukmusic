@@ -704,6 +704,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
               isTransitioning: clearTransition ? false : state.isTransitioning,
             ),
           );
+          if (clearTransition) _cancelTransitionWatchdog();
           _schedulePlaybackMemorySave();
           if (playerState.processingState == ProcessingState.completed) {
             if (!_shouldHandleCompletedEvent()) return;
@@ -833,6 +834,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       );
       _setState(
         state.copyWith(
+          isPlaying: PlatformUtils.isAndroid ? false : state.isPlaying,
           isTransitioning: false,
           error: () => 'Playback is taking longer than expected.',
         ),
@@ -1179,10 +1181,17 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
         debugPrint('playSong: play() invoked');
 
         if (requestId == _playRequestId) {
-          _setState(state.copyWith(isPlaying: true, isTransitioning: false));
+          _setState(
+            state.copyWith(
+              isPlaying: true,
+              isTransitioning: PlatformUtils.isAndroid
+                  ? state.isTransitioning
+                  : false,
+            ),
+          );
           _resetPlaybackHealthWindow(applyGrace: true);
           _schedulePlaybackMemorySave();
-          _cancelTransitionWatchdog();
+          if (!state.isTransitioning) _cancelTransitionWatchdog();
           DiagnosticsService.instance.record(
             'player',
             'play_song_ready',

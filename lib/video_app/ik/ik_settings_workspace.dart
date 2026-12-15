@@ -62,6 +62,7 @@ import 'ik_single_font_preview.dart';
 import 'ik_workspace_navigation.dart';
 import 'mobile/ik_mobile_preview.dart';
 import 'mobile/ik_mobile_lyric_fonts.dart';
+import 'mobile/ik_android_floating_lyrics_appearance.dart';
 import 'mobile/ik_mobile_scope.dart';
 
 const _androidGalleryPicker = MethodChannel(
@@ -2041,7 +2042,11 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       padding: const EdgeInsets.all(22),
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xff203b39),
+        color: PlatformUtils.isAndroid
+            ? state.backgroundColor.withValues(
+                alpha: state.backgroundOpacity ?? state.backgroundColor.a,
+              )
+            : const Color(0xff203b39),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
@@ -2116,15 +2121,25 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ? (value) => _run('lyric-style', () => notifier.setLocked(value))
             : null,
       ),
-      description: IkWorkspaceStrings.lyricsLockHint,
+      description: PlatformUtils.isAndroid
+          ? null
+          : IkWorkspaceStrings.lyricsLockHint,
     );
     return IkSettingCard(
       children: [
         ...visibility,
         if (!ikFixedFont) font,
-        preview,
+        if (!PlatformUtils.isAndroid) preview,
         ...style,
         lock,
+        if (PlatformUtils.isAndroid)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: IkAndroidFloatingLyricsAppearance(
+              preview: true,
+              showLockIconControl: true,
+            ),
+          ),
       ],
     );
   }

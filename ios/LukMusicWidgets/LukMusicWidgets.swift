@@ -103,8 +103,10 @@ private struct LukLockLyrics: Widget {
       } minimal: {
         Text(LukLyricsActivity.ContentState.minimalLine(line))
           .font(.system(size: 9, weight: .semibold))
-          .lineLimit(2).allowsTightening(true).minimumScaleFactor(0.5)
-      }.widgetURL(URL(string: "lukmusic://player"))
+          .lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
+          .allowsTightening(true).minimumScaleFactor(0.5)
+      }.contentMargins(.all, 0, for: .minimal)
+        .widgetURL(URL(string: "lukmusic://player"))
     }
   }
 }

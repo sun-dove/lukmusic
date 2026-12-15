@@ -32,6 +32,7 @@ final floatingLyricsSyncProvider = Provider<FloatingLyricsSyncController>((
 
 class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
   Future<void> ready = Future.value();
+  Future<void> _writeTail = Future.value();
 
   FloatingLyricsNotifier() : super(const FloatingLyricsSettings()) {
     _load();
@@ -50,51 +51,57 @@ class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
   }
 
   Future<void> setEnabled(bool enabled) async {
-    await _save(
-      state.copyWith(
+    await _saveChange(
+      (current) => current.copyWith(
         enabled: enabled,
         // Turning the overlay off releases the lock: a locked overlay ignores
         // every touch, so a stale lock would strand the user outside the app.
-        isLocked: enabled ? state.isLocked : false,
+        isLocked: enabled ? current.isLocked : false,
       ),
     );
   }
 
   Future<void> setTextColor(Color color) async {
-    await _save(state.copyWith(textColor: color));
+    await _saveChange((current) => current.copyWith(textColor: color));
   }
 
   Future<void> setHighlightColor(Color color) async {
-    await _save(state.copyWith(highlightColor: color));
+    await _saveChange((current) => current.copyWith(highlightColor: color));
   }
 
   Future<void> setFontSize(double fontSize) async {
-    await _save(state.copyWith(fontSize: fontSize.clamp(14, 48)));
+    await _saveChange(
+      (current) => current.copyWith(fontSize: fontSize.clamp(14, 48)),
+    );
   }
 
   Future<void> setSingleLine(bool singleLine) async {
-    await _save(state.copyWith(singleLine: singleLine));
+    await _saveChange((current) => current.copyWith(singleLine: singleLine));
   }
 
   Future<void> setFont({String? family, String? nativeFontFile}) async {
-    await _save(
-      state
+    await _saveChange(
+      (current) => current
           .copyWith(resetFont: true)
           .copyWith(fontFamily: family, nativeFontFile: nativeFontFile),
     );
   }
 
   Future<void> setStrokeWidth(double strokeWidth) async {
-    await _save(state.copyWith(strokeWidth: strokeWidth.clamp(0, 2)));
+    await _saveChange(
+      (current) => current.copyWith(strokeWidth: strokeWidth.clamp(0, 2)),
+    );
   }
 
   Future<void> setShadowOpacity(double shadowOpacity) async {
-    await _save(state.copyWith(shadowOpacity: shadowOpacity.clamp(0, 1)));
+    await _saveChange(
+      (current) => current.copyWith(shadowOpacity: shadowOpacity.clamp(0, 1)),
+    );
   }
 
   Future<void> setWindowSize({required double width, required double height}) {
-    return _save(
-      state.copyWith(
+    return _saveChange(
+      (current) => current.copyWith(
         width: width.clamp(180, 720),
         height: height.clamp(56, 220),
       ),
@@ -102,12 +109,72 @@ class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
   }
 
   Future<void> setLocked(bool isLocked) async {
-    await _save(state.copyWith(isLocked: isLocked));
+    await _saveChange((current) => current.copyWith(isLocked: isLocked));
   }
 
   Future<void> setPositionY(double positionY) async {
     if (positionY < 0) return;
-    await _save(state.copyWith(positionY: positionY));
+    await _saveChange((current) => current.copyWith(positionY: positionY));
+  }
+
+  /// Android 外观编辑在写入成功后发布新状态，连续拖动按顺序合并最新偏好。
+  Future<void> updateAppearance({
+    Color? textColor,
+    Color? highlightColor,
+    Color? backgroundColor,
+    double? backgroundOpacity,
+    double? fontSize,
+    double? shadowOpacity,
+    bool? showLockIcon,
+  }) {
+    return _saveAndPublishChange(
+      (current) => current.copyWith(
+        textColor: textColor,
+        highlightColor: highlightColor,
+        backgroundColor: backgroundColor,
+        backgroundOpacity: backgroundOpacity?.clamp(0.0, 1.0),
+        fontSize: fontSize?.clamp(14.0, 48.0),
+        shadowOpacity: shadowOpacity?.clamp(0.0, 1.0),
+        showLockIcon: showLockIcon,
+      ),
+    );
+  }
+
+  /// Queues a settings change against the latest value after earlier writes
+  /// finish, then publishes it only after the Hive write succeeds.
+  @protected
+  Future<void> saveSettingsChange(
+    FloatingLyricsSettings Function(FloatingLyricsSettings) update,
+  ) => _enqueueSave(update, publishAfterWrite: true);
+
+  Future<void> _saveChange(
+    FloatingLyricsSettings Function(FloatingLyricsSettings) update,
+  ) async {
+    state = update(state);
+    try {
+      await _enqueueSave(update, publishAfterWrite: false);
+    } catch (e, s) {
+      debugPrint('FloatingLyricsNotifier save failed: $e');
+      debugPrint('$s');
+    }
+  }
+
+  Future<void> _saveAndPublishChange(
+    FloatingLyricsSettings Function(FloatingLyricsSettings) update,
+  ) => _enqueueSave(update, publishAfterWrite: true);
+
+  Future<void> _enqueueSave(
+    FloatingLyricsSettings Function(FloatingLyricsSettings) update, {
+    required bool publishAfterWrite,
+  }) {
+    final operation = _writeTail.then((_) async {
+      final next = update(state);
+      final box = await Hive.openBox(_floatingLyricsBoxName);
+      await box.put(_floatingLyricsKey, next.toJson());
+      if (publishAfterWrite && mounted) state = next;
+    });
+    _writeTail = operation.catchError((Object _) {});
+    return operation;
   }
 
   /// Toggles the switch from outside the settings page — currently the
@@ -134,17 +201,6 @@ class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
       debugPrint('$s');
     }
     await setEnabled(true);
-  }
-
-  Future<void> _save(FloatingLyricsSettings settings) async {
-    state = settings;
-    try {
-      final box = await Hive.openBox(_floatingLyricsBoxName);
-      await box.put(_floatingLyricsKey, settings.toJson());
-    } catch (e, s) {
-      debugPrint('FloatingLyricsNotifier save failed: $e');
-      debugPrint('$s');
-    }
   }
 }
 
@@ -576,6 +632,8 @@ class FloatingLyricsSyncController {
       settings.textColor.toARGB32(),
       settings.highlightColor.toARGB32(),
       settings.backgroundColor.toARGB32(),
+      settings.backgroundOpacity ?? settings.backgroundColor.a,
+      settings.showLockIcon,
       settings.fontSize,
       settings.strokeWidth,
       settings.shadowOpacity,
