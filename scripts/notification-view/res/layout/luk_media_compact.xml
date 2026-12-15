@@ -1,19 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="48dp"
     android:orientation="horizontal"
-    android:gravity="center_vertical"
-    android:background="@drawable/luk_media_surface"
-    android:paddingStart="10dp"
-    android:paddingEnd="6dp"
-    android:paddingTop="6dp"
-    android:paddingBottom="6dp">
+    android:gravity="center_vertical">
 
     <ImageView
         android:id="@+id/luk_media_art"
         android:layout_width="40dp"
         android:layout_height="40dp"
+        android:layout_marginEnd="10dp"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop" />
 
@@ -21,7 +17,6 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:layout_marginStart="10dp"
         android:layout_marginEnd="4dp"
         android:orientation="vertical">
 
@@ -31,8 +26,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp"
+            android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
             android:textStyle="bold" />
 
         <TextView
@@ -41,29 +35,6 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#BCCCD4"
-            android:textSize="12sp" />
+            android:textAppearance="@android:style/TextAppearance.Material.Notification" />
     </LinearLayout>
-
-    <ImageView
-        android:id="@+id/luk_media_previous"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:padding="12dp"
-        android:tint="#F6FAFF" />
-
-    <ImageView
-        android:id="@+id/luk_media_toggle"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:padding="12dp"
-        android:background="@drawable/luk_media_primary"
-        android:tint="#102A34" />
-
-    <ImageView
-        android:id="@+id/luk_media_next"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:padding="12dp"
-        android:tint="#F6FAFF" />
 </LinearLayout>

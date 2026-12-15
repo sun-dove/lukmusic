@@ -56,19 +56,24 @@ def main():
         if override.read_text(encoding='utf-8') != expected:
             raise SystemExit('现有依赖覆盖配置不匹配')
     before = b'        // TODO: Look at setColorized\n'
-    metadata = b'            MediaDescriptionCompat description = mediaMetadata.getDescription();\n'
-    if original.count(before) != 1 or original.count(metadata) != 1:
+    metadata = (b'        if (mediaMetadata != null) {\n'
+                b'            MediaDescriptionCompat description = mediaMetadata.getDescription();\n')
+    style = b'        final MediaStyle style = new MediaStyle()\n'
+    if any(original.count(line) != 1 for line in (before, metadata, style)):
         raise SystemExit('通知补丁未命中唯一位置')
     patched = original.replace(before, b'        builder.setColorized(false);\n')
-    patched = patched.replace(metadata, metadata +
-        b'            LukMediaCard.apply(this, builder, description, nativeActions, compactActionIndices);\n')
+    patched = patched.replace(metadata,
+        b'        MediaDescriptionCompat description = mediaMetadata == null ? null : mediaMetadata.getDescription();\n'
+        b'        if (description != null) {\n')
+    patched = patched.replace(style,
+        b'        final MediaStyle style = LukMediaCard.style(this, builder, description)\n')
     view = root / 'scripts/notification-view'
     shutil.copytree(source, target, ignore=shutil.ignore_patterns('.git', '.dart_tool', '.gradle', 'build'))
     shutil.copytree(view / 'res', target / 'android/src/main/res', dirs_exist_ok=True)
     shutil.copyfile(view / 'LukMediaCard.java', (target / JAVA_PATH).with_name('LukMediaCard.java'))
     (target / JAVA_PATH).write_bytes(patched)
     override.write_text(expected + '  audio_service:\n    path: .ik-packages/audio_service\n', encoding='utf-8')
-    print('audio_service 0.18.18 隔离通知补丁通过，折叠卡与模板着色各命中 1 处')
+    print('audio_service 0.18.18 隔离通知补丁通过，元数据、装饰媒体卡与模板着色各命中 1 处')
 
 
 if __name__ == '__main__':
