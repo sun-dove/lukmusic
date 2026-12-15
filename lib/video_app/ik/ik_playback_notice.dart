@@ -64,35 +64,49 @@ class _IkPlaybackNoticeState extends State<IkPlaybackNotice> {
     final colors = theme.colorScheme;
     final viewport = MediaQuery.sizeOf(context);
     final panelWidth = math.min(380.0, math.max(0.0, viewport.width - 40));
+    final singleLine =
+        ikWindowsPagePreviewEnabled &&
+        (widget._summaryOnly || widget._useViewport);
     final actionStyle = TextButton.styleFrom(
       minimumSize: const Size(0, 32),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      textStyle: const TextStyle(fontSize: 12),
+      textStyle: singleLine
+          ? theme.textTheme.labelLarge?.copyWith(fontSize: 12)
+          : const TextStyle(fontSize: 12),
     );
-    final shortTitle = ikWindowsPagePreviewEnabled && widget._summaryOnly;
     final title = Text(
       widget.title,
-      maxLines: shortTitle ? 1 : null,
-      overflow: shortTitle ? TextOverflow.ellipsis : null,
+      maxLines: singleLine ? 1 : null,
+      overflow: singleLine ? TextOverflow.ellipsis : null,
       style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
     );
-    return Wrap(
-      key: const ValueKey('ik-playback-compact-status'),
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 2,
-      runSpacing: 0,
+    const key = ValueKey('ik-playback-compact-status');
+    Widget layout({required List<Widget> children}) => singleLine
+        ? Row(
+            key: key,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 2,
+            children: children,
+          )
+        : Wrap(
+            key: key,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            children: children,
+          );
+    return layout(
       children: [
-        Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: shortTitle
-              ? Tooltip(
-                  message: widget.title,
-                  excludeFromSemantics: true,
-                  child: title,
-                )
-              : title,
-        ),
+        if (singleLine)
+          Flexible(
+            child: Tooltip(
+              message: widget.title,
+              excludeFromSemantics: true,
+              child: title,
+            ),
+          )
+        else
+          Padding(padding: const EdgeInsets.only(right: 4), child: title),
         if (widget.onAction != null)
           TextButton(
             onPressed: widget.onAction,

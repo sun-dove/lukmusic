@@ -1,5 +1,6 @@
 import '../../l10n/ik_song_comment_strings.dart';
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -169,6 +170,7 @@ class IkPlaybackBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final previewControls = ikWindowsPagePreviewEnabled;
     final stableTools = previewControls && _seekPreview;
+    final detailBar = stableTools && !inlineLyrics;
     // 可见时提示按整窗定位，进入独立播放器时一起移除主栏的滑块和提示浮层。
     if (previewControls && !Visibility.of(context)) {
       return const SizedBox.shrink();
@@ -256,6 +258,12 @@ class IkPlaybackBar extends ConsumerWidget {
           (entry) => entry.id == song.id && entry.platform == song.platform,
         );
     final scheme = Theme.of(context).colorScheme;
+    final artist = Text(
+      song?.artistNames ?? '',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+    );
     final songInformation = InkWell(
       onTap: song == null ? null : onOpen,
       borderRadius: BorderRadius.circular(8),
@@ -279,16 +287,17 @@ class IkPlaybackBar extends ConsumerWidget {
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  if (song != null || stableTools)
-                    Text(
-                      song?.artistNames ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: scheme.onSurfaceVariant,
+                  if (stableTools)
+                    SizedBox(
+                      height:
+                          MediaQuery.textScalerOf(context).scale(12) * 1.5 + 8,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: detailBar ? compactNotice ?? artist : artist,
                       ),
-                    ),
+                    )
+                  else if (song != null)
+                    artist,
                 ],
               ),
             ),
@@ -591,8 +600,7 @@ class IkPlaybackBar extends ConsumerWidget {
     // 左侧按封面、曲名、喜欢与评论、歌词或状态共用的空间排版。
     final songScale = MediaQuery.textScalerOf(context).scale(13) / 13;
     final auxiliaryWidth = 110 * songScale;
-    final minimumLeftWidth =
-        64 + 52 * songScale + 46 + 40 + 12 + auxiliaryWidth;
+    final minimumLeftWidth = 64 + 92 * songScale + 46 + 12 + auxiliaryWidth;
     Widget roomyTools() {
       return Wrap(
         alignment: WrapAlignment.end,
@@ -653,12 +661,14 @@ class IkPlaybackBar extends ConsumerWidget {
           final heartGap = likeButton == null ? 0.0 : 6.0;
           final commentsWidth = commentsButton == null ? 0.0 : 40.0;
           final naturalWidth = naturalSongWidth(context);
-          final reserve = stableTools ? 12 + auxiliaryWidth : 0.0;
+          final reserve = stableTools && inlineLyrics
+              ? 12 + auxiliaryWidth
+              : 0.0;
           final maximumSongWidth =
               (size.maxWidth - heartWidth - heartGap - commentsWidth - reserve)
                   .clamp(64.0, 64 + 148 * scale)
                   .toDouble();
-          final songWidth = naturalWidth < maximumSongWidth
+          final songWidth = !detailBar && naturalWidth < maximumSongWidth
               ? naturalWidth
               : maximumSongWidth;
           final songGroup = Row(
@@ -678,7 +688,7 @@ class IkPlaybackBar extends ConsumerWidget {
             ],
           );
           final Widget? supplement =
-              playbackNotice ??
+              (detailBar ? null : playbackNotice) ??
               (inlineLyrics && currentSong != null
                   ? (preciseLyrics
                         ? IkPlaybackLyrics.precise
@@ -716,7 +726,8 @@ class IkPlaybackBar extends ConsumerWidget {
                   child: supplement,
                 )
               : SizedBox(width: width, child: supplement);
-          if (availableSupplement >= supplementMinimum) {
+          if (availableSupplement + precisionErrorTolerance >=
+              supplementMinimum) {
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
