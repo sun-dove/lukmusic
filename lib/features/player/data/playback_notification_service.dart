@@ -2,6 +2,7 @@
 // ignore_for_file: experimental_member_use
 
 import 'dart:async';
+import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -302,6 +303,7 @@ class AudioServicePlayerController
         config: AudioServiceConfig(
           androidNotificationChannelId: _playbackNotificationChannelId,
           androidNotificationChannelName: channelName,
+          notificationColor: const Color(0xff008577),
           // 状态栏图标必须是纯白单色 drawable：带背景的自适应 launcher 图标会被
           // Android 5.0+ 的系统整块涂灰（通知栏里的灰方块就是这个原因）。
           // 【需真机验收】
