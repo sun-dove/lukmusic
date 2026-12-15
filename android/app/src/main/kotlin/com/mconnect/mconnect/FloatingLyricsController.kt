@@ -1314,7 +1314,7 @@ class FloatingLyricsController(
     }
 
     private fun showUnlockMenu(anchor: View) {
-        PopupMenu(activity, anchor).apply {
+        PopupMenu(activity, anchor, Gravity.END).apply {
             menu.add("解锁桌面歌词").setOnMenuItemClickListener {
                 toggleLock()
                 true

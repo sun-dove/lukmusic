@@ -162,6 +162,7 @@ jobs:
           PY
           python3 native/ik_spatial/prepare_android.py --package-dir .ik-packages/just_audio
           python3 native/ik_impulse/prepare_android.py --package-dir .ik-packages/just_audio
+          python3 scripts/prepare_android_notification.py
           flutter pub get --offline
           python3 - <<'PY'
           import json
