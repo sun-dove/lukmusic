@@ -152,8 +152,10 @@ void main() {
           }
           status['lockActive'] = true;
           status['dismissed'] = false;
+          status['resumeAfterUnlock'] = false;
         case 'stopLock':
           status['lockActive'] = false;
+          status['resumeAfterUnlock'] = false;
       }
       return Map.of(status);
     });
@@ -440,6 +442,50 @@ void main() {
     await restored.setDesktopEnabled(true);
     expect(restored.lockActive, isTrue);
     expect(player.pauses, 0);
+  });
+
+  test('锁定时只保留系统播放卡，解锁回前台恢复原先暂停的灵动岛', () async {
+    final service = await beginSong(withCard: true);
+    calls.clear();
+    status.addAll({
+      'lockActive': false,
+      'waitingForUnlock': true,
+      'resumeAfterUnlock': true,
+    });
+    await incoming('state', Map.of(status));
+    expect(service.desktopEnabled, isTrue);
+    clock.sample(8);
+    await Future<void>.delayed(Duration.zero);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(calls, isNot(contains('startLock')));
+    await player.pause();
+    clock.sample(8, status: IkPlaybackClockStatus.paused);
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    try {
+      status['waitingForUnlock'] = false;
+      await incoming('refresh', {});
+      expect(calls, isNot(contains('startLock')));
+      expect(service.desktopEnabled, isTrue);
+    } finally {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await Future.wait([service.refresh(), service.refresh()]);
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    expect(service.lockActive, isTrue);
+    expect(player.toggles, 0);
+    expect(player.pauses, 1);
+  });
+
+  test('解锁后手动关闭桌面歌词优先于锁屏前的恢复标记', () async {
+    final service = await beginSong(withCard: true);
+    status.addAll({'lockActive': false, 'resumeAfterUnlock': true});
+    await incoming('state', Map.of(status));
+    calls.clear();
+    await service.setDesktopEnabled(false);
+    await service.refresh();
+    expect(service.desktopEnabled, isFalse);
+    expect(calls, isNot(contains('startLock')));
   });
 
   test('实时活动禁用时自动显示播放卡歌词，前奏和切歌恢复歌曲信息', () async {

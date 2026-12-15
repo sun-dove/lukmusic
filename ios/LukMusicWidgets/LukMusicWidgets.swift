@@ -124,13 +124,12 @@ private struct IslandLyricText: View {
   var body: some View {
     let text = minimal ? LukLyricsActivity.ContentState.minimalLine(line)
       : LukLyricsActivity.ContentState.compactParts(line).trailing
-    let dense = minimal && text.count > (limited ? 6 : 8)
-    let minimalSize: CGFloat = dense ? 8.5 : 10
-    let size: CGFloat = minimal ? minimalSize : 11
+    let size: CGFloat = limited ? 10 : 11
     Text(text)
-      .font(.system(size: limited ? 8 : size, weight: .medium))
-      .lineLimit(dense ? 3 : 2).multilineTextAlignment(.center)
-      .allowsTightening(true).minimumScaleFactor(0.75)
+      .font(.system(size: size, weight: .medium))
+      .lineLimit(2).multilineTextAlignment(.center)
+      .allowsTightening(true).minimumScaleFactor(0.94)
+      .padding(.horizontal, minimal ? 2 : 0)
   }
 }
 

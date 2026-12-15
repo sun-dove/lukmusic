@@ -72,6 +72,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var updates = LukLyricsPublication()
   private var retiring = Set<String>()
   private var dismissed = false
+  private var waitingForUnlock = !UIApplication.shared.isProtectedDataAvailable
+  private var resumeAfterUnlock = false
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
   private var snapshot: LukWidgetSnapshot?
@@ -89,6 +91,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private init(_ channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(locked(_:)),
+      name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(unlocked(_:)),
       name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
@@ -124,6 +128,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
      "pipPossible": picture.possible, "pipPhase": picture.phase, "frames": picture.frames,
      "revision": timeline.revision, "position": timeline.seconds(at: ProcessInfo.processInfo.systemUptime),
      "lockAllowed": ActivityAuthorizationInfo().areActivitiesEnabled,
+     "waitingForUnlock": waitingForUnlock || (resumeAfterUnlock && !retiring.isEmpty),
+     "resumeAfterUnlock": resumeAfterUnlock,
      "lockActive": activity != nil, "dismissed": dismissed, "message": message ?? ""]
   }
   private func notify() { if ready { channel.invokeMethod("state", arguments: state) } }
@@ -175,6 +181,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       if timeline.key.isEmpty {
         if picture.prepared { picture.stop() }
+        resumeAfterUnlock = false
         endActivity()
       } else {
         picture.refresh(force: args["discontinuity"] as? Bool == true)
@@ -196,6 +203,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     case "startLock":
       message = nil
       guard !timeline.key.isEmpty else { result(failure("no_song", "请先选择歌曲")); return }
+      guard !waitingForUnlock, UIApplication.shared.isProtectedDataAvailable,
+            !resumeAfterUnlock || retiring.isEmpty else {
+        result(state); return
+      }
       guard ActivityAuthorizationInfo().areActivitiesEnabled else {
         result(failure("live_disabled", "请在系统设置中允许 LukMusic 实时活动")); return
       }
@@ -213,7 +224,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         }
         result(state)
       } catch { result(failure("live_failed", error.localizedDescription)) }
-    case "stopLock": endActivity(); result(state)
+    case "stopLock":
+      resumeAfterUnlock = false
+      endActivity(); result(state)
     default: result(FlutterMethodNotImplemented)
     }
   }
@@ -222,7 +235,31 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     message = text; notify(); return FlutterError(code: code, message: text, details: nil)
   }
 
+  @objc private func locked(_ notification: Notification) {
+    retireForLock()
+  }
+
+  private func retireForLock() {
+    guard !waitingForUnlock else { return }
+    waitingForUnlock = true
+    if activity?.activityState == .dismissed {
+      dismissed = true
+    }
+    // 锁屏与灵动岛共用活动。普通返回主屏时仍由原句柄继续发布。
+    let current = activity
+    if let current {
+      resumeAfterUnlock = !dismissed && (current.activityState == .active || current.activityState == .stale)
+      detachActivity()
+      retire(current)
+    }
+    for item in Activity<LukLyricsActivity>.activities where item.id != current?.id {
+      retire(item)
+    }
+    notify()
+  }
+
   @objc private func unlocked(_ notification: Notification) {
+    waitingForUnlock = false
     guard ready else { return }
     restoreActivity()
     publish()
@@ -235,6 +272,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func restoreActivity() {
+    guard !waitingForUnlock else { return }
     func usable(_ item: Activity<LukLyricsActivity>) -> Bool {
       !retiring.contains(item.id) && (item.activityState == .active || item.activityState == .stale)
     }
@@ -254,6 +292,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     publication?.cancel(); publication = nil
     updates.restore(current.content.state, staleDate: current.content.staleDate)
     dismissed = false
+    resumeAfterUnlock = false
     activity = current
     observation?.cancel()
     observation = Task { @MainActor [weak self] in
@@ -279,13 +318,21 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func endActivity() {
     guard let old = activity else { return }
-    retiring.insert(old.id)
     detachActivity()
+    retire(old)
+    notify()
+  }
+
+  private func retire(_ old: Activity<LukLyricsActivity>) {
+    guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
     Task { @MainActor [weak self] in
       await old.end(nil, dismissalPolicy: .immediate)
-      self?.retiring.remove(old.id)
+      guard let self else { return }
+      self.retiring.remove(old.id)
+      if self.resumeAfterUnlock && !self.waitingForUnlock && self.retiring.isEmpty {
+        self.channel.invokeMethod("refresh", arguments: [:])
+      }
     }
-    notify()
   }
 
   private func schedule() {
@@ -324,6 +371,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func publish(force: Bool = false) {
     guard let current = activity, !timeline.key.isEmpty else { return }
+    guard UIApplication.shared.isProtectedDataAvailable else { retireForLock(); return }
     if timeline.takeSampleRequest(at: ProcessInfo.processInfo.systemUptime) {
       channel.invokeMethod("sample", arguments: ["key": timeline.key])
       return

@@ -61,6 +61,8 @@ class IosSystemLyrics extends ChangeNotifier {
   late final void Function(String, String?)? _card;
   (String, String?)? _lastCard;
   bool _desktopWanted = false;
+  bool _waitingForUnlock = false;
+  bool _resumeAfterUnlock = false;
   bool _dismissalHandled = false;
   bool _startFailed = false;
   bool _needsHandshake = false;
@@ -195,6 +197,8 @@ class IosSystemLyrics extends ChangeNotifier {
             : 'idle');
     lockAllowed = data['lockAllowed'] == true;
     lockActive = data['lockActive'] == true;
+    _waitingForUnlock = data['waitingForUnlock'] == true;
+    _resumeAfterUnlock = data['resumeAfterUnlock'] == true;
     final dismissed = !lockActive && data['dismissed'] == true;
     final newlyDismissed = dismissed && !_dismissalHandled;
     if (lockActive) {
@@ -529,13 +533,14 @@ class IosSystemLyrics extends ChangeNotifier {
       }
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (_desktopWanted &&
+          !_waitingForUnlock &&
           !_startFailed &&
           lockAllowed &&
           !lockActive &&
           !busy &&
           (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
           song != null &&
-          player.isPlaying &&
+          (player.isPlaying || _resumeAfterUnlock) &&
           !player.isTransitioning &&
           player.error == null) {
         await _changeActivity('startLock');
@@ -603,7 +608,9 @@ class IosSystemLyrics extends ChangeNotifier {
       if (_closed) return;
       final data = await channel.invokeMapMethod<String, dynamic>(method);
       if (data != null) await _state(data);
-      if (method == 'startLock') _startFailed = !lockActive;
+      if (method == 'startLock') {
+        _startFailed = !lockActive && !_waitingForUnlock;
+      }
     } on PlatformException catch (e) {
       if (method == 'startLock') _startFailed = true;
       _error(e.message ?? '系统未能完成操作');
