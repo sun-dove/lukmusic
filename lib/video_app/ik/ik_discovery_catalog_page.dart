@@ -95,11 +95,6 @@ class _IkDiscoveryCatalogPageState
                         style: Theme.of(context).textTheme.headlineMedium
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        IkRecommendationCatalogStrings.intro,
-                        style: TextStyle(color: colors.onSurfaceVariant),
-                      ),
                       const SizedBox(height: 18),
                       LayoutBuilder(
                         builder: (context, constraints) {
@@ -121,7 +116,6 @@ class _IkDiscoveryCatalogPageState
                                 child: _DiscoveryEntryCard(
                                   icon: Icons.new_releases_outlined,
                                   title: IkStrings.newSongs,
-                                  subtitle: IkPersonalDailyStrings.heading,
                                   wide: wide,
                                   onTap: () => widget.onNavigate('/new-songs'),
                                 ),
@@ -441,13 +435,14 @@ class _DiscoveryEntryCard extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.wide,
     required this.onTap,
   });
 
   final IconData icon;
-  final String title, subtitle;
+  final String title;
+  final String? subtitle;
   final bool wide;
   final VoidCallback onTap;
 
@@ -470,10 +465,10 @@ class _DiscoveryEntryCard extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-        if (wide) ...[
+        if (wide && subtitle != null) ...[
           const SizedBox(height: 5),
           Text(
-            subtitle,
+            subtitle!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(

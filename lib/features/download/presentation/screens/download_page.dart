@@ -382,11 +382,6 @@ class DownloadPage extends ConsumerWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.drive_folder_upload),
                         title: const Text('选择其他位置…'),
-                        subtitle: Text(
-                          PlatformUtils.isAndroid
-                              ? '系统目录选择器（SAF）：可直接选择 SD 卡或其他目录'
-                              : '系统文件夹选择器；不可写时会提示，不会改动设置',
-                        ),
                         enabled: !isSaving,
                         onTap: chooseCustomDirectory,
                       ),

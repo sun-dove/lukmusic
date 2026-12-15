@@ -245,12 +245,10 @@ class IkLyricsStylePanel extends StatelessWidget {
                   label: const Text(IkLyricsStyleStrings.importFont),
                 ),
               ),
-            if (!ikSingleFontPreview) ...[
+            if (!ikSingleFontPreview && currentFontLabel != null) ...[
               const SizedBox(height: 6),
               Text(
-                currentFontLabel == null
-                    ? IkLyricsStyleStrings.savedFonts
-                    : IkLyricsStyleStrings.currentFont(currentFontLabel!),
+                IkLyricsStyleStrings.currentFont(currentFontLabel!),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -492,7 +490,6 @@ class _IkEstimatedWordPreviewControlState
             key: const ValueKey('ik-estimated-word-preview-switch'),
             contentPadding: EdgeInsets.zero,
             title: const Text(IkLyricsStyleStrings.wordPreview),
-            subtitle: const Text(IkLyricsStyleStrings.wordPreviewHint),
             value: enabled,
             onChanged: _saving ? null : _setEnabled,
           ),

@@ -150,8 +150,6 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                           : IkStrings.home,
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
-                    const SizedBox(height: 8),
-                    const Text(IkStrings.discoveryHint),
                   ],
                   SizedBox(height: aligned ? 16 : 20),
                   if (widget.workspace) ...[
@@ -182,8 +180,6 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                               style: Theme.of(context).textTheme.headlineSmall
                                   ?.copyWith(fontWeight: FontWeight.w500),
                             ),
-                            const SizedBox(height: 10),
-                            const Text(IkWorkspaceStrings.discoveryFeatureHint),
                             const SizedBox(height: 18),
                             FilledButton.icon(
                               onPressed: () => widget.onNavigate('/new-songs'),
@@ -601,15 +597,6 @@ class _DiscoveryHero extends StatelessWidget {
                               height: 1.3,
                               fontWeight: FontWeight.w500,
                               color: colors.onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 9),
-                          Text(
-                            IkWorkspaceStrings.discoveryFeatureHint,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.65,
-                              color: colors.onSurfaceVariant,
                             ),
                           ),
                           const SizedBox(height: 12),

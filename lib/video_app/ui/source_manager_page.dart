@@ -749,7 +749,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         key: const ValueKey('manager-auto-switch'),
         contentPadding: EdgeInsets.zero,
         title: const Text(SourceStrings.autoSwitch),
-        subtitle: const Text(SourceStrings.autoSwitchHint),
         value: _value.autoSwitch,
         onChanged: _busy
             ? null
@@ -760,7 +759,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         key: const ValueKey('manager-highest'),
         contentPadding: EdgeInsets.zero,
         title: const Text(SourceStrings.highest),
-        subtitle: const Text(SourceStrings.highestSourceHint),
         value: _value.highestQuality,
         onChanged: _busy
             ? null
@@ -853,16 +851,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                         style: theme.textTheme.labelLarge?.copyWith(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        sourceFirst
-                            ? SourceStrings.sourceFirstHint
-                            : SourceStrings.officialFirstHint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 11,
-                          color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -1289,16 +1277,16 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                _filtered
-                    ? ExpandedStrings.filterCount(entries.length)
-                    : ExpandedStrings.orderHint,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.4,
+              if (_filtered) ...[
+                const SizedBox(height: 8),
+                Text(
+                  ExpandedStrings.filterCount(entries.length),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
                 ),
-              ),
+              ],
             ],
           ],
         ),
@@ -1628,11 +1616,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               IkSourceWorkspaceStrings.playbackPolicy,
               style: theme.textTheme.titleMedium,
             ),
-            const SizedBox(height: 6),
-            Text(
-              IkSourceWorkspaceStrings.policyHint,
-              style: theme.textTheme.bodySmall,
-            ),
             const SizedBox(height: 20),
             if (widget.playbackQualityControl != null) ...[
               _organizedPolicyField(
@@ -1652,7 +1635,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               key: const ValueKey('manager-auto-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text(SourceStrings.autoSwitch),
-              subtitle: const Text(SourceStrings.autoSwitchHint),
               value: _value.autoSwitch,
               onChanged: _busy
                   ? null
@@ -1677,11 +1659,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             Text(
               IkSourceWorkspaceStrings.importLink,
               style: theme.textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              IkSourceWorkspaceStrings.addHint,
-              style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
             LayoutBuilder(
@@ -2150,24 +2127,23 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               scrollDirection: Axis.horizontal,
               child: Row(children: filters),
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _filtered
-                  ? ExpandedStrings.filterCount(entries.length)
-                  : ExpandedStrings.orderHint,
-              maxLines: widget.modernWorkspace ? null : 1,
-              overflow: widget.modernWorkspace
-                  ? TextOverflow.visible
-                  : TextOverflow.ellipsis,
-              style: widget.modernWorkspace
-                  ? theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      height: 1.4,
-                    )
-                  : theme.textTheme.bodySmall,
+          if (_filtered)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                ExpandedStrings.filterCount(entries.length),
+                maxLines: widget.modernWorkspace ? null : 1,
+                overflow: widget.modernWorkspace
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+                style: widget.modernWorkspace
+                    ? theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        height: 1.4,
+                      )
+                    : theme.textTheme.bodySmall,
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -2396,11 +2372,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                       ? SourceStrings.customFirst
                       : ExpandedStrings.officialFirst,
                 ),
-                subtitle: Text(
-                  sourceFirst
-                      ? SourceStrings.sourceFirstHint
-                      : SourceStrings.officialFirstHint,
-                ),
                 trailing: _value.sourceFirst == sourceFirst
                     ? const Icon(Icons.check)
                     : null,
@@ -2411,7 +2382,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             SwitchListTile(
               key: const ValueKey('manager-auto-switch'),
               title: const Text(SourceStrings.autoSwitch),
-              subtitle: const Text(SourceStrings.autoSwitchHint),
               value: _value.autoSwitch,
               onChanged: _operationBusy
                   ? null
@@ -2420,7 +2390,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             SwitchListTile(
               key: const ValueKey('manager-highest'),
               title: const Text(SourceStrings.highest),
-              subtitle: const Text(SourceStrings.highestSourceHint),
               value: _value.highestQuality,
               onChanged: _operationBusy
                   ? null
@@ -3083,9 +3052,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                         title: const Text(
                                           SourceStrings.highest,
                                         ),
-                                        subtitle: const Text(
-                                          SourceStrings.highestSourceHint,
-                                        ),
                                         value: _value.highestQuality,
                                         onChanged: _busy
                                             ? null
@@ -3151,16 +3117,16 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: Text(
-                                        _filtered
-                                            ? ExpandedStrings.filterCount(
+                                      child: _filtered
+                                          ? Text(
+                                              ExpandedStrings.filterCount(
                                                 entries.length,
-                                              )
-                                            : ExpandedStrings.orderHint,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall,
-                                      ),
+                                              ),
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall,
+                                            )
+                                          : const SizedBox.shrink(),
                                     ),
                                     TextButton(
                                       key: const ValueKey(
@@ -3326,14 +3292,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                 ? IkSourceWorkspaceStrings.noSources
                                 : ExpandedStrings.noMatches,
                           ),
-                          if (_value.entries.isEmpty) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              IkSourceWorkspaceStrings.noSourcesHint,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -3574,12 +3532,12 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                _filtered
-                    ? ExpandedStrings.filterCount(entries.length)
-                    : ExpandedStrings.orderHint,
-                style: theme.textTheme.bodySmall,
-              ),
+              child: _filtered
+                  ? Text(
+                      ExpandedStrings.filterCount(entries.length),
+                      style: theme.textTheme.bodySmall,
+                    )
+                  : const SizedBox.shrink(),
             ),
             const SizedBox(width: 8),
             TextButton(

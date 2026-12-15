@@ -148,11 +148,6 @@ class _IkSearchPageState extends State<IkSearchPage> {
                       ),
                   ],
                 ),
-                if (widget.search.query.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 28),
-                    child: Text(IkStrings.searchIntro),
-                  ),
               ],
             ),
           ),

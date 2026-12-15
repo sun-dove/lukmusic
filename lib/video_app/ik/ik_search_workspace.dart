@@ -377,11 +377,6 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                           ),
                         ),
                       ),
-                      if (widget.search.query.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 28),
-                          child: Text(IkStrings.searchIntro),
-                        ),
                     ],
                   ),
                 ),
@@ -564,14 +559,6 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                   const SizedBox(height: 18),
                   _platformTabs(context),
                 ],
-                if (widget.search.query.isEmpty &&
-                    widget.onRetryHot == null &&
-                    (widget.recommendations == null ||
-                        widget.platformResultTabs))
-                  const Padding(
-                    padding: EdgeInsets.only(top: 28),
-                    child: Text(IkStrings.searchIntro),
-                  ),
               ],
             ),
           ),
@@ -913,13 +900,6 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                       ),
                   ],
                 ),
-                if (!widget.fullRecommendations)
-                  Text(
-                    widget.compactDiscovery
-                        ? IkLibraryRevisionStrings.compactRecommendationHint
-                        : IkLibraryRevisionStrings.recommendationHint,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
                 if (recommendations.isLoading) const LinearProgressIndicator(),
               ],
             ),

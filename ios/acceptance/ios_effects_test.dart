@@ -87,6 +87,38 @@ void main() {
     AppPlatform.android,
     AppPlatform.windows,
   ]) {
+    for (final scene in [
+      (name: '普通屏', size: const Size(393, 852), scale: 1.0),
+      (name: '窄屏大字', size: const Size(320, 568), scale: 1.8),
+    ]) {
+      testWidgets('${platform.name} ${scene.name} 音效设置移除纯说明并保留数值和控件', (
+        tester,
+      ) async {
+        await _openSettings(
+          tester,
+          box,
+          platform: platform,
+          size: scene.size,
+          textScale: scene.scale,
+          spatialBackend: _SpatialBackend(failing: false),
+        );
+        expect(find.text(IkWorkspaceStrings.spatialHint), findsNothing);
+        expect(find.text(IkWorkspaceStrings.playQualityHint), findsNothing);
+        expect(find.text(WindowsMusicStrings.balancedHint), findsNothing);
+        expect(find.text(IkWorkspaceStrings.spatial), findsOneWidget);
+        expect(_control(IkWorkspaceStrings.spatial, Switch), findsOneWidget);
+        expect(_control(IkWorkspaceStrings.strength, Slider), findsOneWidget);
+        expect(
+          _control(WindowsMusicStrings.playQuality, IkSelect<String>),
+          findsOneWidget,
+        );
+        expect(find.text('65%'), findsOneWidget);
+        expect(find.text('800 ms'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
     testWidgets('${platform.name} 预设常规状态单行，失败时显示原因并可重试', (tester) async {
       // ignore: invalid_use_of_visible_for_testing_member
       PlatformUtils.setDebugOverride(platform);
@@ -499,7 +531,7 @@ void main() {
     });
   }
 
-  testWidgets('iPhone 同时播放按系统读回显示，保存失败说明可见', (tester) async {
+  testWidgets('iPhone 同时播放按系统读回显示，保存失败状态可见', (tester) async {
     var system = false;
     var stored = false;
     var refuse = false;
@@ -522,7 +554,7 @@ void main() {
       findsOneWidget,
     );
     await _tap(tester, toggle);
-    expect(hint, findsOneWidget);
+    expect(hint, findsNothing);
     expect(
       (tester.widget<Switch>(toggle).value, stored, system),
       (true, true, true),
@@ -548,7 +580,7 @@ void main() {
     (name: '普通屏', size: const Size(393, 852), scale: 1.0),
     (name: '短屏大字', size: const Size(320, 568), scale: 1.8),
   ]) {
-    testWidgets('iPhone ${scene.name} 同时播放时可看到锁屏播放器说明', (tester) async {
+    testWidgets('iPhone ${scene.name} 同时播放显示实际状态，不显示解释副标题', (tester) async {
       final mix = IosPlaybackMix(
         readPreference: () => true,
         save: (_) async {},
@@ -564,10 +596,10 @@ void main() {
         textScale: scene.scale,
       );
       final hint = find.text('关闭后可在锁屏显示系统播放器和歌词');
-      expect(hint, findsOneWidget);
-      await tester.ensureVisible(hint);
-      await tester.pumpAndSettle();
-      expect(hint.hitTestable(), findsOneWidget);
+      expect(hint, findsNothing);
+      final toggle = find.byKey(const ValueKey('ios-concurrent-playback'));
+      expect(toggle, findsOneWidget);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -918,9 +950,10 @@ class _ImpulseBackend implements ImpulseAudioCapable, ImpulsePresetCapable {
 }
 
 class _SettingsRuntime {
-  _SettingsRuntime(this.preferences);
+  _SettingsRuntime(this.preferences, {SpatialAudioCapable? spatialBackend})
+    : audio = _EffectsRuntime(spatialBackend: spatialBackend);
   final WindowsMusicPreferences preferences;
-  final audio = _EffectsRuntime();
+  final _EffectsRuntime audio;
   final player = _SettingsPlayer();
   final impulse = _ImpulseBackend();
   late SleepTimerNotifier timer;
@@ -939,6 +972,7 @@ Future<_SettingsRuntime> _openSettings(
   VoidCallback? onOpenPlayer,
   bool failQualitySave = false,
   IosPlaybackMix? mix,
+  SpatialAudioCapable? spatialBackend,
 }) async {
   // ignore: invalid_use_of_visible_for_testing_member
   PlatformUtils.setDebugOverride(platform);
@@ -955,7 +989,7 @@ Future<_SettingsRuntime> _openSettings(
     },
   )..load();
   addTearDown(unified.dispose);
-  final runtime = _SettingsRuntime(unified);
+  final runtime = _SettingsRuntime(unified, spatialBackend: spatialBackend);
   const initial = AudioEffectsSettings(
     equalizerEnabled: true,
     equalizerPreset: EqualizerPreset.bassBoost,

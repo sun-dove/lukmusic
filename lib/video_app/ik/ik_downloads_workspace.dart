@@ -214,11 +214,6 @@ class _IkDownloadsWorkspaceState extends State<IkDownloadsWorkspace> {
                         VideoStrings.downloadManagement,
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        IkDownloadsAlignmentStrings.hint,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
                       const SizedBox(height: 20),
                       groups,
                       const SizedBox(height: 14),

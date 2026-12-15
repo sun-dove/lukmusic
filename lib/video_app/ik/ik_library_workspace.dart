@@ -317,7 +317,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                       ],
                     )
                   else if (mobile == null)
-                    _heading(context, showHint: !desktop),
+                    _heading(context),
                   if (!compactDetails)
                     SizedBox(height: desktop || compact ? 4 : 20),
                   if (compact)
@@ -394,7 +394,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
         )
       : _likes(context);
 
-  Widget _heading(BuildContext context, {required bool showHint}) => Column(
+  Widget _heading(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Wrap(
@@ -413,13 +413,6 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
           ),
         ],
       ),
-      if (showHint) ...[
-        const SizedBox(height: 8),
-        Text(
-          IkWorkspaceStrings.libraryHint,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
     ],
   );
 
@@ -519,11 +512,6 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                         label: const Text(IkWorkspaceStrings.importPlaylist),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    IkWorkspaceStrings.libraryHint,
-                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 24),
                   Wrap(

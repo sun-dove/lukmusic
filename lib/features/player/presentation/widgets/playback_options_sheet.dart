@@ -115,10 +115,9 @@ class PlaybackOptionsSheet extends ConsumerWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('跳过静音'),
-              subtitle: Text(
-                supportsSkipSilence ? '自动略过歌曲中的无声片段' : '当前后端不支持',
-                style: const TextStyle(fontSize: 12),
-              ),
+              subtitle: supportsSkipSilence
+                  ? null
+                  : const Text('当前后端不支持', style: TextStyle(fontSize: 12)),
               value: player.skipSilence,
               onChanged: supportsSkipSilence
                   ? (value) => notifier.setSkipSilence(value)

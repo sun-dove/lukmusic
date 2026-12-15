@@ -56,7 +56,7 @@ final class ShareViewController: UIViewController, UIDocumentPickerDelegate {
         preview.text = value.text
         status.text = LukSharedInbox.sharedDirectory == nil
           ? "保存文稿后，在 LukMusic「导入歌单 → 系统分享」打开它。"
-          : "存入后，在 LukMusic 查看并选择如何使用。"
+          : nil
         saveButton.setTitle(LukSharedInbox.sharedDirectory == nil ? "保存到文件…" : "存入 LukMusic", for: .normal)
         saveButton.isEnabled = true
       } catch { status.text = error.localizedDescription }

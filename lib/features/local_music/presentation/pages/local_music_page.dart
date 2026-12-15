@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../../../../video_app/ui/video_theme.dart';
 import '../../../../video_app/ik/ik_song_table.dart';
 import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 
@@ -286,10 +285,6 @@ class _Header extends StatelessWidget {
             dense: true,
             value: state.mergeWithOnline,
             title: const Text('与在线曲库去重', style: TextStyle(fontSize: 13)),
-            subtitle: Text(
-              '同一首歌只显示一条（本地优先）',
-              style: TextStyle(fontSize: VideoTheme.readableSize(context, 11)),
-            ),
             onChanged: (value) => notifier.setMergeWithOnline(value),
           ),
           _SearchAndSortBar(state: state, notifier: notifier),
@@ -803,9 +798,6 @@ class _LocalLibraryBody extends StatelessWidget {
       }
       return AsyncStateView.empty(
         title: state.isScanning ? '正在扫描本地音乐' : '选择一个文件夹开始扫描本地音乐',
-        message: state.isScanning
-            ? '只读取变化的文件，已解析过的会直接复用'
-            : '扫描后歌曲、专辑、歌手与文件夹视图都可以离线浏览',
         icon: Icons.library_music_outlined,
       );
     }

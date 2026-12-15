@@ -61,7 +61,6 @@ private struct LukPlayerWidget: Widget {
         .containerBackground(.background, for: .widget)
         .widgetURL(URL(string: "lukmusic://player"))
     }.configurationDisplayName("LukMusic 播放器")
-      .description("打开正在播放，或控制上一首、播放暂停和下一首。")
       .supportedFamilies([.systemSmall, .systemMedium])
   }
 }

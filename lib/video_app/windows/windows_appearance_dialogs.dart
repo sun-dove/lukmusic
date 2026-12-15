@@ -280,10 +280,6 @@ Future<void> showWindowsFontPicker(
                         color: Theme.of(dialog).colorScheme.error,
                       ),
                     ),
-                  const Text(
-                    WindowsMusicStrings.fontHint,
-                    style: TextStyle(fontSize: 12),
-                  ),
                   if (appearance.fontError != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -450,11 +446,6 @@ Future<void> showWindowsClosePicker(
                 value == WindowsCloseAction.minimize
                     ? WindowsMusicStrings.minimize
                     : WindowsMusicStrings.exit,
-              ),
-              subtitle: Text(
-                value == WindowsCloseAction.minimize
-                    ? WindowsMusicStrings.minimizeHint
-                    : WindowsMusicStrings.exitHint,
               ),
               trailing: appearance.preferences.closeAction == value
                   ? const Icon(Icons.check)

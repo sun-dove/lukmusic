@@ -30,6 +30,7 @@ import 'package:mconnect/features/search/presentation/providers/aggregated_searc
 import 'package:mconnect/features/stats/presentation/providers/listening_stats_provider.dart';
 import 'package:mconnect/l10n/app_localizations.dart';
 import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
+import 'package:mconnect/l10n/ik_mobile_strings.dart';
 import 'package:mconnect/l10n/ik_workspace_strings.dart';
 import 'package:mconnect/l10n/ik_source_catalog_strings.dart';
 import 'package:mconnect/l10n/ik_source_workspace_strings.dart';
@@ -667,6 +668,19 @@ void main() {
     expect(pickerCalls, 2);
     expect(box.toMap(), before);
     expect(appearance.backgroundFile, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('移动端设置目录不显示解释副标题且保留入口语义', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    await showAppearance(tester);
+    await tap(tester, find.byType(BackButton).last);
+
+    expect(find.text(IkMobileStrings.audioHint), findsNothing);
+    expect(find.text(IkMobileStrings.appearanceHint), findsNothing);
+    expect(find.bySemanticsLabel(IkMobileStrings.audioHint), findsNothing);
+    expect(find.text(IkWorkspaceStrings.audio), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

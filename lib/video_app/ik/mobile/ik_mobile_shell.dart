@@ -279,48 +279,13 @@ class IkMobileSettingsMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const sections = [
-      (
-        'sources',
-        IkMobileStrings.sources,
-        IkMobileStrings.sourceHint,
-        Icons.radio_rounded,
-      ),
-      (
-        'audio',
-        IkWorkspaceStrings.audio,
-        IkMobileStrings.audioHint,
-        Icons.graphic_eq_rounded,
-      ),
-      (
-        'appearance',
-        IkWorkspaceStrings.appearance,
-        IkMobileStrings.appearanceHint,
-        Icons.palette_outlined,
-      ),
-      (
-        'lyrics',
-        IkMobileStrings.lyrics,
-        IkMobileStrings.lyricsHint,
-        Icons.subtitles_outlined,
-      ),
-      (
-        'accounts',
-        IkMobileStrings.accounts,
-        IkMobileStrings.accountsHint,
-        Icons.person_outline_rounded,
-      ),
-      (
-        'downloads',
-        IkWorkspaceStrings.downloads,
-        IkMobileStrings.downloadsHint,
-        Icons.download_outlined,
-      ),
-      (
-        'backup',
-        IkMobileStrings.backup,
-        IkMobileStrings.backupHint,
-        Icons.backup_outlined,
-      ),
+      ('sources', IkMobileStrings.sources, Icons.radio_rounded),
+      ('audio', IkWorkspaceStrings.audio, Icons.graphic_eq_rounded),
+      ('appearance', IkWorkspaceStrings.appearance, Icons.palette_outlined),
+      ('lyrics', IkMobileStrings.lyrics, Icons.subtitles_outlined),
+      ('accounts', IkMobileStrings.accounts, Icons.person_outline_rounded),
+      ('downloads', IkWorkspaceStrings.downloads, Icons.download_outlined),
+      ('backup', IkMobileStrings.backup, Icons.backup_outlined),
     ];
     if (IkMobileScope.of(context)?.refinedPages == true) {
       final theme = Theme.of(context);
@@ -329,7 +294,6 @@ class IkMobileSettingsMenu extends StatelessWidget {
         (
           'catalog',
           IkMobileStrings.sourceCatalog,
-          IkMobileStrings.sourceCatalogHint,
           Icons.library_music_outlined,
         ),
       ];
@@ -340,26 +304,19 @@ class IkMobileSettingsMenu extends StatelessWidget {
         separatorBuilder: (_, _) => const Divider(height: 1, indent: 50),
         itemBuilder: (context, index) {
           final entry = entries[index];
-          return Semantics(
-            hint: entry.$3,
-            child: ListTile(
-              key: ValueKey('ik-mobile-settings-${entry.$1}'),
-              minTileHeight: 52,
-              minVerticalPadding: 6,
-              minLeadingWidth: 24,
-              horizontalTitleGap: 12,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-              leading: Icon(
-                entry.$4,
-                size: 21,
-                color: theme.colorScheme.primary,
-              ),
-              title: Text(entry.$2, style: theme.textTheme.bodyLarge),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-              onTap: entry.$1 == 'catalog'
-                  ? onSourceCatalog
-                  : () => onSection(entry.$1),
-            ),
+          return ListTile(
+            key: ValueKey('ik-mobile-settings-${entry.$1}'),
+            minTileHeight: 52,
+            minVerticalPadding: 6,
+            minLeadingWidth: 24,
+            horizontalTitleGap: 12,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            leading: Icon(entry.$3, size: 21, color: theme.colorScheme.primary),
+            title: Text(entry.$2, style: theme.textTheme.bodyLarge),
+            trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+            onTap: entry.$1 == 'catalog'
+                ? onSourceCatalog
+                : () => onSection(entry.$1),
           );
         },
       );
@@ -379,18 +336,16 @@ class IkMobileSettingsMenu extends StatelessWidget {
                 vertical: 8,
               ),
               leading: Icon(
-                section.$4,
+                section.$3,
                 color: Theme.of(context).colorScheme.primary,
               ),
               title: Text(section.$2),
-              subtitle: Text(section.$3),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => onSection(section.$1),
             ),
           ),
         ListTile(
           title: const Text(IkMobileStrings.sourceCatalog),
-          subtitle: const Text(IkMobileStrings.sourceCatalogHint),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: onSourceCatalog,
         ),

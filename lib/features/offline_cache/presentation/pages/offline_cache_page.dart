@@ -116,21 +116,18 @@ class _OfflineCachePageState extends ConsumerState<OfflineCachePage> {
             SwitchListTile(
               secondary: const Icon(Icons.offline_pin_outlined),
               title: const Text('离线模式'),
-              subtitle: const Text('开启后不再自动开始缓存下载'),
               value: settings.offlineMode,
               onChanged: settingsNotifier.setOfflineMode,
             ),
             SwitchListTile(
               secondary: const Icon(Icons.wifi),
               title: const Text('仅 Wi-Fi 下载'),
-              subtitle: const Text('移动网络下不自动执行缓存任务'),
               value: settings.wifiOnly,
               onChanged: settingsNotifier.setWifiOnly,
             ),
             SwitchListTile(
               secondary: const Icon(Icons.replay_outlined),
               title: const Text('失败自动重试'),
-              subtitle: const Text('缓存失败后允许队列稍后再次尝试'),
               value: settings.autoRetry,
               onChanged: settingsNotifier.setAutoRetry,
             ),
@@ -175,7 +172,6 @@ class _OfflineCachePageState extends ConsumerState<OfflineCachePage> {
             ListTile(
               leading: const Icon(Icons.pause_circle_outline),
               title: const Text('暂停缓存队列'),
-              subtitle: const Text('停止开始新的缓存任务，并暂停正在下载的任务'),
               onTap: downloadState.queuePaused
                   ? null
                   : downloadNotifier.pauseQueue,
@@ -256,7 +252,6 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -275,13 +270,6 @@ class _SummaryCard extends StatelessWidget {
                 _MetricChip(label: '失败', value: '$failedCount'),
                 _MetricChip(label: '空间', value: '$usedText / $limitText'),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '缓存中心复用下载队列，批量缓存整张歌单或专辑时会在这里统一管理。',
-              // Contract rule 2: body copy uses the theme's secondary-text role,
-              // never `outline` (a border colour).
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
             ),
           ],
         ),

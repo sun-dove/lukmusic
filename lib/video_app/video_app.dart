@@ -1815,12 +1815,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                     ? WindowsMusicStrings.downloadQuality
                     : WindowsMusicStrings.playQuality,
               ),
-              subtitle: const Text(WindowsMusicStrings.qualityHint),
             ),
             if (!download && preferences.sources != null)
               ListTile(
                 title: const Text(WindowsMusicStrings.highest),
-                subtitle: const Text(SourceStrings.highestHint),
                 trailing: highest ? const Icon(Icons.check) : null,
                 onTap: () => Navigator.pop(sheet, (null, true)),
               ),
@@ -1891,7 +1889,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                       ? WindowsMusicStrings.downloadQuality
                       : WindowsMusicStrings.playQuality,
                 ),
-                subtitle: const Text(WindowsMusicStrings.qualityHint),
                 trailing: IconButton(
                   tooltip: IkStrings.close,
                   onPressed: () => Navigator.of(dialogContext).pop(),
@@ -1901,7 +1898,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               if (!download && managed != null)
                 ListTile(
                   title: const Text(WindowsMusicStrings.balanced),
-                  subtitle: const Text(WindowsMusicStrings.balancedHint),
                   trailing: managed.smartBalanced
                       ? const Icon(Icons.check)
                       : null,
@@ -1910,7 +1906,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               if (!download && preferences.sources != null)
                 ListTile(
                   title: const Text(WindowsMusicStrings.highest),
-                  subtitle: const Text(SourceStrings.highestHint),
                   trailing: highest ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.of(dialogContext).pop((null, true)),
                 ),
@@ -2218,7 +2213,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             if (!download && widget.sourceSettings != null)
               ListTile(
                 title: const Text(SourceStrings.highest),
-                subtitle: const Text(SourceStrings.highestHint),
                 trailing: widget.sourceSettings!.value.highestQuality
                     ? const Icon(Icons.check)
                     : null,
@@ -2304,7 +2298,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               if (!download && widget.sourceSettings != null)
                 ListTile(
                   title: const Text(SourceStrings.highest),
-                  subtitle: const Text(SourceStrings.highestHint),
                   trailing: widget.sourceSettings!.value.highestQuality
                       ? const Icon(Icons.check)
                       : null,
@@ -3140,7 +3133,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 ),
                 SwitchListTile(
                   title: const Text(VideoStrings.offlineMode),
-                  subtitle: const Text(VideoStrings.useCachedFiles),
                   value: settings.offlineMode,
                   onChanged: notifier.setOfflineMode,
                 ),
@@ -4028,11 +4020,6 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(IkMobileStrings.daily),
-                          const SizedBox(height: 4),
-                          Text(
-                            IkMobileStrings.dailyHint,
-                            style: Theme.of(context).textTheme.headlineSmall,
-                          ),
                           const SizedBox(height: 8),
                           const Row(
                             children: [

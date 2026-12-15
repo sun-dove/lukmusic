@@ -105,7 +105,6 @@ class _SourceCollectionPageState extends State<SourceCollectionPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(SourceStrings.intro),
             if (widget.warning != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -159,7 +158,6 @@ class _SourceCollectionPageState extends State<SourceCollectionPage> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text(SourceStrings.autoSwitch),
-              subtitle: const Text(SourceStrings.autoSwitchHint),
               value: _value.autoSwitch,
               onChanged: _busy
                   ? null
@@ -169,7 +167,6 @@ class _SourceCollectionPageState extends State<SourceCollectionPage> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text(SourceStrings.highest),
-              subtitle: const Text(SourceStrings.highestSourceHint),
               value: _value.highestQuality,
               onChanged: _busy
                   ? null
@@ -180,11 +177,6 @@ class _SourceCollectionPageState extends State<SourceCollectionPage> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text(SourceStrings.sourceFirst),
-              subtitle: Text(
-                _value.sourceFirst
-                    ? SourceStrings.sourceFirstHint
-                    : SourceStrings.officialFirstHint,
-              ),
               value: _value.sourceFirst,
               onChanged: _busy
                   ? null

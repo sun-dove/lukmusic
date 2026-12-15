@@ -219,8 +219,6 @@ class _VideoLxSourcePageState extends State<VideoLxSourcePage> {
               ),
             const SizedBox(height: 10),
             const Text(VideoStrings.customSourcePrivacy),
-            const SizedBox(height: 8),
-            const Text(VideoStrings.lxPlaybackHint),
             if (widget.onDelete != null)
               TextButton(
                 onPressed: _busy ? null : _delete,

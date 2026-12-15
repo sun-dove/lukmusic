@@ -149,13 +149,6 @@ class WindowsMyPage extends StatelessWidget {
               settings.onCache,
             ),
           ]),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(14, 8, 14, 0),
-            child: Text(
-              WindowsMusicStrings.qualityHint,
-              style: TextStyle(fontSize: 12),
-            ),
-          ),
           _heading(VideoStrings.downloadSettings),
           _group(context, [
             _tile(
@@ -214,8 +207,8 @@ class WindowsMyPage extends StatelessWidget {
               _tile(
                 WindowsMusicStrings.closeWindow,
                 closeAction == WindowsCloseAction.minimize
-                    ? '${WindowsMusicStrings.minimize}\n${WindowsMusicStrings.minimizeHint}'
-                    : '${WindowsMusicStrings.exit}\n${WindowsMusicStrings.exitHint}',
+                    ? WindowsMusicStrings.minimize
+                    : WindowsMusicStrings.exit,
                 Icons.close_rounded,
                 nativeAvailable ? onClose : null,
               ),

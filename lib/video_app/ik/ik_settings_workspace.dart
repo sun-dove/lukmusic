@@ -413,11 +413,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     IkWorkspaceStrings.settings,
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    IkWorkspaceStrings.settingsHint,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
                   const SizedBox(height: 26),
                   if (wide)
                     Row(
@@ -531,11 +526,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     Text(
                       IkWorkspaceStrings.settings,
                       style: theme.textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      IkWorkspaceStrings.settingsHint,
-                      style: theme.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 22),
                   ],
@@ -684,19 +674,16 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         }
       }),
     );
-    final hint = current == WindowsMusicStrings.balanced
-        ? WindowsMusicStrings.balancedHint
-        : IkWorkspaceStrings.playQualityHint;
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Tooltip(message: hint, child: control),
+          control,
           if (_status(key) case final String status) Text(status),
         ],
       );
     }
-    return _row(label, control, key: key, description: download ? null : hint);
+    return _row(label, control, key: key);
   }
 
   Future<void> _openSystemAudioEffects() => _run('systemEffects', () async {
@@ -763,9 +750,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           ),
         ),
       ),
-      description:
-          '${IkAlignmentSettingsStrings.strengthHint} · '
-          '${(spatial.desired.strength * 100).round()}%',
+      description: '${(spatial.desired.strength * 100).round()}%',
     );
     final effectsCards = <Widget>[
       if (iosSpatialUnavailable)
@@ -785,9 +770,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     ? spatialActions.setEnabled
                     : null,
               ),
-              description: spatial.message.isEmpty
-                  ? IkWorkspaceStrings.spatialHint
-                  : spatial.message,
+              description: spatial.message.isEmpty ? null : spatial.message,
             ),
             if (spatial.status == IkSpatialStatus.failed ||
                 spatial.status == IkSpatialStatus.unsupported)
@@ -835,9 +818,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     value: iosMix.enabled!,
                     onChanged: iosMix.busy ? null : iosMix.setEnabled,
                   ),
-            description:
-                iosMix.issue ??
-                (iosMix.enabled == true ? '关闭后可在锁屏显示系统播放器和歌词' : null),
+            description: iosMix.issue,
           ),
         if (widget.mobileSection && PlatformUtils.isAndroid)
           _row(
@@ -1065,24 +1046,10 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    IkAlignmentSettingsStrings.immersion,
-                    style: TextStyle(fontSize: 12, color: foreground),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
                     IkWorkspaceStrings.spatial,
                     style: TextStyle(
                       fontSize: 25,
                       fontWeight: FontWeight.w600,
-                      color: foreground,
-                    ),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    IkAlignmentSettingsStrings.spatialDescription,
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.6,
                       color: foreground,
                     ),
                   ),
@@ -1310,11 +1277,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             Text(
               IkWorkspaceStrings.appearance,
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              IkAlignmentSettingsStrings.themeHint,
-              style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 18),
             LayoutBuilder(
@@ -1642,7 +1604,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   ),
                   description: ikAndroidFontImport
                       ? IkLyricsStyleStrings.selectFontFile
-                      : IkWorkspaceStrings.fontHint,
+                      : null,
                   key: 'app-font',
                   mobileFullWidth: true,
                 ),
@@ -1710,7 +1672,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   mobileFullWidth: true,
                   description: appearance == null
                       ? IkWorkspaceStrings.fontUnavailable
-                      : IkWorkspaceStrings.fontHint,
+                      : null,
                 ),
               if (!mobileFontPicker || mobileFontImport)
                 Padding(
@@ -1850,7 +1812,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         }
                       }),
               ),
-              description: IkWorkspaceStrings.backgroundHint,
               key: 'background',
             ),
             if (appearance != null &&
@@ -1948,7 +1909,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   ],
                 ),
                 description: appearance.nativeAvailable
-                    ? IkWorkspaceStrings.closeHint
+                    ? null
                     : WindowsMusicStrings.failure(
                         DesktopFailure.nativeUnavailable,
                       ),
@@ -2022,7 +1983,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ? capability.message
             : failed
             ? issue ?? IkRuntimeStrings.floatingFailed
-            : IkWorkspaceStrings.lyricsHint,
+            : null,
       ),
       _floatingLineCount(state.singleLine),
       if (ikWordLyricsPreview)
@@ -2121,9 +2082,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ? (value) => _run('lyric-style', () => notifier.setLocked(value))
             : null,
       ),
-      description: PlatformUtils.isAndroid
-          ? null
-          : IkWorkspaceStrings.lyricsLockHint,
     );
     return IkSettingCard(
       children: [
@@ -2273,7 +2231,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   ? capability.message
                   : failed
                   ? issue ?? IkRuntimeStrings.floatingFailed
-                  : IkWorkspaceStrings.lyricsHint,
+                  : null,
             ),
             _floatingLineCount(settings.singleLine),
             Container(
@@ -2346,7 +2304,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       )
                     : null,
               ),
-              description: IkLyricsStyleStrings.unlockHint,
               key: 'lyric-style',
             ),
           ],
@@ -2636,11 +2593,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          IkWorkspaceStrings.accountHint,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        SizedBox(height: compact ? 10 : 18),
         if (widget.fixedNavigation)
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2672,7 +2624,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       _backupStatus = file.path;
                     }),
             ),
-            description: IkWorkspaceStrings.backupExportHint,
           ),
           _row(
             IkWorkspaceStrings.selectBackup,
@@ -2698,7 +2649,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       _backupSummary = summary;
                     }),
             ),
-            description: IkWorkspaceStrings.backupImportHint,
             key: 'backup',
           ),
           if (_backupSummary != null)

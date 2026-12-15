@@ -150,14 +150,7 @@ class IkRecentPage extends ConsumerWidget {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 8),
                 ],
-                Text(
-                  contextActions
-                      ? IkRecentStrings.hint
-                      : IkWorkspaceStrings.recentHint,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
                 if (!mobileTools && (!filterTracks || songs.isEmpty)) ...[
                   const SizedBox(height: 24),
                   Text(IkWorkspaceStrings.tracks(songs.length)),

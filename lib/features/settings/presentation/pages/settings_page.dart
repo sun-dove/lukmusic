@@ -96,25 +96,21 @@ class SettingsPage extends StatelessWidget {
           _SettingsEntryTile(
             icon: Icons.account_circle_outlined,
             title: context.l10n.settingsAccounts,
-            subtitle: context.l10n.settingsAccountsSubtitle,
             onTap: () => context.push('/settings/accounts'),
           ),
           _SettingsEntryTile(
             icon: Icons.palette_outlined,
             title: context.l10n.settingsAppearance,
-            subtitle: context.l10n.settingsAppearanceSubtitle,
             onTap: () => context.push('/settings/appearance'),
           ),
           _SettingsEntryTile(
             icon: Icons.picture_in_picture_alt_outlined,
             title: context.l10n.settingsFloatingLyrics,
-            subtitle: context.l10n.settingsFloatingLyricsSubtitle,
             onTap: () => context.push('/settings/floating-lyrics'),
           ),
           _SettingsEntryTile(
             icon: Icons.graphic_eq,
             title: context.l10n.settingsAudio,
-            subtitle: context.l10n.settingsAudioSubtitle,
             onTap: () => context.push('/settings/audio'),
           ),
           // Wave 2-D: scrobbling. Self-contained block
@@ -140,7 +136,6 @@ class SettingsPage extends StatelessWidget {
           _SettingsEntryTile(
             icon: Icons.backup_outlined,
             title: context.l10n.settingsBackup,
-            subtitle: context.l10n.settingsBackupSubtitle,
             onTap: () => context.push('/backup'),
           ),
           _DiagnosticsExportTile(
@@ -150,7 +145,6 @@ class SettingsPage extends StatelessWidget {
           _SettingsEntryTile(
             icon: Icons.info_outline,
             title: context.l10n.settingsDiagnostics,
-            subtitle: context.l10n.settingsDiagnosticsSubtitle,
             onTap: () => context.push('/settings/diagnostics'),
           ),
         ],
@@ -165,13 +159,11 @@ class SettingsPage extends StatelessWidget {
 class _SettingsEntryTile extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
   final VoidCallback onTap;
 
   const _SettingsEntryTile({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.onTap,
   });
 
@@ -180,7 +172,6 @@ class _SettingsEntryTile extends StatelessWidget {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      subtitle: Text(subtitle),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
     );
@@ -354,7 +345,6 @@ class SettingsAppearancePage extends ConsumerWidget {
           ),
           _ColorPresetTile(
             title: context.l10n.themeColor,
-            subtitle: context.l10n.themeColorSubtitle,
             icon: Icons.palette_outlined,
             selectedColor: themeSettings.seedColor,
             presets: _themePresets,
@@ -526,11 +516,9 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
             key: enableKey,
             secondary: const Icon(Icons.picture_in_picture_alt_outlined),
             title: Text(context.l10n.floatingLyricsEnable),
-            subtitle: Text(
-              isWindows
-                  ? context.l10n.floatingLyricsEnableSubtitle
-                  : context.l10n.floatingLyricsPermissionSubtitle,
-            ),
+            subtitle: isWindows
+                ? null
+                : Text(context.l10n.floatingLyricsPermissionSubtitle),
             value: floatingLyrics.enabled,
             onChanged:
                 onToggle ??
@@ -552,20 +540,12 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
             key: const Key('floating-lyrics-single-line'),
             secondary: const Icon(Icons.short_text_rounded),
             title: const Text(IkLyricsStyleStrings.singleLineLyrics),
-            subtitle: Text(
-              floatingLyrics.singleLine
-                  ? IkLyricsStyleStrings.showCurrentLine
-                  : IkLyricsStyleStrings.showTwoLines,
-            ),
             value: floatingLyrics.singleLine,
             onChanged: floatingLyricsNotifier.setSingleLine,
           ),
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),
             title: Text(context.l10n.floatingLyricsLock),
-            subtitle: Platform.isAndroid
-                ? null
-                : Text(context.l10n.floatingLyricsLockSubtitle),
             key: const Key('floating-lyrics-lock-tile'),
             value: floatingLyrics.isLocked,
             onChanged: floatingLyrics.enabled
@@ -574,7 +554,6 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
           ),
           _ColorPresetTile(
             title: context.l10n.floatingLyricsTextColor,
-            subtitle: context.l10n.floatingLyricsTextColorSubtitle,
             key: const Key('floating-lyrics-text-color-tile'),
             icon: Icons.format_color_text,
             selectedColor: floatingLyrics.textColor,
@@ -584,7 +563,6 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
           ),
           _ColorPresetTile(
             title: context.l10n.floatingLyricsHighlightColor,
-            subtitle: context.l10n.floatingLyricsHighlightColorSubtitle,
             key: const Key('floating-lyrics-highlight-color-tile'),
             icon: Icons.border_color_outlined,
             selectedColor: floatingLyrics.highlightColor,
@@ -661,18 +639,12 @@ class SettingsAudioPage extends ConsumerWidget {
             secondary: const Icon(Icons.swap_horiz),
             // 文案暂未入 l10n（lib/l10n 属 W3-D），先硬编码中文。
             title: const Text('自动换源'),
-            subtitle: Text(
-              autoSourceSwitch.enabled
-                  ? '开：当前平台的音源放不出来时，自动在内置三平台中找同一个录音'
-                  : '关：失败只降一档音质，然后跳到下一首',
-            ),
             value: autoSourceSwitch.enabled,
             onChanged: (value) => autoSourceSwitchNotifier.setEnabled(value),
           ),
           SwitchListTile(
             secondary: const Icon(Icons.graphic_eq),
             title: Text(context.l10n.audioFade),
-            subtitle: Text(context.l10n.audioFadeSubtitle),
             value: audioEffects.fadeEnabled,
             onChanged: audioEffectsNotifier.setFadeEnabled,
           ),
@@ -691,7 +663,6 @@ class SettingsAudioPage extends ConsumerWidget {
           SwitchListTile(
             secondary: const Icon(Icons.equalizer),
             title: Text(context.l10n.audioEqualizer),
-            subtitle: Text(context.l10n.audioEqualizerSubtitle),
             value: audioEffects.equalizerEnabled,
             onChanged: audioEffectsNotifier.setEqualizerEnabled,
           ),
@@ -866,11 +837,7 @@ class _AppBackgroundTile extends StatelessWidget {
       key: const Key('app-background-tile'),
       leading: const Icon(Icons.wallpaper_outlined),
       title: Text(context.l10n.customBackground),
-      subtitle: Text(
-        enabled
-            ? context.l10n.customBackgroundEnabledHint
-            : context.l10n.customBackgroundChooseHint,
-      ),
+      subtitle: enabled ? Text(context.l10n.customBackgroundEnabledHint) : null,
       trailing: enabled
           ? IconButton(
               tooltip: context.l10n.removeBackground,
@@ -1160,7 +1127,6 @@ class _RenderIntrinsicOpaqueBox extends RenderProxyBox {
 
 class _ColorPresetTile extends StatelessWidget {
   final String title;
-  final String subtitle;
   final IconData icon;
   final Color selectedColor;
   final Color fallbackColor;
@@ -1170,7 +1136,6 @@ class _ColorPresetTile extends StatelessWidget {
   const _ColorPresetTile({
     super.key,
     required this.title,
-    required this.subtitle,
     required this.icon,
     required this.selectedColor,
     required this.fallbackColor,
@@ -1187,7 +1152,6 @@ class _ColorPresetTile extends StatelessWidget {
         ListTile(
           leading: Icon(icon),
           title: Text(title),
-          subtitle: Text(subtitle),
           onTap: () => _showFullColorPicker(context),
         ),
         Padding(
