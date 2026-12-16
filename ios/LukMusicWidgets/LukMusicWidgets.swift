@@ -81,7 +81,7 @@ private struct LukLockLyrics: Widget {
       } compactLeading: {
 #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
-          CompactLeadingLyrics(line: line, playing: context.state.playing)
+          CompactLeadingLyrics(state: context.state)
         } else {
           Image(systemName: context.state.playing ? "waveform" : "pause.fill")
         }
@@ -101,12 +101,12 @@ private struct LukLockLyrics: Widget {
       } minimal: {
 #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
-          MinimalLyrics(line: line)
+          MinimalLyrics(state: context.state)
         } else {
-          IslandLyricText(line: line, minimal: true)
+          SmallIslandLyrics(state: context.state, limited: false)
         }
 #else
-        IslandLyricText(line: line, minimal: true)
+        SmallIslandLyrics(state: context.state, limited: false)
 #endif
       }.contentMargins(.all, 0, for: .minimal)
         .contentMargins(.horizontal, 3, for: .compactLeading)
@@ -135,28 +135,49 @@ private struct IslandLyricText: View {
   }
 }
 
+private struct SmallIslandLyrics: View {
+  let state: LukLyricsActivity.ContentState
+  let limited: Bool
+
+  var body: some View {
+    if state.islandStart == nil {
+      IslandLyricText(line: state.line, minimal: true, limited: limited)
+    } else {
+      let rows = state.islandRows(limited: limited)
+      VStack(spacing: 0) {
+        ForEach(rows.indices, id: \.self) { index in
+          Text(verbatim: rows[index]).lineLimit(1).minimumScaleFactor(0.72)
+        }
+      }
+      .font(.system(size: limited ? 10 : 11, weight: .semibold))
+      .padding(.horizontal, 1.5)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(state.line))
+    }
+  }
+}
+
 #if compiler(>=6.4)
 @available(iOS 27.0, *)
 private struct MinimalLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
-  let line: String
+  let state: LukLyricsActivity.ContentState
 
   var body: some View {
-    IslandLyricText(line: line, minimal: true, limited: limitedInWidth)
+    SmallIslandLyrics(state: state, limited: limitedInWidth)
   }
 }
 
 @available(iOS 27.0, *)
 private struct CompactLeadingLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
-  let line: String
-  let playing: Bool
+  let state: LukLyricsActivity.ContentState
 
   var body: some View {
     if limitedInWidth {
-      IslandLyricText(line: line, minimal: true, limited: true)
+      SmallIslandLyrics(state: state, limited: true)
     } else {
-      Image(systemName: playing ? "waveform" : "pause.fill")
+      Image(systemName: state.playing ? "waveform" : "pause.fill")
     }
   }
 }

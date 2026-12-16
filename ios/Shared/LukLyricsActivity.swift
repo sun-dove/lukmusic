@@ -12,6 +12,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var cardLyrics: Bool?
     var nextLine: String?
     var playback: Playback?
+    var islandStart: Int?
 
     var lockScreenText: String { line }
 
@@ -26,6 +27,23 @@ struct LukLyricsActivity: ActivityAttributes {
 
     static func minimalLine(_ line: String) -> String {
       line.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // 最窄时每行三个字。每次最多向后移动两行，末页向前补齐。
+    static let islandStep = 6
+
+    static func islandText(_ text: String) -> String {
+      text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    func islandRows(limited: Bool) -> [String] {
+      let text = Self.islandText(line)
+      let columns = limited ? Self.islandStep / 2 : 4
+      let start = max(0, min(islandStart ?? 0, text.count - 2 * columns))
+      let page = text.dropFirst(start).prefix(2 * columns)
+      if page.count <= columns { return [String(page)] }
+      let split = (page.count + 1) / 2
+      return [String(page.prefix(split)), String(page.dropFirst(split))]
     }
   }
 

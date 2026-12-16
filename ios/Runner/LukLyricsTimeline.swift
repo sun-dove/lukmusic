@@ -176,3 +176,27 @@ struct LukLyricsTimeline {
       highlightedLength: line.highlightedLength(at: time))
   }
 }
+
+extension LukLyricsTimeline {
+  // 只换最小岛内的片段。输入是已经选好的当前句，不能由墙钟推进实测位置。
+  func islandStart(for row: LukLyricsDisplay, at now: Double) -> Int {
+    typealias Content = LukLyricsActivity.ContentState
+    let step = Content.islandStep
+    let count = Content.islandText(row.line).count
+    guard count > step else { return 0 }
+    if let length = row.highlightedLength {
+      let sung = String(decoding: row.line.utf16.prefix(length), as: UTF16.self)
+      let cursor = max(0, Content.islandText(sung).count - 1)
+      return cursor / step * step
+    }
+    let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
+    let next = firstIndex(after: time)
+    guard next > 0, lines[next - 1].text == row.line else { return 0 }
+    let start = lines[next - 1].time
+    let end = next < lines.count ? lines[next].time : duration + offset
+    guard end > start, end.isFinite, time.isFinite else { return 0 }
+    let pages = (count + step - 1) / step
+    let fraction = min(1, max(0, (time - start) / (end - start)))
+    return min(pages - 1, Int(fraction * Double(pages))) * step
+  }
+}

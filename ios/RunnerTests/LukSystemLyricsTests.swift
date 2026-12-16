@@ -46,6 +46,56 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" \n\t"), "")
   }
 
+  func testSmallIslandShowsTheEndOfTheSameMeasuredLine() throws {
+    let text = "要多久才能把所有忘光"
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["key": "本地", "position": 2.0, "revision": 1,
+      "measuredLyrics": true, "speed": 1.0, "lines": [
+        ["time": 2.0, "text": text], ["time": 8.0, "text": "第二句"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: text, detail: "", playing: true)
+    XCTAssertNil(state.islandStart)
+    state.islandStart = timeline.islandStart(for: timeline.activityDisplay(at: 110), at: 110)
+    XCTAssertEqual(state.islandRows(limited: false), ["要多久才", "能把所有"])
+    XCTAssertEqual(state.islandRows(limited: true), ["要多久", "才能把"])
+    packet.removeValue(forKey: "lines")
+    packet["revision"] = 2; packet["position"] = 6.2; packet["speed"] = 0.0
+    XCTAssertTrue(timeline.update(packet, now: 112))
+    state.islandStart = timeline.islandStart(for: timeline.activityDisplay(at: 140), at: 140)
+    XCTAssertEqual(state.islandRows(limited: false), ["久才能把", "所有忘光"])
+    XCTAssertEqual(state.islandRows(limited: true), ["能把所", "有忘光"])
+    XCTAssertEqual(state.lockScreenText, text)
+    XCTAssertEqual(state.visibleLine(isStale: true), text)
+    packet["revision"] = 3; packet["position"] = 2.2
+    XCTAssertTrue(timeline.update(packet, now: 141))
+    XCTAssertEqual(timeline.islandStart(for: timeline.activityDisplay(at: 141), at: 141), 0)
+    packet["revision"] = 4; packet["position"] = 8.0
+    XCTAssertTrue(timeline.update(packet, now: 142))
+    let next = timeline.activityDisplay(at: 142)
+    XCTAssertEqual(next.line, "第二句")
+    XCTAssertEqual(timeline.islandStart(for: next, at: 142), 0)
+  }
+
+  func testIslandFollowsExistingWordCuesAndKeepsWholeCharacters() {
+    let text = "春风吹过山川👩‍👩‍👧‍👦和海洋"
+    var timeline = LukLyricsTimeline()
+    let packet: [String: Any] = ["key": "本地", "position": 1.0, "revision": 1, "speed": 1.0,
+      "lines": [["time": 1.0, "text": text, "words": [
+        ["word": "春风吹过山川", "start": 1.0, "duration": 1.0],
+        ["word": "👩‍👩‍👧‍👦和海洋", "start": 2.0, "duration": 2.0]]],
+        ["time": 20.0, "text": "很久之后"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    let before = timeline.activityDisplay(at: 100.99)
+    XCTAssertEqual(timeline.islandStart(for: before, at: 100.99), 0)
+    let after = timeline.activityDisplay(at: 101)
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: text, detail: "", playing: true)
+    state.islandStart = timeline.islandStart(for: after, at: 101)
+    XCTAssertEqual(state.islandRows(limited: false), ["吹过山川", "👩‍👩‍👧‍👦和海洋"])
+    XCTAssertEqual(state.islandRows(limited: true), ["山川👩‍👩‍👧‍👦", "和海洋"])
+    state.line = "短句"
+    XCTAssertEqual(state.islandRows(limited: true), ["短句"])
+  }
+
   func testStaleActivityDoesNotSkipAheadOfPlayback() throws {
     let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)

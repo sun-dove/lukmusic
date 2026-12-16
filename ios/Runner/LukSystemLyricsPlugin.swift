@@ -74,6 +74,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var dismissed = false
   private var waitingForUnlock = false
   private var resumeAfterUnlock = false
+#if LUK_PERSONAL_LYRICS
+  private var screenToken: Int32?
+#endif
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
   private var snapshot: LukWidgetSnapshot?
@@ -97,6 +100,19 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
       name: UIApplication.didEnterBackgroundNotification, object: nil)
+#if LUK_PERSONAL_LYRICS
+    // 个人预览。锁屏时文件可能依然可读，系统未保证向应用提供这个通知。
+    var token: Int32 = 0
+    let status = notify_register_dispatch("com.apple.springboard.lockstate", &token, .main) { [weak self] _ in
+      guard let self else { return }
+      if self.screenLocked {
+        self.retireForLock()
+      } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
+        self.resumeAfterScreenUnlock()
+      }
+    }
+    if status == NOTIFY_STATUS_OK { screenToken = token }
+#endif
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -107,6 +123,22 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard let self else { completion(false); return }
       self.command(action, value, completion)
     }
+  }
+
+#if LUK_PERSONAL_LYRICS
+  deinit {
+    if let screenToken { notify_cancel(screenToken) }
+  }
+#endif
+
+  private var screenLocked: Bool {
+#if LUK_PERSONAL_LYRICS
+    var value: UInt64 = 0
+    if let screenToken, notify_get_state(screenToken, &value) == NOTIFY_STATUS_OK {
+      return value == 1
+    }
+#endif
+    return false
   }
 
   private func command(_ name: String, _ value: Double?, _ completion: @escaping (Bool) -> Void) {
@@ -141,7 +173,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       if let client = args["owner"] as? String, client != authority {
         authority = client; timeline = LukLyricsTimeline(); cardLyrics = false; playback = nil
       }
-      if !UIApplication.shared.isProtectedDataAvailable {
+      if screenLocked || !UIApplication.shared.isProtectedDataAvailable {
         retireForLock()
       } else if UIApplication.shared.applicationState == .active {
         waitingForUnlock = false
@@ -208,6 +240,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     case "startLock":
       message = nil
       guard !timeline.key.isEmpty else { result(failure("no_song", "请先选择歌曲")); return }
+      if screenLocked { retireForLock() }
       guard !waitingForUnlock, UIApplication.shared.isProtectedDataAvailable,
             !resumeAfterUnlock || retiring.isEmpty else {
         result(state); return
@@ -258,6 +291,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   @objc private func unlocked(_ notification: Notification) {
+    guard !screenLocked else { return }
+    resumeAfterScreenUnlock()
+  }
+
+  private func resumeAfterScreenUnlock() {
     waitingForUnlock = false
     guard ready else { return }
     restoreActivity()
@@ -371,13 +409,13 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
     let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
       line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
-      cardLyrics: cardLyrics, playback: playback)
+      cardLyrics: cardLyrics, playback: playback, islandStart: timeline.islandStart(for: row, at: now))
     return ActivityContent(state: state, staleDate: deadline)
   }
 
   private func publish(force: Bool = false) {
     guard let current = activity, !timeline.key.isEmpty else { return }
-    guard UIApplication.shared.isProtectedDataAvailable else { retireForLock(); return }
+    guard !screenLocked, UIApplication.shared.isProtectedDataAvailable else { retireForLock(); return }
     if timeline.takeSampleRequest(at: ProcessInfo.processInfo.systemUptime) {
       channel.invokeMethod("sample", arguments: ["key": timeline.key])
       return
