@@ -717,8 +717,8 @@ void main() {
       expect(find.text('锁屏歌词'), findsNothing);
       final control = find.widgetWithText(SwitchListTile, '灵动岛歌词');
       expect(tester.widget<SwitchListTile>(control).onChanged, isNull);
-      final desktop = find.widgetWithText(FilledButton, '桌面歌词');
-      expect(tester.widget<FilledButton>(desktop).onPressed, isNull);
+      final desktop = find.widgetWithText(SwitchListTile, '桌面歌词');
+      expect(tester.widget<SwitchListTile>(desktop).onChanged, isNull);
       expect(find.text('此安装包未包含 iPhone 系统歌词组件'), findsOneWidget);
       expect(find.byType(Slider), findsNothing);
       expect(find.text(IkWorkspaceStrings.lyricsColor), findsNothing);
@@ -737,7 +737,7 @@ void main() {
     expect(find.text('画中画歌词'), findsNothing);
     expect(find.text('锁屏歌词'), findsNothing);
     expect(find.widgetWithText(SwitchListTile, '灵动岛歌词'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '桌面歌词'), findsOneWidget);
+    expect(find.widgetWithText(SwitchListTile, '桌面歌词'), findsOneWidget);
     expect(find.text('打开正在播放'), findsNothing);
     expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
     expect(floatingCalls, 0);
