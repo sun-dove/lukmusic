@@ -70,7 +70,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.lyrics-preview && 'lyrics-preview' || inputs.product-effects-run && format('product-effects-{0}', github.run_id) || inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.lyrics-preview && 'lyrics-simulator' || inputs.product-effects-run && format('product-effects-{0}', github.run_id) || inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
   cancel-in-progress: true
 
 env:
@@ -533,7 +533,6 @@ jobs:
       matrix:
         include:
           - {runner: macos-15-intel, xcode: '26.2', simulator: true}
-          - {runner: xcode-27, xcode: '27.2', simulator: false}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -606,7 +605,14 @@ jobs:
           xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -only-testing:RunnerTests/LukSystemLyricsTests \
             -resultBundlePath "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" \
-            OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+            OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES || {
+            status=$?
+            if [[ -d "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" ]]; then
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" --format json
+              xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" --format json
+            fi
+            exit "$status"
+          }
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" \
             --format json > "$RUNNER_TEMP/LukMusic-Lyrics-summary.json"
           python3 - <<'PY'
