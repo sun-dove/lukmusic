@@ -1,6 +1,7 @@
 import ActivityKit
 import AppIntents
 import Foundation
+import SwiftUI
 
 struct LukLyricsActivity: ActivityAttributes {
   struct ContentState: Codable, Hashable {
@@ -75,6 +76,30 @@ struct LukLyricsActivity: ActivityAttributes {
     }
   }
   let session: UUID
+}
+
+// 最小岛按圆形裁切。外层保持直径，内层矩形的四角都要在圆内。
+struct LukIslandPage: View {
+  let state: LukLyricsActivity.ContentState
+  let limited: Bool
+
+  var body: some View {
+    let rows = state.islandRows(limited: limited)
+    let side: CGFloat = limited ? 28 : 36
+    let width: CGFloat = limited ? 20 : 28
+    let rowHeight: CGFloat = limited ? 8 : 10
+    VStack(spacing: 0) {
+      ForEach(rows.indices, id: \.self) { index in
+        Text(verbatim: rows[index])
+          .font(.system(size: rowHeight, weight: .medium))
+          .lineLimit(1).minimumScaleFactor(0.6)
+          .frame(width: width, height: rowHeight)
+      }
+    }
+    .frame(width: side, height: side)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(state.line))
+  }
 }
 
 struct LukWidgetSnapshot: Codable, Equatable {

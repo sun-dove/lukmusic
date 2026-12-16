@@ -143,16 +143,7 @@ private struct SmallIslandLyrics: View {
     if state.islandStart == nil {
       IslandLyricText(line: state.line, minimal: true, limited: limited)
     } else {
-      let rows = state.islandRows(limited: limited)
-      VStack(spacing: 0) {
-        ForEach(rows.indices, id: \.self) { index in
-          Text(verbatim: rows[index]).lineLimit(1).minimumScaleFactor(0.72)
-        }
-      }
-      .font(.system(size: limited ? 10 : 11, weight: .semibold))
-      .padding(.horizontal, 1.5)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text(state.line))
+      LukIslandPage(state: state, limited: limited)
     }
   }
 }

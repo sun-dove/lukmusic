@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Runner
 
@@ -44,6 +45,54 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" 窝囊废 我自愿 "), "窝囊废 我自愿")
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine("歌词"), "歌词")
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" \n\t"), "")
+  }
+
+  func testPullingNotificationCenterDoesNotEndDesktopLyrics() {
+    // iPhone 15 下拉只变更锁定值，侧键还会熄屏。点亮时等待真正解锁。
+    let samples: [(Bool, Bool, Bool)] = [
+      (false, false, false), (true, false, false), (false, false, false),
+      (false, true, false), (true, true, true), (true, false, true), (false, false, false),
+      (true, false, false), (true, true, true), (false, true, false),
+    ]
+    var waiting = false
+    for (locked, blanked, expected) in samples {
+      waiting = LukSystemLyricsPlugin.shouldRetire(locked: locked, blanked: blanked, waiting: waiting)
+      XCTAssertEqual(waiting, expected)
+    }
+  }
+
+  @MainActor
+  func testRenderedIslandFitsCircularMask() throws {
+    for limited in [false, true] {
+      let side = limited ? 28 : 36
+      for text in ["前奏", "唱不完一首歌", "有离开自己的感觉", "周传雄 - 黄昏", "喜悲 我都 无所谓"] {
+        let state = LukLyricsActivity.ContentState(title: "", artist: "", line: text, detail: "", playing: true,
+                                                  islandStart: 0)
+        let page = LukIslandPage(state: state, limited: limited)
+        let renderer = ImageRenderer(content: page.foregroundStyle(.white))
+        renderer.scale = 3
+        let image = try XCTUnwrap(renderer.cgImage)
+        let size = side * 3
+        XCTAssertEqual(image.width, size)
+        XCTAssertEqual(image.height, size)
+        let context = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+          bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(bounds)
+        context.draw(image, in: bounds)
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let radius = Double(size) / 2
+        var ink = 0, outside = 0
+        for i in 0..<(size * size) where pixels[i] > 30 {
+          ink += 1
+          let distance = hypot(Double(i % size) + 0.5 - radius, Double(i / size) + 0.5 - radius)
+          if distance >= radius - 1 { outside += 1 }
+        }
+        XCTAssertGreaterThan(ink, 80, text)
+        XCTAssertEqual(outside, 0, text)
+      }
+    }
   }
 
   func testSmallIslandShowsTheEndOfTheSameMeasuredLine() throws {

@@ -76,6 +76,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var resumeAfterUnlock = false
 #if LUK_PERSONAL_LYRICS
   private var screenToken: Int32?
+  private var blankToken: Int32?
 #endif
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
@@ -101,17 +102,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
       name: UIApplication.didEnterBackgroundNotification, object: nil)
 #if LUK_PERSONAL_LYRICS
-    // 个人预览。锁屏时文件可能依然可读，系统未保证向应用提供这个通知。
-    var token: Int32 = 0
-    let status = notify_register_dispatch("com.apple.springboard.lockstate", &token, .main) { [weak self] _ in
-      guard let self else { return }
-      if self.screenLocked {
-        self.retireForLock()
-      } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
-        self.resumeAfterScreenUnlock()
-      }
-    }
-    if status == NOTIFY_STATUS_OK { screenToken = token }
+    screenToken = observeScreen("com.apple.springboard.lockstate")
+    blankToken = observeScreen("com.apple.springboard.hasBlankedScreen")
 #endif
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
@@ -128,17 +120,43 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_PERSONAL_LYRICS
   deinit {
     if let screenToken { notify_cancel(screenToken) }
+    if let blankToken { notify_cancel(blankToken) }
+  }
+#endif
+
+  // 下拉通知中心也会置位 lockstate。真正锁定后再点亮，仍要等到解锁。
+  static func shouldRetire(locked: Bool, blanked: Bool, waiting: Bool) -> Bool {
+    locked && (blanked || waiting)
+  }
+
+#if LUK_PERSONAL_LYRICS
+  private func observeScreen(_ name: String) -> Int32? {
+    var token: Int32 = 0
+    let status = notify_register_dispatch(name, &token, .main) { [weak self] _ in
+      guard let self else { return }
+      if self.screenLocked {
+        self.retireForLock()
+      } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
+        self.resumeAfterScreenUnlock()
+      }
+    }
+    return status == NOTIFY_STATUS_OK ? token : nil
+  }
+
+  private func screenFlag(_ token: Int32?) -> Bool? {
+    var value: UInt64 = 0
+    guard let token, notify_get_state(token, &value) == NOTIFY_STATUS_OK else { return nil }
+    return value == 1
   }
 #endif
 
   private var screenLocked: Bool {
 #if LUK_PERSONAL_LYRICS
-    var value: UInt64 = 0
-    if let screenToken, notify_get_state(screenToken, &value) == NOTIFY_STATUS_OK {
-      return value == 1
-    }
-#endif
+    guard let locked = screenFlag(screenToken) else { return false }
+    return Self.shouldRetire(locked: locked, blanked: screenFlag(blankToken) == true, waiting: waitingForUnlock)
+#else
     return false
+#endif
   }
 
   private func command(_ name: String, _ value: Double?, _ completion: @escaping (Bool) -> Void) {
