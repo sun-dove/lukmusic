@@ -27,12 +27,13 @@ struct LukLyricsPublication {
       return abs(staleDate.timeIntervalSince(previous)) > 0.35 || (previous <= now && staleDate > now)
     }
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
-    // 普通换句先合并在时间轴中。暂停、切歌和恢复可立即取代慢请求。
+    // 句内平移可合并，不能让旧句的动画挡住真正的换句或系统恢复。
     if let pending, let pendingUntil, now < pendingUntil,
-       !force, pending.playing == next.playing { return nil }
+       !force, pending.playing == next.playing,
+       pending.line == next.line || (pending.islandMotion == nil && next.islandMotion == nil) { return nil }
     let retry = !changed && now >= (retryAfter ?? .distantFuture)
       && (reported != next || deadlineChanged(from: reportedDate))
-    guard changed || retry || (force && pending == nil) else { return nil }
+    guard changed || retry || force else { return nil }
     pendingUntil = now.addingTimeInterval(5)
     deadline = staleDate
     // update 返回后系统可能仍保留旧句。每次只补发一次，并且只补当前句。
@@ -73,6 +74,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var retiring = Set<String>()
   private var dismissed = false
   private var keepLyricsOnLock = false
+  private var pendingRefresh: DispatchWorkItem?
+  private var desktopActive = false
   private var waitingForUnlock = false
   private var resumeAfterUnlock = false
 #if LUK_PERSONAL_LYRICS
@@ -102,11 +105,18 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
       name: UIApplication.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteredBackground(_:)),
+      name: UIScene.didEnterBackgroundNotification, object: nil)
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
       if let error { self.message = error }
       self.schedule(); self.notify()
+      let active = self.picture.desktopLyrics && self.picture.active
+      if self.desktopActive != active {
+        self.desktopActive = active
+        self.refreshVisibleLyrics()
+      }
     }
     picture.command = { [weak self] action, value, completion in
       guard let self else { completion(false); return }
@@ -139,8 +149,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func observeScreen(_ name: String) -> Int32? {
     var token: Int32 = 0
     let status = notify_register_dispatch(name, &token, .main) { [weak self] _ in
-      guard let self, !self.keepLyricsOnLock else { return }
-      if self.screenLocked {
+      guard let self else { return }
+      if self.keepLyricsOnLock {
+        if self.screenFlag(self.blankToken) != true { self.refreshVisibleLyrics() }
+      } else if self.screenLocked {
         self.retireForLock()
       } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
         self.resumeAfterScreenUnlock()
@@ -200,10 +212,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
 #if LUK_PERSONAL_LYRICS
-      if !keepLyricsOnLock {
-        if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
-        if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }
-      }
+      if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
+      if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }
 #endif
       if shouldSuspend {
         retireForLock()
@@ -267,11 +277,15 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         result(failure("foreground", desktop ? "请在 LukMusic 前台打开桌面歌词" : "请在 LukMusic 前台打开画中画")); return
       }
       while let top = view.presentedViewController { view = top }
+      if desktop { picture.setDesktopStyle(args) }
       let opened = desktop ? picture.showDesktop(from: view) : picture.show(from: view)
       guard opened else {
         result(failure("pip_unavailable", desktop ? "暂时无法开启桌面歌词，请重试" : "当前设备无法准备画中画")); return
       }
       schedule(); result(state)
+    case "setDesktopLyricsStyle":
+      picture.setDesktopStyle(args)
+      result(true)
     case "stopPicture": picture.stop(); result(state)
     case "startLock":
       message = nil
@@ -346,6 +360,25 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     publish(force: true)
   }
 
+  @objc private func sceneEnteredBackground(_ notification: Notification) {
+    // 画中画仍在前台时，播放器所在场景可先于应用进入后台。
+    guard desktopActive, let scene = notification.object as? UIWindowScene,
+          scene.session.role == .windowApplication else { return }
+    refreshVisibleLyrics()
+  }
+
+  private func refreshVisibleLyrics() {
+    guard keepLyricsOnLock, ready, activity != nil else { return }
+    pendingRefresh?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.activity != nil, self.keepLyricsOnLock else { return }
+      self.pendingRefresh = nil
+      self.channel.invokeMethod("refresh", arguments: [:])
+    }
+    pendingRefresh = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+  }
+
   private func restoreActivity() {
     guard !waitingForUnlock else { return }
     func usable(_ item: Activity<LukLyricsActivity>) -> Bool {
@@ -385,6 +418,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func detachActivity() {
     activity = nil
+    pendingRefresh?.cancel(); pendingRefresh = nil
     observation?.cancel(); observation = nil
     publication?.cancel(); publication = nil
     updates.reset()
@@ -444,10 +478,16 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       return result + "…"
     }
+    let line = visible(row.line)
+    let motion = keepLyricsOnLock ? timeline.islandMotion(for: row, at: now) : nil
+    // 兼容旧组件的两个字段与动画段一起变化，避免每个字都触发实时活动重绘。
+    let cursor = motion.map { Int($0.fraction * Double(max(0, line.count - 1))) }
+    let step = LukLyricsActivity.ContentState.islandStep
     let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
-      line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
-      cardLyrics: cardLyrics, playback: playback, islandStart: timeline.islandStart(for: row, at: now),
-      islandCursor: timeline.islandCursor(for: row, at: now))
+      line: line, detail: visible(row.detail), playing: timeline.speed > 0,
+      cardLyrics: cardLyrics, playback: playback,
+      islandStart: cursor.map { $0 / step * step } ?? timeline.islandStart(for: row, at: now),
+      islandCursor: cursor ?? timeline.islandCursor(for: row, at: now), islandMotion: motion)
     return ActivityContent(state: state, staleDate: deadline)
   }
 

@@ -112,6 +112,8 @@ void main() {
   late Map<String, Object?> status;
   late List<Map<dynamic, dynamic>> packets;
   late List<String> calls;
+  late List<Object?> desktopStyles;
+  Completer<bool>? pendingStyle;
   late bool keepLyricsOnLock;
   late bool decline;
   late bool rejectLyrics;
@@ -128,6 +130,8 @@ void main() {
     card = [];
     packets = [];
     calls = [];
+    desktopStyles = [];
+    pendingStyle = null;
     lyricsLoads = 0;
     oldLyrics = Completer();
     status = {
@@ -145,11 +149,16 @@ void main() {
           keepLyricsOnLock =
               (call.arguments as Map)['keepLyricsOnLock'] == true;
         case 'startDesktopLyrics':
+          desktopStyles.add(call.arguments);
           if (decline) {
             throw PlatformException(code: 'unavailable', message: '桌面歌词启动失败');
           }
           status['pipPrepared'] = true;
           status['desktopLyrics'] = true;
+        case 'setDesktopLyricsStyle':
+          desktopStyles.add(call.arguments);
+          if (pendingStyle != null) return pendingStyle!.future;
+          return !decline;
         case 'stopPicture':
           status['pipActive'] = false;
           status['pipPrepared'] = false;
@@ -505,7 +514,7 @@ void main() {
     expect(player.pauses, 0);
   });
 
-  Future<void> showControls(WidgetTester tester) async {
+  Future<void> showControls(WidgetTester tester, {bool compact = false}) async {
     container.dispose();
     clock.sample(2, notify: false);
     player = _Player()..switchTo(_second);
@@ -513,8 +522,16 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
-          home: Scaffold(body: IosSystemLyricsControls()),
+        child: MaterialApp(
+          theme: compact ? ThemeData.dark() : ThemeData.light(),
+          home: MediaQuery(
+            data: MediaQueryData(
+              textScaler: TextScaler.linear(compact ? 1.8 : 1),
+            ),
+            child: const Scaffold(
+              body: SingleChildScrollView(child: IosSystemLyricsControls()),
+            ),
+          ),
         ),
       ),
     );
@@ -597,6 +614,93 @@ void main() {
     expect(switchedOn(tester, '桌面歌词'), isFalse);
     expect(switchedOn(tester, '灵动岛歌词'), isTrue);
     expect(player.pauses, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('桌面横条外观可调，短屏大字下双开即时生效并恢复独立偏好', (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final box = await Hive.openBox('settings', bytes: Uint8List(0));
+    await box.put('ik.ios.desktopLyrics', true);
+    await showControls(tester, compact: true);
+    expect(find.byType(Slider), findsNothing);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(desktopStyles.single, {'backgroundColor': 0xff291c24, 'scale': 1.0});
+    status['pipActive'] = true;
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    calls.clear();
+    final slider = find.byType(Slider);
+    final size = tester.widget<Slider>(slider);
+    expect((size.min, size.value, size.max), (0.8, 1.0, 1.3));
+    expect(find.text('大小'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel(RegExp('背景色.*#000000')));
+    await tester.pumpAndSettle();
+    expect(desktopStyles.last, {'backgroundColor': 0xff000000, 'scale': 1.0});
+    await tester.drag(slider, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    final expected = {'backgroundColor': 0xff000000, 'scale': 1.3};
+    expect(desktopStyles.last, expected);
+    expect(box.get('ik.ios.desktopLyricsStyle'), expected);
+    expect(box.get('ik.ios.desktopLyrics'), isTrue);
+    expect(calls, everyElement('setDesktopLyricsStyle'));
+    expect(switchedOn(tester, '桌面歌词'), isTrue);
+    expect(switchedOn(tester, '灵动岛歌词'), isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(slider, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await showControls(tester);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(desktopStyles.last, expected);
+    expect(tester.widget<Slider>(slider).value, 1.3);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('桌面横条外观合并连续拖动，失败恢复上次成功值并允许重试', (tester) async {
+    final box = await Hive.openBox('settings', bytes: Uint8List(0));
+    await box.put('ik.ios.desktopLyricsStyle', {
+      'backgroundColor': '旧色值',
+      'scale': double.nan,
+    });
+    await showControls(tester);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(desktopStyles.single, {'backgroundColor': 0xff291c24, 'scale': 1.0});
+    status['pipActive'] = true;
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    final slider = find.byType(Slider);
+    final change = tester.widget<Slider>(slider).onChanged!;
+    desktopStyles.clear();
+    pendingStyle = Completer<bool>();
+    change(1.1);
+    change(1.2);
+    change(1.3);
+    await tester.pump();
+    expect(desktopStyles, hasLength(1));
+    pendingStyle!.complete(true);
+    pendingStyle = null;
+    await tester.pumpAndSettle();
+    expect(desktopStyles, hasLength(2));
+    expect(desktopStyles.last, {'backgroundColor': 0xff291c24, 'scale': 1.3});
+    decline = true;
+    change(0.8);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).value, 1.3);
+    expect(box.get('ik.ios.desktopLyricsStyle')['scale'], 1.3);
+    expect(find.text('无法更新桌面歌词外观，请重试'), findsOneWidget);
+    decline = false;
+    change(0.8);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).value, 0.8);
+    expect(find.text('无法更新桌面歌词外观，请重试'), findsNothing);
+    expect(status['lockActive'], isTrue);
     await tester.pumpWidget(const SizedBox());
   });
 

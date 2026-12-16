@@ -2,8 +2,14 @@ import ActivityKit
 import AppIntents
 import Foundation
 import SwiftUI
+import UIKit
 
 struct LukLyricsActivity: ActivityAttributes {
+  struct IslandMotion: Codable, Hashable {
+    let fraction: Double
+    let duration: Double
+  }
+
   struct ContentState: Codable, Hashable {
     var title: String
     var artist: String
@@ -15,6 +21,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var playback: Playback?
     var islandStart: Int?
     var islandCursor: Int?
+    var islandMotion: IslandMotion?
 
     var lockScreenText: String { line }
 
@@ -93,7 +100,7 @@ struct LukLyricsActivity: ActivityAttributes {
   let session: UUID
 }
 
-// 用稳定的字符位置做横向过渡，系统缩小岛时只减少字数。
+// 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
 struct LukIslandPage: View {
   enum SizeClass {
     case limited, minimal, compact
@@ -103,25 +110,33 @@ struct LukIslandPage: View {
   let sizeClass: SizeClass
 
   var body: some View {
-    let columns = sizeClass == .compact ? 4 : sizeClass == .minimal ? 3 : 2
-    let pitch: CGFloat = sizeClass == .minimal ? 10.5 : 11
+    let text = state.lyricLabel
     let height: CGFloat = sizeClass == .limited ? 28 : 36
-    let window = state.islandWindow(columns: columns)
-    HStack(spacing: 0) {
-      ForEach(window.indices, id: \.self) { index in
-        Text(verbatim: String(window[index]))
-          .font(.system(size: pitch, weight: .semibold))
-          .lineLimit(1).fixedSize()
-          .frame(width: pitch)
-          .transition(.push(from: .trailing))
-      }
-    }
-    .animation(.linear(duration: 0.18), value: window.startIndex)
-    .id(state.line)
-    .frame(width: sizeClass == .compact ? 46 : height, height: height)
-    .clipped()
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(verbatim: state.lyricLabel))
+    let width: CGFloat = sizeClass == .compact ? 46 : height
+    let viewport = width - 4
+    let font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
+    let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    let distance = max(0, textWidth - viewport)
+    let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
+    let fraction = min(1, max(0, state.islandMotion?.fraction ?? legacy))
+    let duration = state.playing ? state.islandMotion?.duration ?? 0 : 0
+    let fade = min(0.14, 4 / viewport)
+    Text(verbatim: text)
+      .font(Font(font)).lineLimit(1).fixedSize()
+      .offset(x: -distance * CGFloat(fraction))
+      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+      .id(state.line)
+      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+      .mask(LinearGradient(stops: [
+        .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
+        .init(color: .white, location: fade),
+        .init(color: .white, location: 1 - fade),
+        .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
+      ], startPoint: .leading, endPoint: .trailing))
+      .clipped()
+      .frame(width: width, height: height)
+      .clipShape(Capsule().inset(by: 0.7))
+      .accessibilityLabel(Text(verbatim: text))
   }
 }
 

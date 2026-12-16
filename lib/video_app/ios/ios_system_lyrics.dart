@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import '../../core/widgets/music_color_picker.dart';
 import '../../features/player/presentation/providers/lyrics_offset_provider.dart';
 import '../../features/player/presentation/providers/lyrics_provider.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
@@ -25,11 +26,38 @@ final iosSystemLyricsProvider = ChangeNotifierProvider<IosSystemLyrics>(
   (ref) => IosSystemLyrics(ref),
 );
 
+const _desktopColors = [
+  Color(0xff291c24),
+  Color(0xff000000),
+  Color(0xff285895),
+  Color(0xff7050ab),
+  Color(0xffad4375),
+  Color(0xff186a59),
+];
+
+typedef _DesktopStyle = ({Color background, double scale});
+
+Map<String, num> _desktopArgs(_DesktopStyle style) => {
+  'backgroundColor': style.background.toARGB32(),
+  'scale': style.scale,
+};
+
 class IosSystemLyrics extends ChangeNotifier {
   IosSystemLyrics(this.ref) {
     _card = ref.read(iosNowPlayingLyricProvider);
     final settings = Hive.isBoxOpen('settings') ? Hive.box('settings') : null;
     _desktopWanted = _card != null && settings?.get(_desktopKey) != false;
+    final saved = settings?.get(_desktopStyleKey);
+    final color = saved is Map ? saved['backgroundColor'] : null;
+    final scale = saved is Map ? saved['scale'] : null;
+    _desktopStyle = (
+      background: color is int && color >= 0xff000000 && color <= 0xffffffff
+          ? Color(color)
+          : _desktopColors.first,
+      scale: scale is num && scale.isFinite
+          ? scale.clamp(0.8, 1.3).toDouble()
+          : 1.0,
+    );
     channel.setMethodCallHandler(_incoming);
     _ready = _initialize();
     if (_card != null) {
@@ -58,6 +86,10 @@ class IosSystemLyrics extends ChangeNotifier {
 
   final Ref ref;
   static const _desktopKey = 'ik.ios.desktopLyrics';
+  static const _desktopStyleKey = 'ik.ios.desktopLyricsStyle';
+  late _DesktopStyle _desktopStyle;
+  bool _applyingStyle = false;
+  String? _styleIssue;
   late final void Function(String, String?)? _card;
   (String, String?)? _lastCard;
   bool _desktopWanted = false;
@@ -609,16 +641,72 @@ class IosSystemLyrics extends ChangeNotifier {
     await _changeActivity(method, syncFirst: true);
   }
 
+  Future<bool> _applyDesktopStyle(_DesktopStyle style) async {
+    try {
+      return await channel.invokeMethod<bool>(
+            'setDesktopLyricsStyle',
+            _desktopArgs(style),
+          ) ==
+          true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> _setDesktopStyle({Color? background, double? scale}) async {
+    if (_closed || !_desktopPicture) return;
+    var saved = _desktopStyle;
+    _desktopStyle = (
+      background: background?.withValues(alpha: 1) ?? saved.background,
+      scale: scale ?? saved.scale,
+    );
+    _styleIssue = null;
+    notifyListeners();
+    // 等上一笔完成再提交最新选择，避免快速拖动时旧结果覆盖新值。
+    if (_applyingStyle) return;
+    _applyingStyle = true;
+    try {
+      while (!_closed && saved != _desktopStyle) {
+        final next = _desktopStyle;
+        if (await _applyDesktopStyle(next)) {
+          try {
+            if (Hive.isBoxOpen('settings')) {
+              await Hive.box('settings')
+                  .put(_desktopStyleKey, _desktopArgs(next));
+            }
+            saved = next;
+            continue;
+          } on Object {
+            if (!_closed && _desktopPicture) await _applyDesktopStyle(saved);
+          }
+        }
+        if (!_closed && _desktopStyle == next) {
+          _desktopStyle = saved;
+          _styleIssue = '无法更新桌面歌词外观，请重试';
+          notifyListeners();
+        }
+      }
+    } finally {
+      _applyingStyle = false;
+    }
+  }
+
   Future<void> _changeActivity(String method, {bool syncFirst = false}) async {
     if (!_connected || _closed || busy) return;
     busy = true;
+    if (method == 'startDesktopLyrics') _styleIssue = null;
     message = '';
     _listen(true);
     notifyListeners();
     try {
       if (syncFirst) await _sync(force: true);
       if (_closed) return;
-      final data = await channel.invokeMapMethod<String, dynamic>(method);
+      final data = await channel.invokeMapMethod<String, dynamic>(
+        method,
+        method == 'startDesktopLyrics' ? _desktopArgs(_desktopStyle) : null,
+      );
       if (data != null) await _state(data);
       if (method == 'startLock') {
         _startFailed = !lockActive && !_waitingForUnlock;
@@ -657,6 +745,7 @@ class IosSystemLyricsControls extends ConsumerWidget {
     );
     final closing = lyrics.pipPhase == 'stopping';
     final preparing = lyrics.pipPrepared && !lyrics.pipActive;
+    final style = lyrics._desktopStyle;
     final desktopIssue = !lyrics.pipSupported
         ? '此设备不支持桌面歌词'
         : !hasSong
@@ -686,6 +775,48 @@ class IosSystemLyricsControls extends ConsumerWidget {
                     enabled ? 'startDesktopLyrics' : 'stopPicture',
                   ),
           ),
+          if (lyrics._desktopPicture && lyrics.pipPrepared && !closing) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: MusicColorPalette(
+                label: '桌面歌词背景色',
+                value: style.background,
+                fallbackColor: _desktopColors.first,
+                presets: _desktopColors,
+                touchTargets: true,
+                compactTouchTargets: true,
+                onChanged: (color) =>
+                    lyrics._setDesktopStyle(background: color),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  const Text('大小'),
+                  Expanded(
+                    child: Semantics(
+                      label: '桌面歌词大小',
+                      child: Slider(
+                        min: 0.8,
+                        max: 1.3,
+                        divisions: 10,
+                        value: style.scale,
+                        semanticFormatterCallback: (v) =>
+                            '${(v * 100).round()}%',
+                        onChanged: (v) => lyrics._setDesktopStyle(
+                          scale: (v * 100).round() / 100,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Text('${(style.scale * 100).round()}%'),
+                ],
+              ),
+            ),
+            if (lyrics._styleIssue case final issue?)
+              Semantics(liveRegion: true, child: Text(issue)),
+          ],
           SwitchListTile(
             title: const Text('灵动岛歌词'),
             subtitle: !lyrics.lockAllowed

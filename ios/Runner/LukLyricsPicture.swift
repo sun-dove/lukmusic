@@ -14,6 +14,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   private var controller: AVPictureInPictureController?
   private weak var preview: UIViewController?
   private var observation: NSKeyValueObservation?
+  private var desktopStartAttempts = 0
   private var pendingPause: DispatchWorkItem?
   private var timebase: CMTimebase?
   private var starting = false
@@ -62,22 +63,20 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   func showDesktop(from parent: UIViewController) -> Bool {
     guard let window = parent.viewIfLoaded?.window, let picture = prepare() else { return false }
     desktopLyrics = true
+    desktopStartAttempts = 0
     picture.requiresLinearPlayback = true
     // 用本次点击产生的可见横条作为过渡源，系统接管后放回应用内容下方。
     let safe = window.bounds.inset(by: window.safeAreaInsets)
     let width = min(safe.width - 24, 400)
     canvas.frame = CGRect(x: safe.midX - width / 2, y: safe.minY + 8, width: width,
-                          height: width * Self.desktopSize.height / Self.desktopSize.width)
+                          height: width * desktopFrameSize.height / desktopFrameSize.width)
     canvas.isUserInteractionEnabled = false
     window.addSubview(canvas)
     refresh(force: true)
     observation = picture.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] picture, _ in
-      DispatchQueue.main.async {
-        guard let self, self.controller === picture, picture.isPictureInPicturePossible,
-              !self.starting, !self.active, !self.stopping else { return }
-        self.starting = true
-        self.changed?(nil)
-        picture.startPictureInPicture()
+      // 首帧入队时 AVKit 可能连续报告可用、不可用、可用。等状态稳定后再请求。
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak picture] in
+        if let picture { self?.startDesktopWhenReady(picture) }
       }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak picture] in
@@ -86,6 +85,23 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       self.releasePreview(self.stopping ? nil : "桌面歌词启动超时，请重试")
     }
     return true
+  }
+
+  private func startDesktopWhenReady(_ picture: AVPictureInPictureController) {
+    guard controller === picture, desktopLyrics, !stopping, !active, !starting,
+          picture.isPictureInPicturePossible, desktopStartAttempts < 2 else { return }
+    desktopStartAttempts += 1
+    starting = true
+    changed?(nil)
+    picture.startPictureInPicture()
+    // 启动被系统静默忽略时不会收到 willStart，也不会收到失败回调。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak picture] in
+      guard let self, let picture, self.controller === picture, self.observation != nil,
+            !picture.isPictureInPictureActive else { return }
+      if self.stopping { self.releasePreview(); return }
+      self.starting = false
+      self.startDesktopWhenReady(picture)
+    }
   }
 
   func show(from parent: UIViewController) -> Bool {
@@ -184,41 +200,122 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   static let desktopSize = CGSize(width: 1080, height: 96)
-  private static let desktopFont = UIFont.systemFont(ofSize: 48, weight: .medium)
   private static let desktopPadding: CGFloat = 36
+  private static let defaultDesktop = DesktopStyle([:])
+  private var desktopStyle = LukLyricsPicture.defaultDesktop
+  var desktopFrameSize: CGSize { desktopStyle.size }
+
+  private struct DesktopStyle: Equatable {
+    let size: CGSize
+    let font: UIFont
+    let background: UIColor
+    let current: UIColor
+    let remaining: UIColor
+
+    init(_ values: [String: Any]) {
+      let value = (values["scale"] as? NSNumber)?.doubleValue ?? 1
+      let scale = CGFloat(value.isFinite ? min(1.3, max(0.8, value)) : 1)
+      let base = LukLyricsPicture.desktopSize
+      size = CGSize(width: base.width, height: 2 * (base.height * scale / 2).rounded())
+      font = .systemFont(ofSize: 48 * scale, weight: .medium)
+
+      // 视频帧不透明。把带透明度的颜色覆在原横条底色上，再由实际亮度选字色。
+      let argb = (values["backgroundColor"] as? NSNumber)?.uint32Value ?? 0
+      let alpha = CGFloat(argb >> 24) / 255
+      func channel(_ shift: UInt32, over base: CGFloat) -> CGFloat {
+        alpha * CGFloat((argb >> shift) & 255) / 255 + (1 - alpha) * base
+      }
+      let red = channel(16, over: 0.16), green = channel(8, over: 0.11), blue = channel(0, over: 0.14)
+      background = UIColor(red: red, green: green, blue: blue, alpha: 1)
+      func linear(_ value: CGFloat) -> CGFloat {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+      }
+      let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+      if luminance < 0.18 {
+        current = .white
+        remaining = UIColor(white: luminance < 0.12 ? 0.72 : 0.86, alpha: 1)
+      } else {
+        current = .black
+        remaining = UIColor(white: luminance < 0.52 ? 0.15 : 0.38, alpha: 1)
+      }
+    }
+  }
+
+  func setDesktopStyle(_ values: [String: Any]) {
+    let next = DesktopStyle(values)
+    guard next != desktopStyle else { return }
+    desktopStyle = next
+    guard desktopLyrics else { return }
+    canvas.frame.size.height = canvas.frame.width * next.size.height / next.size.width
+    lastImage = nil
+    refresh()
+  }
 
   static func desktopLine(_ line: String, cursor: Int) -> String {
+    let window = desktopWindow(line, cursor: cursor, font: defaultDesktop.font)
+    return window.isEmpty ? "暂无歌词" : String(window)
+  }
+
+  private static func desktopWindow(_ line: String, cursor: Int, font: UIFont) -> Substring {
     let text = LukLyricsActivity.ContentState.islandText(line)
-    if text.isEmpty { return "暂无歌词" }
-    // 一屏容纳约二十个汉字。首尾停稳，中间随实测进度平移完整字符。
-    let capacity = 20
+    let width = desktopSize.width - 2 * desktopPadding
+    let capacity = Int(width / font.pointSize) - 1
     guard text.count > capacity,
-          (text as NSString).size(withAttributes: [.font: desktopFont]).width > desktopSize.width - 2 * desktopPadding
-    else { return text }
+          (text as NSString).size(withAttributes: [.font: font]).width > width else { return text[...] }
     let center = min(max(0, cursor), text.count)
     let start = min(max(0, center - capacity / 2), text.count - capacity)
-    return String(text.dropFirst(start).prefix(capacity)).trimmingCharacters(in: .whitespaces)
+    var window = text.dropFirst(start).prefix(capacity)
+    if window.first == " " { window.removeFirst() }
+    if window.last == " " { window.removeLast() }
+    return window
+  }
+
+  func desktopText(_ row: LukLyricsDisplay, cursor: Int) -> NSAttributedString {
+    let window = Self.desktopWindow(row.line, cursor: cursor, font: desktopStyle.font)
+    let text = NSMutableAttributedString(string: window.isEmpty ? "暂无歌词" : String(window), attributes: [
+      .font: desktopStyle.font, .foregroundColor: desktopStyle.current,
+    ])
+    guard let length = row.highlightedLength, !window.isEmpty else { return text }
+    // 原时间轴提供的是原句 UTF-16 位置。折叠空白后再减掉横向移出的前缀。
+    let sung = String(decoding: row.line.utf16.prefix(max(0, length)), as: UTF16.self)
+    let end = LukLyricsActivity.ContentState.islandText(sung).utf16.count
+    let start = window.startIndex.utf16Offset(in: window.base)
+    let count = min(text.length, max(0, end - start))
+    if count < text.length {
+      text.addAttribute(.foregroundColor, value: desktopStyle.remaining,
+                        range: NSRange(location: count, length: text.length - count))
+    }
+    return text
+  }
+
+  func drawDesktopRow(_ row: LukLyricsDisplay, cursor: Int, in rect: CGRect) {
+    Self.drawDesktop(desktopText(row, cursor: cursor), background: desktopStyle.background, in: rect)
   }
 
   static func drawDesktop(_ line: String, in rect: CGRect) {
+    let text = NSAttributedString(string: line, attributes: [
+      .font: defaultDesktop.font, .foregroundColor: defaultDesktop.current,
+    ])
+    drawDesktop(text, background: defaultDesktop.background, in: rect, centered: true)
+  }
+
+  private static func drawDesktop(_ text: NSAttributedString, background: UIColor, in rect: CGRect,
+                                  centered: Bool = false) {
     guard let context = UIGraphicsGetCurrentContext() else { return }
     context.saveGState()
     defer { context.restoreGState() }
-    context.setFillColor(UIColor(red: 0.16, green: 0.11, blue: 0.14, alpha: 1).cgColor)
+    context.setFillColor(background.cgColor)
     context.fill(rect)
-    let text = NSAttributedString(string: line, attributes: [
-      .font: desktopFont, .foregroundColor: UIColor.white,
-    ])
     let size = text.size()
     let scale = min(1, (rect.width - 2 * desktopPadding) / max(1, size.width))
-    context.translateBy(x: rect.midX, y: rect.midY)
+    context.translateBy(x: centered ? rect.midX : rect.minX + desktopPadding, y: rect.midY)
     context.scaleBy(x: scale, y: scale)
-    text.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+    text.draw(at: CGPoint(x: centered ? -size.width / 2 : 0, y: -size.height / 2))
   }
 
   private func makeFrame(_ frame: Frame, at position: CMTime) -> CMSampleBuffer? {
-    let w = desktopLyrics ? Int(Self.desktopSize.width) : 720
-    let h = desktopLyrics ? Int(Self.desktopSize.height) : 304
+    let w = desktopLyrics ? Int(desktopFrameSize.width) : 720
+    let h = desktopLyrics ? Int(desktopFrameSize.height) : 304
     var buffer: CVPixelBuffer?
     let attrs = [kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]]
     guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buffer) == kCVReturnSuccess,
@@ -233,7 +330,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     context.translateBy(x: 0, y: CGFloat(h)); context.scaleBy(x: 1, y: -1)
     UIGraphicsPushContext(context)
     if let cursor = frame.desktopCursor {
-      Self.drawDesktop(Self.desktopLine(frame.row.line, cursor: cursor), in: rect)
+      drawDesktopRow(frame.row, cursor: cursor, in: rect)
     } else {
       drawPreview(frame, in: rect, context: context)
     }
@@ -284,6 +381,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     }
   }
 
+  func pictureInPictureControllerWillStartPictureInPicture(_ picture: AVPictureInPictureController) {
+    if controller === picture && desktopLyrics { observation = nil }
+  }
   func pictureInPictureControllerDidStartPictureInPicture(_ picture: AVPictureInPictureController) {
     guard controller === picture else { return }
     starting = false
@@ -342,6 +442,8 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: pause)
   }
   func pictureInPictureControllerTimeRangeForPlayback(_ picture: AVPictureInPictureController) -> CMTimeRange {
+    // 桌面横条只显示实时字幕，不向系统再注册一条可拖动的视频进度。
+    if desktopLyrics { return CMTimeRange(start: .zero, duration: .positiveInfinity) }
     guard let duration = timeline?().duration, duration > 0 else { return CMTimeRange(start: .zero, duration: .positiveInfinity) }
     return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 600))
   }

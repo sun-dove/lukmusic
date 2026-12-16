@@ -102,6 +102,71 @@ final class LukSystemLyricsTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testIslandMovesTheSameLineAndDoesNotMoveShortText() throws {
+    func render(_ text: String, fraction: Double) throws -> Data {
+      let state = LukLyricsActivity.ContentState(title: "", artist: "", line: text, detail: "", playing: true,
+        islandMotion: .init(fraction: fraction, duration: 1))
+      let view = LukIslandPage(state: state, sizeClass: .minimal)
+      let renderer = ImageRenderer(content: view.foregroundStyle(.white))
+      renderer.scale = 3
+      let image = try XCTUnwrap(renderer.uiImage)
+      return try XCTUnwrap(image.pngData())
+    }
+    let long = "最后一片 繁花遮住 泪滑落的脸"
+    let middle = try render(long, fraction: 0.5)
+    XCTAssertNotEqual(try render(long, fraction: 0), middle)
+    XCTAssertNotEqual(try render(long, fraction: 1), middle)
+    XCTAssertEqual(try render("前奏", fraction: 0), try render("前奏", fraction: 1))
+  }
+
+  func testIslandMotionUsesMeasuredLineAndStopsAtPauseOrSeek() throws {
+    var timeline = LukLyricsTimeline()
+    let words = "忘不掉的依赖无处不在"
+    var packet: [String: Any] = ["key": "同曲", "speed": 1.0, "measuredLyrics": true, "lines": [
+      ["time": 2.0, "text": words], ["time": 8.0, "text": "第二句"]]]
+    func motion(_ position: Double, speed: Double = 1) throws -> LukLyricsActivity.IslandMotion {
+      packet["revision"] = timeline.revision + 1
+      packet["position"] = position
+      packet["speed"] = speed
+      XCTAssertTrue(timeline.update(packet, now: 100))
+      let row = timeline.activityDisplay(at: 140)
+      XCTAssertEqual(row.line, words)
+      return try XCTUnwrap(timeline.islandMotion(for: row, at: 140))
+    }
+    XCTAssertEqual(try motion(2).fraction, 0)
+    let start = try motion(2.35)
+    XCTAssertEqual(try motion(2.67), start)
+    XCTAssertGreaterThan(start.duration, 0)
+    XCTAssertLessThanOrEqual(start.duration, 2)
+    XCTAssertGreaterThan(try motion(4.1).fraction, start.fraction)
+    XCTAssertEqual(try motion(7.97).fraction, 1)
+    let paused = try motion(5, speed: 0)
+    XCTAssertEqual(paused.duration, 0)
+    XCTAssertEqual(paused.fraction, 0.5, accuracy: 0.01)
+    XCTAssertLessThan(try motion(2.5, speed: 0).fraction, paused.fraction)
+    let intro = LukLyricsDisplay(line: "前奏", detail: "", highlightedLength: nil)
+    XCTAssertNil(timeline.islandMotion(for: intro, at: 140))
+  }
+
+  func testCurrentLyricsReplacePendingMotionOnRefreshOrLineChange() throws {
+    let old = LukLyricsActivity.ContentState(title: "歌", artist: "", line: "开头版权信息", detail: "", playing: true,
+      islandMotion: .init(fraction: 0.4, duration: 1))
+    var updates = LukLyricsPublication()
+    let time = Date(timeIntervalSince1970: 100)
+    let pending = try XCTUnwrap(updates.request(old, staleDate: nil, reported: old, reportedDate: nil, now: time))
+    var next = old
+    next.line = "最后一片 繁花遮住 泪滑落的脸"
+    let current = try XCTUnwrap(updates.request(next, staleDate: nil, reported: old, reportedDate: nil, now: time))
+    let resumed = try XCTUnwrap(updates.request(next, staleDate: nil, reported: old, reportedDate: nil,
+                                                now: time.addingTimeInterval(0.5), force: true))
+    updates.finish(current)
+    updates.finish(pending)
+    XCTAssertNil(updates.committed)
+    updates.finish(resumed)
+    XCTAssertEqual(updates.committed, next)
+  }
+
   func testSmallIslandShowsTheEndOfTheSameMeasuredLine() throws {
     let text = "要多久才能把所有忘光"
     var timeline = LukLyricsTimeline()
@@ -532,5 +597,102 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertTrue(timeline.update(state, now: 120))
     XCTAssertEqual(timeline.display(at: 300).highlightedLength, 1)
     XCTAssertNil(timeline.style.fontSize)
+  }
+
+  @MainActor
+  func testDesktopLyricsCustomStyleClampsSizeAndRendersBackground() throws {
+    let picture = LukLyricsPicture()
+    XCTAssertEqual(picture.desktopFrameSize, LukLyricsPicture.desktopSize)
+
+    picture.setDesktopStyle([
+      "backgroundColor": NSNumber(value: UInt32(0xff291c24)),
+      "scale": NSNumber(value: 0.8),
+    ])
+    XCTAssertEqual(picture.desktopFrameSize, CGSize(width: 1080, height: 76))
+
+    let timed = LukLyricsDisplay(line: "已唱未唱", detail: "", highlightedLength: 2)
+    let colored = picture.desktopText(timed, cursor: 0)
+    let current = try XCTUnwrap(colored.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+    let remaining = try XCTUnwrap(colored.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? UIColor)
+    XCTAssertTrue(Self.desktopColor(current, isNear: .white))
+    XCTAssertLessThan(Self.desktopLuminance(remaining), Self.desktopLuminance(current))
+
+    let darkImage = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
+      picture.drawDesktopRow(timed, cursor: 0, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
+    }
+    let darkPixel = try Self.desktopPixel(darkImage, x: 0, y: 0)
+    XCTAssertEqual(darkPixel.0, 41)
+    XCTAssertEqual(darkPixel.1, 28)
+    XCTAssertEqual(darkPixel.2, 36)
+    XCTAssertEqual(darkPixel.3, 255)
+
+    picture.setDesktopStyle([
+      "backgroundColor": NSNumber(value: UInt32(0xffffffff)),
+      "scale": NSNumber(value: 1.3),
+    ])
+    XCTAssertEqual(picture.desktopFrameSize, CGSize(width: 1080, height: 124))
+
+    let bright = picture.desktopText(timed, cursor: 0)
+    let brightCurrent = try XCTUnwrap(bright.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+    let brightRemaining = try XCTUnwrap(bright.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? UIColor)
+    XCTAssertTrue(Self.desktopColor(brightCurrent, isNear: .black))
+    XCTAssertGreaterThan(Self.desktopLuminance(brightRemaining), Self.desktopLuminance(brightCurrent))
+
+    let brightImage = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
+      picture.drawDesktopRow(timed, cursor: 0, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
+    }
+    let brightPixel = try Self.desktopPixel(brightImage, x: 0, y: 0)
+    XCTAssertEqual(brightPixel.0, 255)
+    XCTAssertEqual(brightPixel.1, 255)
+    XCTAssertEqual(brightPixel.2, 255)
+    XCTAssertEqual(brightPixel.3, 255)
+  }
+
+  @MainActor
+  func testDesktopLyricsUntimedTextUsesOneColorAndKeepsGraphemes() throws {
+    let picture = LukLyricsPicture()
+    picture.setDesktopStyle(["backgroundColor": NSNumber(value: UInt32(0xff000000)), "scale": 1.0])
+    let family = "👩‍👩‍👧‍👦"
+    let row = LukLyricsDisplay(line: "未定时\(family)歌词", detail: "", highlightedLength: nil)
+    let text = picture.desktopText(row, cursor: 0)
+    XCTAssertEqual(text.string, row.line)
+    XCTAssertEqual(text.length, row.line.utf16.count)
+    let first = try XCTUnwrap(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+    let last = try XCTUnwrap(text.attribute(.foregroundColor, at: text.length - 1, effectiveRange: nil) as? UIColor)
+    XCTAssertTrue(Self.desktopColor(first, isNear: last))
+
+    let image = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
+      picture.drawDesktopRow(row, cursor: 0, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
+    }
+    let renderedImage = try XCTUnwrap(image.cgImage)
+    let width = renderedImage.width
+    let height = renderedImage.height
+    XCTAssertGreaterThan(width, height * 8)
+  }
+
+  private static func desktopColor(_ color: UIColor, isNear other: UIColor, tolerance: CGFloat = 0.02) -> Bool {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    var rr: CGFloat = 0, gg: CGFloat = 0, bb: CGFloat = 0, aa: CGFloat = 0
+    guard color.getRed(&r, green: &g, blue: &b, alpha: &a),
+          other.getRed(&rr, green: &gg, blue: &bb, alpha: &aa) else { return false }
+    return abs(r - rr) <= tolerance && abs(g - gg) <= tolerance && abs(b - bb) <= tolerance
+      && abs(a - aa) <= tolerance
+  }
+
+  private static func desktopLuminance(_ color: UIColor) -> CGFloat {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+
+  private static func desktopPixel(_ image: UIImage, x: Int, y: Int) throws -> (UInt8, UInt8, UInt8, UInt8) {
+    let source = try XCTUnwrap(image.cgImage)
+    let width = source.width, height = source.height
+    let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+    let offset = (y * width + x) * 4
+    return (bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
   }
 }
