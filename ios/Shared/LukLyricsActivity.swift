@@ -14,6 +14,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var nextLine: String?
     var playback: Playback?
     var islandStart: Int?
+    var islandCursor: Int?
 
     var lockScreenText: String { line }
 
@@ -37,20 +38,18 @@ struct LukLyricsActivity: ActivityAttributes {
       text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    var wideParts: (leading: String?, trailing: String) {
-      guard let islandStart else { return Self.compactParts(line) }
+    var lyricLabel: String {
       let text = Self.islandText(line)
-      guard text.count > 4 else { return (nil, text) }
-      // 紧凑岛两端各两行，每行至多五字。复用小岛进度，整段仍能放下时保持原位。
-      let stride = 3 * Self.islandStep
-      let start = max(0, min(islandStart / stride * stride, text.count - 20))
-      let page = Array(text.dropFirst(start).prefix(20))
-      let middle = (page.count + 1) / 2
-      let split = [middle, middle - 1, middle + 1, middle - 2, middle + 2].first { index in
-        index > 0 && index < page.count && index <= 10 && page.count - index <= 10
-          && page[index - 1].isWhitespace
-      } ?? middle
-      return (String(page.prefix(split)), String(page.dropFirst(split)))
+      if !text.isEmpty { return text }
+      let song = Self.islandText(title)
+      return song.isEmpty ? "暂无歌词" : song
+    }
+
+    func islandWindow(columns: Int) -> ArraySlice<Character> {
+      let text = Array(lyricLabel)
+      let cursor = max(0, islandCursor ?? islandStart ?? 0)
+      let start = max(0, min(cursor - (columns - 1) / 2, text.count - columns))
+      return text.dropFirst(start).prefix(columns)
     }
 
     func islandRows(limited: Bool) -> [String] {
@@ -94,27 +93,35 @@ struct LukLyricsActivity: ActivityAttributes {
   let session: UUID
 }
 
-// 最小岛按圆形裁切。外层保持直径，内层矩形的四角都要在圆内。
+// 用稳定的字符位置做横向过渡，系统缩小岛时只减少字数。
 struct LukIslandPage: View {
+  enum SizeClass {
+    case limited, minimal, compact
+  }
+
   let state: LukLyricsActivity.ContentState
-  let limited: Bool
+  let sizeClass: SizeClass
 
   var body: some View {
-    let rows = state.islandRows(limited: limited)
-    let side: CGFloat = limited ? 28 : 36
-    let width: CGFloat = limited ? 20 : 28
-    let rowHeight: CGFloat = limited ? 8 : 10
-    VStack(spacing: 0) {
-      ForEach(rows.indices, id: \.self) { index in
-        Text(verbatim: rows[index])
-          .font(.system(size: rowHeight, weight: .medium))
-          .lineLimit(1).minimumScaleFactor(0.6)
-          .frame(width: width, height: rowHeight)
+    let columns = sizeClass == .compact ? 4 : sizeClass == .minimal ? 3 : 2
+    let pitch: CGFloat = sizeClass == .minimal ? 10.5 : 11
+    let height: CGFloat = sizeClass == .limited ? 28 : 36
+    let window = state.islandWindow(columns: columns)
+    HStack(spacing: 0) {
+      ForEach(window.indices, id: \.self) { index in
+        Text(verbatim: String(window[index]))
+          .font(.system(size: pitch, weight: .semibold))
+          .lineLimit(1).fixedSize()
+          .frame(width: pitch)
+          .transition(.push(from: .trailing))
       }
     }
-    .frame(width: side, height: side)
+    .animation(.linear(duration: 0.18), value: window.startIndex)
+    .id(state.line)
+    .frame(width: sizeClass == .compact ? 46 : height, height: height)
+    .clipped()
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(state.line))
+    .accessibilityLabel(Text(verbatim: state.lyricLabel))
   }
 }
 

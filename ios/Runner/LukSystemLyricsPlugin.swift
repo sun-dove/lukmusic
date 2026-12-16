@@ -72,6 +72,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var updates = LukLyricsPublication()
   private var retiring = Set<String>()
   private var dismissed = false
+  private var keepLyricsOnLock = false
   private var waitingForUnlock = false
   private var resumeAfterUnlock = false
 #if LUK_PERSONAL_LYRICS
@@ -101,10 +102,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(enteredBackground(_:)),
       name: UIApplication.didEnterBackgroundNotification, object: nil)
-#if LUK_PERSONAL_LYRICS
-    screenToken = observeScreen("com.apple.springboard.lockstate")
-    blankToken = observeScreen("com.apple.springboard.hasBlankedScreen")
-#endif
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -129,11 +126,20 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     locked && (blanked || waiting)
   }
 
+  static func suspendLyrics(keepOnLock: Bool, locked: Bool, protectedData: Bool) -> Bool {
+    !keepOnLock && (locked || !protectedData)
+  }
+
+  private var shouldSuspend: Bool {
+    Self.suspendLyrics(keepOnLock: keepLyricsOnLock, locked: screenLocked,
+                       protectedData: UIApplication.shared.isProtectedDataAvailable)
+  }
+
 #if LUK_PERSONAL_LYRICS
   private func observeScreen(_ name: String) -> Int32? {
     var token: Int32 = 0
     let status = notify_register_dispatch(name, &token, .main) { [weak self] _ in
-      guard let self else { return }
+      guard let self, !self.keepLyricsOnLock else { return }
       if self.screenLocked {
         self.retireForLock()
       } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
@@ -175,6 +181,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var state: [String: Any] {
     ["pipSupported": AVPictureInPictureController.isPictureInPictureSupported(),
      "pipPrepared": picture.prepared, "pipActive": picture.active,
+     "desktopLyrics": picture.desktopLyrics,
      "pipPossible": picture.possible, "pipPhase": picture.phase, "frames": picture.frames,
      "revision": timeline.revision, "position": timeline.seconds(at: ProcessInfo.processInfo.systemUptime),
      "lockAllowed": ActivityAuthorizationInfo().areActivitiesEnabled,
@@ -191,9 +198,16 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       if let client = args["owner"] as? String, client != authority {
         authority = client; timeline = LukLyricsTimeline(); cardLyrics = false; playback = nil
       }
-      if screenLocked || !UIApplication.shared.isProtectedDataAvailable {
+      keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
+#if LUK_PERSONAL_LYRICS
+      if !keepLyricsOnLock {
+        if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
+        if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }
+      }
+#endif
+      if shouldSuspend {
         retireForLock()
-      } else if UIApplication.shared.applicationState == .active {
+      } else if keepLyricsOnLock || UIApplication.shared.applicationState == .active {
         waitingForUnlock = false
       }
       ready = true
@@ -243,22 +257,26 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         publish(force: previousKey != timeline.key || args["forcePublish"] as? Bool == true)
       }
       result(true)
-    case "startPicture":
+    case "startPicture", "startDesktopLyrics":
       message = nil
+      let desktop = call.method == "startDesktopLyrics"
       guard !timeline.key.isEmpty else { result(failure("no_song", "请先选择歌曲")); return }
       guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: {
         $0.activationState == .foregroundActive
       }), var view = scene.windows.first(where: \.isKeyWindow)?.rootViewController else {
-        result(failure("foreground", "请在 LukMusic 前台打开画中画")); return
+        result(failure("foreground", desktop ? "请在 LukMusic 前台打开桌面歌词" : "请在 LukMusic 前台打开画中画")); return
       }
       while let top = view.presentedViewController { view = top }
-      guard picture.show(from: view) else { result(failure("pip_unavailable", "当前设备无法准备画中画")); return }
+      let opened = desktop ? picture.showDesktop(from: view) : picture.show(from: view)
+      guard opened else {
+        result(failure("pip_unavailable", desktop ? "暂时无法开启桌面歌词，请重试" : "当前设备无法准备画中画")); return
+      }
       schedule(); result(state)
     case "stopPicture": picture.stop(); result(state)
     case "startLock":
       message = nil
       guard !timeline.key.isEmpty else { result(failure("no_song", "请先选择歌曲")); return }
-      if screenLocked { retireForLock() }
+      if !keepLyricsOnLock && screenLocked { retireForLock() }
       guard !waitingForUnlock, UIApplication.shared.isProtectedDataAvailable,
             !resumeAfterUnlock || retiring.isEmpty else {
         result(state); return
@@ -296,7 +314,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func retireForLock() {
-    guard !waitingForUnlock else { return }
+    // 锁屏卡和灵动岛共享一条实时活动。展示歌词时，锁定不会被当作用户关闭。
+    guard !keepLyricsOnLock, !waitingForUnlock else { return }
     waitingForUnlock = true
     if activity?.activityState == .dismissed {
       dismissed = true
@@ -309,7 +328,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   @objc private func unlocked(_ notification: Notification) {
-    guard !screenLocked else { return }
+    guard keepLyricsOnLock || !screenLocked else { return }
     resumeAfterScreenUnlock()
   }
 
@@ -427,13 +446,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
     let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
       line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
-      cardLyrics: cardLyrics, playback: playback, islandStart: timeline.islandStart(for: row, at: now))
+      cardLyrics: cardLyrics, playback: playback, islandStart: timeline.islandStart(for: row, at: now),
+      islandCursor: timeline.islandCursor(for: row, at: now))
     return ActivityContent(state: state, staleDate: deadline)
   }
 
   private func publish(force: Bool = false) {
     guard let current = activity, !timeline.key.isEmpty else { return }
-    guard !screenLocked, UIApplication.shared.isProtectedDataAvailable else { retireForLock(); return }
+    guard !shouldSuspend else { retireForLock(); return }
     if timeline.takeSampleRequest(at: ProcessInfo.processInfo.systemUptime) {
       channel.invokeMethod("sample", arguments: ["key": timeline.key])
       return

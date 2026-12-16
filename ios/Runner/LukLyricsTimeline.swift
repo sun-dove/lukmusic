@@ -178,6 +178,24 @@ struct LukLyricsTimeline {
 }
 
 extension LukLyricsTimeline {
+  // 只决定当前句中哪个字居中。暂停、缓冲和缺少样本时与原选句使用同一位置。
+  func islandCursor(for row: LukLyricsDisplay, at now: Double) -> Int {
+    typealias Content = LukLyricsActivity.ContentState
+    if let length = row.highlightedLength {
+      let sung = String(decoding: row.line.utf16.prefix(length), as: UTF16.self)
+      return max(0, Content.islandText(sung).count - 1)
+    }
+    let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
+    let next = firstIndex(after: time)
+    guard next > 0, lines[next - 1].text == row.line else { return 0 }
+    let start = lines[next - 1].time
+    let end = next < lines.count ? lines[next].time : duration + offset
+    guard end > start, end.isFinite, time.isFinite else { return 0 }
+    let count = Content.islandText(row.line).count
+    let fraction = min(1, max(0, (time - start) / (end - start)))
+    return max(0, min(count - 1, Int(fraction * Double(count))))
+  }
+
   // 只换最小岛内的片段。输入是已经选好的当前句，不能由墙钟推进实测位置。
   func islandStart(for row: LukLyricsDisplay, at now: Double) -> Int {
     typealias Content = LukLyricsActivity.ContentState

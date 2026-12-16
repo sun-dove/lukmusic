@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Runner
 
@@ -58,36 +59,42 @@ final class LukSystemLyricsTests: XCTestCase {
     for (locked, blanked, expected) in samples {
       waiting = LukSystemLyricsPlugin.shouldRetire(locked: locked, blanked: blanked, waiting: waiting)
       XCTAssertEqual(waiting, expected)
+      for available in [false, true] {
+        XCTAssertFalse(LukSystemLyricsPlugin.suspendLyrics(keepOnLock: true, locked: waiting, protectedData: available))
+        XCTAssertEqual(LukSystemLyricsPlugin.suspendLyrics(keepOnLock: false, locked: waiting, protectedData: available),
+                       waiting || !available)
+      }
     }
   }
 
   @MainActor
   func testRenderedIslandFitsCircularMask() throws {
-    for limited in [false, true] {
-      let side = limited ? 28 : 36
-      for text in ["前奏", "唱不完一首歌", "有离开自己的感觉", "周传雄 - 黄昏", "喜悲 我都 无所谓"] {
+    for sizeClass in [LukIslandPage.SizeClass.limited, .minimal, .compact] {
+      let side = sizeClass == .limited ? 28 : 36
+      for text in ["前奏", "别再说谎", "唱不完一首歌", "有离开自己的感觉", "周传雄 - 黄昏", "喜悲 我都 无所谓", "👩‍👩‍👧‍👦歌词"] {
         let state = LukLyricsActivity.ContentState(title: "", artist: "", line: text, detail: "", playing: true,
                                                   islandStart: 0)
-        let page = LukIslandPage(state: state, limited: limited)
+        let page = LukIslandPage(state: state, sizeClass: sizeClass)
         let renderer = ImageRenderer(content: page.foregroundStyle(.white))
         renderer.scale = 3
         let image = try XCTUnwrap(renderer.cgImage)
         let size = side * 3
-        XCTAssertEqual(image.width, size)
+        XCTAssertEqual(image.width, sizeClass == .compact ? 46 * 3 : size)
         XCTAssertEqual(image.height, size)
-        let context = try XCTUnwrap(CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
-          bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
+        let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: size, bitsPerComponent: 8,
+          bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(size))
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(bounds)
         context.draw(image, in: bounds)
         let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         let radius = Double(size) / 2
         var ink = 0, outside = 0
-        for i in 0..<(size * size) where pixels[i] > 30 {
+        for i in 0..<(size * image.width) where pixels[i] > 30 {
           ink += 1
-          let distance = hypot(Double(i % size) + 0.5 - radius, Double(i / size) + 0.5 - radius)
-          if distance >= radius - 1 { outside += 1 }
+          let y = Double(i / image.width) + 0.5 - radius
+          if abs(y) > 21 { outside += 1 }
+          if sizeClass != .compact && hypot(Double(i % image.width) + 0.5 - radius, y) >= radius - 1 { outside += 1 }
         }
         XCTAssertGreaterThan(ink, 80, text)
         XCTAssertEqual(outside, 0, text)
@@ -137,6 +144,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let before = timeline.activityDisplay(at: 100.99)
     XCTAssertEqual(timeline.islandStart(for: before, at: 100.99), 0)
     let after = timeline.activityDisplay(at: 101)
+    XCTAssertEqual(timeline.islandCursor(for: after, at: 101), 6)
     var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: text, detail: "", playing: true)
     state.islandStart = timeline.islandStart(for: after, at: 101)
     XCTAssertEqual(state.islandRows(limited: false), ["吹过山川", "👩‍👩‍👧‍👦和海洋"])
@@ -397,29 +405,81 @@ final class LukSystemLyricsTests: XCTestCase {
     }
   }
 
-  func testWideIslandUsesBothSidesWithoutChangingTheCurrentLyric() {
-    var state = LukLyricsActivity.ContentState(title: "", artist: "", line: "唱不完一首歌", detail: "", playing: true)
-    XCTAssertNil(state.wideParts.leading)
-    XCTAssertEqual(state.wideParts.trailing, "唱不完一首歌")
-    state.islandStart = 0
-    XCTAssertEqual(state.wideParts.leading, "唱不完")
-    XCTAssertEqual(state.wideParts.trailing, "一首歌")
+  func testSingleLineLyricsMoveByWholeCharactersAndStayOnPause() {
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: "别再说谎", detail: "", playing: true)
+    XCTAssertEqual(String(state.islandWindow(columns: 4)), "别再说谎")
+    state.islandCursor = 0
+    XCTAssertEqual(String(state.islandWindow(columns: 3)), "别再说")
+    state.islandCursor = 2
+    XCTAssertEqual(String(state.islandWindow(columns: 3)), "再说谎")
     state.playing = false
-    state.line = "有离开自己的感觉"
-    XCTAssertEqual(state.wideParts.leading, "有离开自")
-    XCTAssertEqual(state.wideParts.trailing, "己的感觉")
-    for line in ["前奏", "听我说👩‍👩‍👧‍👦再见e\u{301}了你", "没必要的 吵吵 嚷嚷 夸张 只为能", "one two three four"] {
-      state.line = line
-      let parts = state.wideParts
-      XCTAssertEqual((parts.leading ?? "") + parts.trailing, line)
-      XCTAssertLessThanOrEqual(parts.leading?.count ?? 0, 10)
-      XCTAssertLessThanOrEqual(parts.trailing.count, 10)
-      XCTAssertEqual(state.visibleLine(isStale: false), line)
+    XCTAssertEqual(String(state.islandWindow(columns: 3)), "再说谎")
+    XCTAssertEqual(String(state.islandWindow(columns: 4)), "别再说谎")
+    state.line = "听我说👩‍👩‍👧‍👦再见e\u{301}了你"
+    for columns in 2...4 {
+      for index in state.line.indices {
+        state.islandCursor = state.line.distance(from: state.line.startIndex, to: index)
+        let window = state.islandWindow(columns: columns)
+        XCTAssertEqual(window.count, columns)
+        XCTAssertTrue(window.contains(state.line[index]))
+      }
     }
-    state.line = "一二三四五六七八九十一二三四五六七八九十末尾"
-    state.islandStart = 18
-    XCTAssertTrue(state.wideParts.trailing.hasSuffix("末尾"))
+    state.line = "  \n "
+    XCTAssertEqual(state.lyricLabel, "歌名")
+    state.title = ""
+    XCTAssertFalse(state.lyricLabel.isEmpty)
+    state.line = "唱不完\n一首歌"
+    XCTAssertEqual(state.lyricLabel, "唱不完 一首歌")
     XCTAssertEqual(state.lockScreenText, state.line)
+    state.islandCursor = nil
+    state.islandStart = 6
+    XCTAssertEqual(String(state.islandWindow(columns: 3)), "一首歌")
+  }
+
+  func testScrollingUsesOnlyTheCurrentMeasuredLine() {
+    var timeline = LukLyricsTimeline()
+    let text = "一二三四五六七八九十"
+    var packet: [String: Any] = ["key": "同曲", "speed": 1.0, "measuredLyrics": true, "lines": [
+      ["time": 2.0, "text": text], ["time": 12.0, "text": "第二句"]]]
+    for (i, position) in [2.0, 3.0, 4.0, 5.0, 11.9, 3.0, 12.0].enumerated() {
+      packet["position"] = position
+      packet["revision"] = i + 1
+      packet["speed"] = i == 3 ? 0.0 : 1.0
+      XCTAssertTrue(timeline.update(packet, now: 100))
+      let row = timeline.activityDisplay(at: 140)
+      XCTAssertEqual(row.line, i == 6 ? "第二句" : text)
+      XCTAssertEqual(timeline.islandCursor(for: row, at: 140), [0, 1, 2, 3, 9, 1, 0][i])
+    }
+  }
+
+  @MainActor
+  func testDesktopLyricsRenderOneReadableLine() throws {
+    let line = "最后一片 繁花遮住 泪滑落的脸"
+    XCTAssertEqual(LukLyricsPicture.desktopLine(line, cursor: 0), line)
+    let long = "开头👩‍👩‍👧‍👦" + String(repeating: "春风吹过山川\n", count: 5) + "结尾"
+    let first = LukLyricsPicture.desktopLine(long, cursor: 0)
+    XCTAssertTrue(first.hasPrefix("开头👩‍👩‍👧‍👦"))
+    XCTAssertFalse(first.contains("\n"))
+    XCTAssertTrue(LukLyricsPicture.desktopLine(long, cursor: 1000).hasSuffix("结尾"))
+    let size = LukLyricsPicture.desktopSize
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let rect = CGRect(origin: .zero, size: size)
+    let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      LukLyricsPicture.drawDesktop(line, in: rect)
+    }
+    let image = try XCTUnwrap(rendered.cgImage)
+    XCTAssertGreaterThan(image.width / image.height, 8)
+    let context = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+      bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    context.draw(image, in: rect)
+    let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+    let rows = (0..<image.height).filter { y in
+      (0..<image.width).contains { x in pixels[y * image.width + x] > 160 }
+    }
+    XCTAssertGreaterThan(rows.count, image.height / 3)
+    XCTAssertGreaterThan(try XCTUnwrap(rows.first), 5)
+    XCTAssertLessThan(try XCTUnwrap(rows.last), image.height - 6)
   }
 
   func testNativeTimelineAcrossAppsAndSeek() {

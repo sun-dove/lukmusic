@@ -112,6 +112,7 @@ void main() {
   late Map<String, Object?> status;
   late List<Map<dynamic, dynamic>> packets;
   late List<String> calls;
+  late bool keepLyricsOnLock;
   late bool decline;
   late bool rejectLyrics;
   late _Clock clock;
@@ -121,6 +122,7 @@ void main() {
   setUp(() {
     player = _Player();
     decline = false;
+    keepLyricsOnLock = false;
     rejectLyrics = false;
     clock = _Clock();
     card = [];
@@ -139,6 +141,19 @@ void main() {
     messenger.setMockMethodCallHandler(_chan, (call) async {
       calls.add(call.method);
       switch (call.method) {
+        case 'ready':
+          keepLyricsOnLock =
+              (call.arguments as Map)['keepLyricsOnLock'] == true;
+        case 'startDesktopLyrics':
+          if (decline) {
+            throw PlatformException(code: 'unavailable', message: '桌面歌词启动失败');
+          }
+          status['pipPrepared'] = true;
+          status['desktopLyrics'] = true;
+        case 'stopPicture':
+          status['pipActive'] = false;
+          status['pipPrepared'] = false;
+          status['desktopLyrics'] = false;
         case 'sync':
           packets.add(Map.from(call.arguments as Map));
           if (rejectLyrics &&
@@ -282,6 +297,33 @@ void main() {
     expect(packets.where((p) => p['forcePublish'] == true), hasLength(1));
     expect(calls, isNot(contains('startLock')));
     expect(calls, isNot(contains('ready')));
+  });
+
+  test('灵动岛和桌面横条同句滚动仅补发实测位置，不重发播放卡和时间轴', () async {
+    final service = await beginSong(withCard: true);
+    clock.sample(2);
+    await Future<void>.delayed(Duration.zero);
+    Future<void> checkPosition(int milliseconds) async {
+      packets.clear();
+      card.clear();
+      await Future<void>.delayed(const Duration(milliseconds: 210));
+      clock.sample(2, milliseconds: milliseconds);
+      await Future<void>.delayed(Duration.zero);
+      expect(packets.single['position'], 2 + milliseconds / 1000);
+      expect(packets.single['measuredLyrics'], isTrue);
+      expect(packets.single.containsKey('lines'), isFalse);
+      expect(card, isEmpty);
+    }
+
+    expect(service.lockActive, isTrue);
+    await checkPosition(200);
+    await service.action('startDesktopLyrics');
+    status['pipActive'] = true;
+    await incoming('state', Map.of(status));
+    await Future<void>.delayed(Duration.zero);
+    expect(service.lockActive, isFalse);
+    expect(service.pipActive, isTrue);
+    await checkPosition(400);
   });
 
   test('同时播放时显示带控制的歌词卡，切换系统混音立即同步并保留播放卡数据', () async {
@@ -460,7 +502,7 @@ void main() {
     expect(player.pauses, 0);
   });
 
-  testWidgets('关闭桌面歌词直接撤出活动，系统卡继续换句', (tester) async {
+  Future<void> showControls(WidgetTester tester) async {
     container.dispose();
     clock.sample(2, notify: false);
     player = _Player()..switchTo(_second);
@@ -474,9 +516,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('灵动岛正在显示歌词'), findsOneWidget);
+  }
+
+  testWidgets('关闭灵动岛歌词直接撤出活动，系统卡继续换句', (tester) async {
+    await showControls(tester);
+    expect(keepLyricsOnLock, isTrue);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isTrue,
+    );
     calls.clear();
-    await tester.tap(find.text('桌面歌词'));
+    await tester.tap(find.text('灵动岛歌词'));
     await tester.pumpAndSettle();
     expect(calls.first, 'stopLock');
     expect(
@@ -488,14 +538,103 @@ void main() {
     expect(card.last, ('local:two', '新歌尾句'));
     expect(calls, isNot(contains('startLock')));
     expect(player.pauses, 0);
-    await tester.tap(find.text('桌面歌词'));
+    await tester.tap(find.text('灵动岛歌词'));
     await tester.pumpAndSettle();
-    expect(find.text('灵动岛正在显示歌词'), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isTrue,
+    );
     expect(calls.where((method) => method == 'startLock'), hasLength(1));
     await tester.pumpWidget(const SizedBox());
   });
 
-  test('锁定时只保留系统播放卡，解锁回前台恢复原先暂停的灵动岛', () async {
+  testWidgets('桌面歌词手动开启，浮窗出现后才切换，重试灵动岛成功后关闭浮窗', (tester) async {
+    await showControls(tester);
+    expect(calls, isNot(contains('startDesktopLyrics')));
+    expect(status['lockActive'], isTrue);
+    calls.clear();
+    decline = true;
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('桌面歌词启动失败'), findsOneWidget);
+    expect(status['lockActive'], isTrue);
+    decline = false;
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m == 'startDesktopLyrics'), hasLength(2));
+    expect(calls, isNot(contains('stopLock')));
+    status['pipActive'] = true;
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m == 'stopLock'), hasLength(1));
+    expect(status['lockActive'], isFalse);
+    expect(find.text('关闭桌面歌词'), findsOneWidget);
+    clock.sample(8);
+    await tester.pumpAndSettle();
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(calls, isNot(contains('startLock')));
+    decline = true;
+    await tester.tap(find.text('灵动岛歌词'));
+    await tester.pumpAndSettle();
+    expect(find.text('系统未授权'), findsOneWidget);
+    expect(calls, isNot(contains('stopPicture')));
+    decline = false;
+    await tester.tap(find.text('灵动岛歌词'));
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m == 'stopPicture'), hasLength(1));
+    expect(status['pipActive'], isFalse);
+    expect(status['lockActive'], isTrue);
+    expect(player.pauses, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('桌面歌词准备中取消、系统异步失败、关闭均可重试', (tester) async {
+    await showControls(tester);
+    calls.clear();
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消开启'));
+    await tester.pumpAndSettle();
+    expect(status['pipPrepared'], isFalse);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    status['pipPrepared'] = false;
+    status['desktopLyrics'] = false;
+    await incoming('state', {...status, 'message': '桌面歌词启动超时'});
+    await tester.pumpAndSettle();
+    expect(find.text('桌面歌词启动超时'), findsOneWidget);
+    expect(calls, isNot(contains('stopLock')));
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    status['pipActive'] = true;
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(status['pipActive'], isFalse);
+    expect(status['lockActive'], isFalse);
+    expect(calls.where((m) => m == 'stopPicture'), hasLength(2));
+    expect(player.pauses, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('桌面歌词未选歌或设备不支持时提示原因并禁用', (tester) async {
+    await showControls(tester);
+    player.clear();
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(FilledButton, '桌面歌词');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(find.text('请先选择歌曲'), findsOneWidget);
+    status['pipSupported'] = false;
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(find.text('此设备不支持桌面歌词'), findsOneWidget);
+    expect(calls, isNot(contains('startDesktopLyrics')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('兼容旧组件锁定时只保留系统播放卡，解锁回前台恢复原先暂停的灵动岛', () async {
     final service = await beginSong(withCard: true);
     calls.clear();
     status.addAll({
@@ -820,7 +959,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('仅保留桌面歌词开关，开启失败保留可重试操作并显示系统原因', (tester) async {
+  testWidgets('灵动岛歌词开启失败保留可重试操作并显示系统原因', (tester) async {
     decline = true;
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -834,12 +973,13 @@ void main() {
     expect(find.text('画中画歌词'), findsNothing);
     expect(find.text('锁屏歌词'), findsNothing);
     expect(find.byType(SwitchListTile), findsOneWidget);
-    await tester.tap(find.text('桌面歌词'));
+    expect(keepLyricsOnLock, isFalse);
+    await tester.tap(find.text('灵动岛歌词'));
     await tester.pumpAndSettle();
     expect(find.text('系统未授权'), findsOneWidget);
     expect(container.read(iosSystemLyricsProvider).lockActive, false);
     decline = false;
-    await tester.tap(find.text('桌面歌词'));
+    await tester.tap(find.text('灵动岛歌词'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,

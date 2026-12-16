@@ -76,6 +76,7 @@ class IosSystemLyrics extends ChangeNotifier {
   PlayerState? _player;
   bool _connected = false, _closed = false, _listening = false;
   bool pipSupported = false, pipPrepared = false, pipActive = false;
+  bool _desktopPicture = false;
   bool lockAllowed = false, lockActive = false, busy = false;
   String pipPhase = 'idle';
   String message = '';
@@ -102,6 +103,7 @@ class IosSystemLyrics extends ChangeNotifier {
     try {
       final result = await channel.invokeMapMethod<String, dynamic>('ready', {
         'owner': _owner,
+        if (_card != null) 'keepLyricsOnLock': true,
       });
       if (_closed || result == null) return;
       _connected = true;
@@ -185,6 +187,8 @@ class IosSystemLyrics extends ChangeNotifier {
 
   Future<void> _state(Map<dynamic, dynamic> data) async {
     if (_closed) return;
+    final wasActive = pipActive;
+    _desktopPicture = data['desktopLyrics'] == true;
     pipSupported = data['pipSupported'] == true;
     pipPrepared = data['pipPrepared'] == true;
     pipActive = data['pipActive'] == true;
@@ -212,6 +216,10 @@ class IosSystemLyrics extends ChangeNotifier {
     message = data['message'] as String? ?? '';
     _updateListening();
     notifyListeners();
+    // 系统可能在启动请求返回之后才显示浮窗。原预览窗口不参与模式切换。
+    if (!wasActive && _desktopPicture && pipActive && !busy) {
+      unawaited(_finishDesktopSwitch());
+    }
     if (newlyDismissed && Hive.isBoxOpen('settings')) {
       try {
         await Hive.box('settings').put(_desktopKey, false);
@@ -283,10 +291,16 @@ class IosSystemLyrics extends ChangeNotifier {
       );
       final change = identity != _clockIdentity;
       final now = _elapsed.elapsed;
+      // 只给正在显示的单行歌词补充句内位置，播放卡仍按句更新。
+      final scrolling =
+          _card != null && (lockActive || (_desktopPicture && pipActive));
+      final interval = scrolling
+          ? const Duration(milliseconds: 200)
+          : const Duration(seconds: 1);
       if (!change &&
           !interrupted &&
           _lastTick != null &&
-          now - _lastTick! < const Duration(seconds: 1)) {
+          now - _lastTick! < interval) {
         if (_card != null) unawaited(_sync(force: false, cardOnly: true));
         return;
       }
@@ -533,6 +547,7 @@ class IosSystemLyrics extends ChangeNotifier {
       }
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (_desktopWanted &&
+          !_desktopPicture &&
           !_waitingForUnlock &&
           !_startFailed &&
           lockAllowed &&
@@ -571,6 +586,15 @@ class IosSystemLyrics extends ChangeNotifier {
   Future<void> setDesktopEnabled(bool enabled) async {
     await _ready;
     if (_closed || busy || !_connected) return;
+    if (!await _saveIslandChoice(enabled)) return;
+    if (_closed || (enabled && _player?.currentSong == null)) return;
+    await _changeActivity(
+      enabled ? 'startLock' : 'stopLock',
+      syncFirst: enabled,
+    );
+  }
+
+  Future<bool> _saveIslandChoice(bool enabled) async {
     final previous = _desktopWanted;
     _desktopWanted = enabled;
     _startFailed = false;
@@ -580,24 +604,47 @@ class IosSystemLyrics extends ChangeNotifier {
       if (Hive.isBoxOpen('settings')) {
         await Hive.box('settings').put(_desktopKey, enabled);
       }
+      return true;
     } on Object {
       _desktopWanted = previous;
-      _error('无法保存桌面歌词设置，请重试');
-      return;
+      _error('无法保存灵动岛歌词设置，请重试');
+      return false;
     } finally {
       busy = false;
       if (!_closed) notifyListeners();
     }
-    if (_closed || (enabled && _player?.currentSong == null)) return;
-    await _changeActivity(
-      enabled ? 'startLock' : 'stopLock',
-      syncFirst: enabled,
-    );
+  }
+
+  Future<void> _setIslandEnabled(bool enabled) async {
+    if (!enabled || !_desktopPicture) return setDesktopEnabled(enabled);
+    // 切换失败时仍由桌面横条显示，原有灵动岛偏好也可重试。
+    await action('startLock');
+    if (_closed || !lockActive) return;
+    if (!await _saveIslandChoice(true)) {
+      final error = message;
+      await _changeActivity('stopLock');
+      _error(error);
+      return;
+    }
+    if (_desktopPicture) await _changeActivity('stopPicture');
+  }
+
+  Future<void> _finishDesktopSwitch() async {
+    if (!_desktopWanted && !lockActive) return;
+    await setDesktopEnabled(false);
+    if (!_closed && _desktopPicture && (_desktopWanted || lockActive)) {
+      final error = message;
+      await _changeActivity('stopPicture');
+      _error(error);
+    }
   }
 
   Future<void> action(String method) async {
     await _ready;
     await _changeActivity(method, syncFirst: true);
+    if (method == 'startDesktopLyrics' && _desktopPicture && pipActive) {
+      await _finishDesktopSwitch();
+    }
   }
 
   Future<void> _changeActivity(String method, {bool syncFirst = false}) async {
@@ -646,25 +693,56 @@ class IosSystemLyricsControls extends ConsumerWidget {
     final hasSong = ref.watch(
       playerProvider.select((s) => s.currentSong != null),
     );
+    final closing = lyrics.pipPhase == 'stopping';
+    final preparing = lyrics.pipPrepared && !lyrics.pipActive;
+    final desktopIssue = !lyrics.pipSupported
+        ? '此设备不支持桌面歌词'
+        : !hasSong
+        ? '请先选择歌曲'
+        : null;
     return Material(
       type: MaterialType.transparency,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SwitchListTile(
-            title: const Text('桌面歌词'),
-            subtitle: Text(
-              lyrics.lockActive
-                  ? '灵动岛正在显示歌词'
-                  : !lyrics.lockAllowed
-                  ? '实时活动不可用'
-                  : !hasSong && lyrics.desktopEnabled
-                  ? '等待播放'
-                  : '灵动岛',
+          FilledButton.tonalIcon(
+            onPressed:
+                lyrics.busy ||
+                    closing ||
+                    (!lyrics.pipPrepared && desktopIssue != null)
+                ? null
+                : () => lyrics.action(
+                    lyrics.pipPrepared ? 'stopPicture' : 'startDesktopLyrics',
+                  ),
+            icon: const Icon(Icons.subtitles_outlined),
+            label: Text(
+              closing
+                  ? '正在关闭'
+                  : preparing
+                  ? '取消开启'
+                  : lyrics.pipActive
+                  ? '关闭桌面歌词'
+                  : '桌面歌词',
             ),
+          ),
+          if (!lyrics.pipPrepared &&
+              desktopIssue != null &&
+              lyrics.message.isEmpty)
+            Text(desktopIssue, textAlign: TextAlign.center),
+          SwitchListTile(
+            title: const Text('灵动岛歌词'),
+            subtitle: !lyrics.lockAllowed
+                ? const Text('实时活动不可用')
+                : !hasSong && lyrics.desktopEnabled
+                ? const Text('等待播放')
+                : null,
             value: lyrics.desktopEnabled,
-            onChanged: !lyrics.busy && (lyrics.lockActive || lyrics.lockAllowed)
-                ? lyrics.setDesktopEnabled
+            onChanged:
+                !lyrics.busy &&
+                    !preparing &&
+                    !closing &&
+                    (lyrics.lockActive || lyrics.lockAllowed)
+                ? lyrics._setIslandEnabled
                 : null,
           ),
           if (mix != null && mix.enabled == true)

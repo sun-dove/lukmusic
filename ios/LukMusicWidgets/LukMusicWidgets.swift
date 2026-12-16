@@ -67,147 +67,59 @@ private struct LukPlayerWidget: Widget {
 
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
-    ActivityConfiguration(for: LukLyricsActivity.self) { _ in
-      Color.clear
-        .frame(height: 1)
-        .activityBackgroundTint(.clear)
-        .accessibilityHidden(true)
+    ActivityConfiguration(for: LukLyricsActivity.self) { context in
+      Text(verbatim: context.state.lyricLabel)
+        .font(.system(size: 17, weight: .medium))
+        .lineLimit(1).minimumScaleFactor(0.9)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .widgetURL(URL(string: "lukmusic://player"))
     } dynamicIsland: { context in
-      let line = context.state.visibleLine(isStale: context.isStale)
-      return DynamicIsland {
-        DynamicIslandExpandedRegion(.leading) { Image(systemName: "music.note") }
-        DynamicIslandExpandedRegion(.center) { Text(context.state.title).font(.caption).lineLimit(1) }
-        DynamicIslandExpandedRegion(.bottom) { Text(line).lineLimit(3).minimumScaleFactor(0.85) }
+      DynamicIsland {
+        DynamicIslandExpandedRegion(.bottom) {
+          Text(verbatim: context.state.lyricLabel)
+            .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
+        }
       } compactLeading: {
-#if compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-          CompactLeadingLyrics(state: context.state)
-        } else {
-          WideIslandLyrics(state: context.state, leading: true)
-        }
-#else
-        WideIslandLyrics(state: context.state, leading: true)
-#endif
+        IslandLyrics(state: context.state, sizeClass: .compact)
       } compactTrailing: {
-#if compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-          CompactTrailingLyrics(state: context.state)
-        } else {
-          WideIslandLyrics(state: context.state, leading: false)
-        }
-#else
-        WideIslandLyrics(state: context.state, leading: false)
-#endif
+        EmptyView()
       } minimal: {
-#if compiler(>=6.4)
-        if #available(iOS 27.0, *) {
-          MinimalLyrics(state: context.state)
-        } else {
-          SmallIslandLyrics(state: context.state, limited: false)
-        }
-#else
-        SmallIslandLyrics(state: context.state, limited: false)
-#endif
+        IslandLyrics(state: context.state, sizeClass: .minimal)
       }.contentMargins(.all, 0, for: .minimal)
         .contentMargins(.horizontal, 3, for: .compactLeading)
-        .contentMargins(.horizontal, 3, for: .compactTrailing)
+        .contentMargins(.horizontal, 0, for: .compactTrailing)
         .widgetURL(URL(string: "lukmusic://player"))
     }.contentMarginsDisabled()
   }
 }
 
-private struct IslandLyricText: View {
-  let line: String
-  var minimal = false
-  var limited = false
-
-  var body: some View {
-    let text = minimal ? LukLyricsActivity.ContentState.minimalLine(line)
-      : LukLyricsActivity.ContentState.compactParts(line).trailing
-    // 双活动时优先用足最小岛高度。空间较窄时回缩到约 10.4 点，保留两行。
-    let roomyMinimal = minimal && !limited
-    let size: CGFloat = limited ? 10 : (roomyMinimal ? 13 : 11)
-    Text(text)
-      .font(.system(size: size, weight: minimal ? .semibold : .medium))
-      .lineLimit(2).multilineTextAlignment(.center)
-      .allowsTightening(true).minimumScaleFactor(roomyMinimal ? 0.8 : 0.94)
-      .padding(.horizontal, minimal ? 1.5 : 0)
-  }
-}
-
-private struct WideIslandLyrics: View {
+private struct IslandLyrics: View {
   let state: LukLyricsActivity.ContentState
-  let leading: Bool
+  let sizeClass: LukIslandPage.SizeClass
 
   var body: some View {
-    let parts = state.wideParts
-    if let first = parts.leading {
-      let text = (leading ? first : parts.trailing).trimmingCharacters(in: .whitespaces)
-      let split = text.count > 5 ? (text.count + 1) / 2 : text.count
-      VStack(spacing: 0) {
-        Text(verbatim: String(text.prefix(split)))
-        if split < text.count { Text(verbatim: String(text.dropFirst(split))) }
-      }
-      .font(.system(size: 11, weight: .medium))
-      .lineLimit(1).minimumScaleFactor(0.72)
-      .frame(width: 45, height: 26)
-    } else if leading {
-      Image(systemName: state.playing ? "waveform" : "pause.fill")
+#if compiler(>=6.4)
+    if #available(iOS 27.0, *) {
+      WidthAwareIslandLyrics(state: state, sizeClass: sizeClass)
     } else {
-      IslandLyricText(line: parts.trailing)
+      LukIslandPage(state: state, sizeClass: sizeClass)
     }
-  }
-}
-
-private struct SmallIslandLyrics: View {
-  let state: LukLyricsActivity.ContentState
-  let limited: Bool
-
-  var body: some View {
-    if state.islandStart == nil {
-      IslandLyricText(line: state.line, minimal: true, limited: limited)
-    } else {
-      LukIslandPage(state: state, limited: limited)
-    }
+#else
+    LukIslandPage(state: state, sizeClass: sizeClass)
+#endif
   }
 }
 
 #if compiler(>=6.4)
 @available(iOS 27.0, *)
-private struct MinimalLyrics: View {
+private struct WidthAwareIslandLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
   let state: LukLyricsActivity.ContentState
+  let sizeClass: LukIslandPage.SizeClass
 
   var body: some View {
-    SmallIslandLyrics(state: state, limited: limitedInWidth)
-  }
-}
-
-@available(iOS 27.0, *)
-private struct CompactLeadingLyrics: View {
-  @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
-  let state: LukLyricsActivity.ContentState
-
-  var body: some View {
-    if limitedInWidth {
-      SmallIslandLyrics(state: state, limited: true)
-    } else {
-      WideIslandLyrics(state: state, leading: true)
-    }
-  }
-}
-
-@available(iOS 27.0, *)
-private struct CompactTrailingLyrics: View {
-  @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
-  let state: LukLyricsActivity.ContentState
-
-  var body: some View {
-    if limitedInWidth {
-      EmptyView()
-    } else {
-      WideIslandLyrics(state: state, leading: false)
-    }
+    LukIslandPage(state: state, sizeClass: limitedInWidth ? .limited : sizeClass)
   }
 }
 #endif
