@@ -83,20 +83,20 @@ private struct LukLockLyrics: Widget {
         if #available(iOS 27.0, *) {
           CompactLeadingLyrics(state: context.state)
         } else {
-          Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+          WideIslandLyrics(state: context.state, leading: true)
         }
 #else
-        Image(systemName: context.state.playing ? "waveform" : "pause.fill")
+        WideIslandLyrics(state: context.state, leading: true)
 #endif
       } compactTrailing: {
 #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
-          CompactTrailingLyrics(line: line)
+          CompactTrailingLyrics(state: context.state)
         } else {
-          IslandLyricText(line: line)
+          WideIslandLyrics(state: context.state, leading: false)
         }
 #else
-        IslandLyricText(line: line)
+        WideIslandLyrics(state: context.state, leading: false)
 #endif
       } minimal: {
 #if compiler(>=6.4)
@@ -135,6 +135,30 @@ private struct IslandLyricText: View {
   }
 }
 
+private struct WideIslandLyrics: View {
+  let state: LukLyricsActivity.ContentState
+  let leading: Bool
+
+  var body: some View {
+    let parts = state.wideParts
+    if let first = parts.leading {
+      let text = (leading ? first : parts.trailing).trimmingCharacters(in: .whitespaces)
+      let split = text.count > 5 ? (text.count + 1) / 2 : text.count
+      VStack(spacing: 0) {
+        Text(verbatim: String(text.prefix(split)))
+        if split < text.count { Text(verbatim: String(text.dropFirst(split))) }
+      }
+      .font(.system(size: 11, weight: .medium))
+      .lineLimit(1).minimumScaleFactor(0.72)
+      .frame(width: 45, height: 26)
+    } else if leading {
+      Image(systemName: state.playing ? "waveform" : "pause.fill")
+    } else {
+      IslandLyricText(line: parts.trailing)
+    }
+  }
+}
+
 private struct SmallIslandLyrics: View {
   let state: LukLyricsActivity.ContentState
   let limited: Bool
@@ -168,7 +192,7 @@ private struct CompactLeadingLyrics: View {
     if limitedInWidth {
       SmallIslandLyrics(state: state, limited: true)
     } else {
-      Image(systemName: state.playing ? "waveform" : "pause.fill")
+      WideIslandLyrics(state: state, leading: true)
     }
   }
 }
@@ -176,13 +200,13 @@ private struct CompactLeadingLyrics: View {
 @available(iOS 27.0, *)
 private struct CompactTrailingLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
-  let line: String
+  let state: LukLyricsActivity.ContentState
 
   var body: some View {
     if limitedInWidth {
       EmptyView()
     } else {
-      IslandLyricText(line: line)
+      WideIslandLyrics(state: state, leading: false)
     }
   }
 }

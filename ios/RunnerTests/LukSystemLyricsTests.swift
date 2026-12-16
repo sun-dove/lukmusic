@@ -397,6 +397,31 @@ final class LukSystemLyricsTests: XCTestCase {
     }
   }
 
+  func testWideIslandUsesBothSidesWithoutChangingTheCurrentLyric() {
+    var state = LukLyricsActivity.ContentState(title: "", artist: "", line: "唱不完一首歌", detail: "", playing: true)
+    XCTAssertNil(state.wideParts.leading)
+    XCTAssertEqual(state.wideParts.trailing, "唱不完一首歌")
+    state.islandStart = 0
+    XCTAssertEqual(state.wideParts.leading, "唱不完")
+    XCTAssertEqual(state.wideParts.trailing, "一首歌")
+    state.playing = false
+    state.line = "有离开自己的感觉"
+    XCTAssertEqual(state.wideParts.leading, "有离开自")
+    XCTAssertEqual(state.wideParts.trailing, "己的感觉")
+    for line in ["前奏", "听我说👩‍👩‍👧‍👦再见e\u{301}了你", "没必要的 吵吵 嚷嚷 夸张 只为能", "one two three four"] {
+      state.line = line
+      let parts = state.wideParts
+      XCTAssertEqual((parts.leading ?? "") + parts.trailing, line)
+      XCTAssertLessThanOrEqual(parts.leading?.count ?? 0, 10)
+      XCTAssertLessThanOrEqual(parts.trailing.count, 10)
+      XCTAssertEqual(state.visibleLine(isStale: false), line)
+    }
+    state.line = "一二三四五六七八九十一二三四五六七八九十末尾"
+    state.islandStart = 18
+    XCTAssertTrue(state.wideParts.trailing.hasSuffix("末尾"))
+    XCTAssertEqual(state.lockScreenText, state.line)
+  }
+
   func testNativeTimelineAcrossAppsAndSeek() {
     var timeline = LukLyricsTimeline()
     let rows: [[String: Any]] = (0...300).map { i in

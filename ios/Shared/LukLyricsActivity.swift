@@ -37,6 +37,22 @@ struct LukLyricsActivity: ActivityAttributes {
       text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    var wideParts: (leading: String?, trailing: String) {
+      guard let islandStart else { return Self.compactParts(line) }
+      let text = Self.islandText(line)
+      guard text.count > 4 else { return (nil, text) }
+      // 紧凑岛两端各两行，每行至多五字。复用小岛进度，整段仍能放下时保持原位。
+      let stride = 3 * Self.islandStep
+      let start = max(0, min(islandStart / stride * stride, text.count - 20))
+      let page = Array(text.dropFirst(start).prefix(20))
+      let middle = (page.count + 1) / 2
+      let split = [middle, middle - 1, middle + 1, middle - 2, middle + 2].first { index in
+        index > 0 && index < page.count && index <= 10 && page.count - index <= 10
+          && page[index - 1].isWhitespace
+      } ?? middle
+      return (String(page.prefix(split)), String(page.dropFirst(split)))
+    }
+
     func islandRows(limited: Bool) -> [String] {
       let text = Self.islandText(line)
       let columns = limited ? Self.islandStep / 2 : 4
