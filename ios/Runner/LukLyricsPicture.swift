@@ -15,6 +15,10 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   private weak var preview: UIViewController?
   private var observation: NSKeyValueObservation?
   private var desktopStartAttempts = 0
+  private var inlineDesktop = false
+  private var restoringInline = false
+  private var closeRequested = false
+  private var startTimeout: DispatchWorkItem?
   private var pendingPause: DispatchWorkItem?
   private var timebase: CMTimebase?
   private var starting = false
@@ -30,6 +34,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     if stopping { return "stopping" }
     if active { return "active" }
     if starting { return "starting" }
+    if inlineDesktop && possible { return "inline" }
     if prepared { return possible ? "ready" : "preparing" }
     return "idle"
   }
@@ -61,30 +66,89 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   func showDesktop(from parent: UIViewController) -> Bool {
+    prepareDesktop(from: parent, inline: false)
+  }
+
+  func prepareInlineDesktop(from parent: UIViewController) -> Bool {
+    prepareDesktop(from: parent, inline: true)
+  }
+
+  private func prepareDesktop(from parent: UIViewController, inline: Bool) -> Bool {
     guard let window = parent.viewIfLoaded?.window, let picture = prepare() else { return false }
     desktopLyrics = true
+    inlineDesktop = inline
     desktopStartAttempts = 0
     picture.requiresLinearPlayback = true
-    // 用本次点击产生的可见横条作为过渡源，系统接管后放回应用内容下方。
+    if inline {
+      picture.canStartPictureInPictureAutomaticallyFromInline = true
+#if LUK_PERSONAL_LYRICS
+      // 个人预览仅在系统支持精简样式时隐藏横条中央的播放控件。
+      if picture.responds(to: NSSelectorFromString("setControlsStyle:")) {
+        picture.setValue(1, forKey: "controlsStyle")
+      }
+#endif
+    }
     let safe = window.bounds.inset(by: window.safeAreaInsets)
     let width = min(safe.width - 24, 400)
-    canvas.frame = CGRect(x: safe.midX - width / 2, y: safe.minY + 8, width: width,
-                          height: width * desktopFrameSize.height / desktopFrameSize.width)
+    let height = width * desktopFrameSize.height / desktopFrameSize.width
+    canvas.frame = CGRect(x: safe.midX - width / 2, y: inline ? safe.maxY - height - 8 : safe.minY + 8,
+                          width: width, height: height)
+    if inline {
+      canvas.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin]
+      canvas.layer.cornerRadius = 8
+      canvas.clipsToBounds = true
+    }
     canvas.isUserInteractionEnabled = false
     window.addSubview(canvas)
     refresh(force: true)
     observation = picture.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] picture, _ in
       // 首帧入队时 AVKit 可能连续报告可用、不可用、可用。等状态稳定后再请求。
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak picture] in
-        if let picture { self?.startDesktopWhenReady(picture) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak picture] in
+        guard let self, let picture, self.controller === picture else { return }
+        if inline {
+          if !self.active && !self.starting && !self.stopping { self.changed?(nil) }
+        } else {
+          self.startDesktopWhenReady(picture)
+        }
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self, weak picture] in
+    watchStart(picture)
+    return true
+  }
+
+  private func watchStart(_ picture: AVPictureInPictureController) {
+    startTimeout?.cancel()
+    let timeout = DispatchWorkItem { [weak self, weak picture] in
       guard let self, let picture, self.controller === picture, !self.active else { return }
+      // 前台已经准备好的横条可以一直等待，不计入系统启动耗时。
+      if self.inlineDesktop && !self.starting,
+         self.possible || self.canvas.window?.windowScene?.activationState != .foregroundActive { return }
       picture.stopPictureInPicture()
       self.releasePreview(self.stopping ? nil : "桌面歌词启动超时，请重试")
     }
+    startTimeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+  }
+
+  func presentDesktop() -> Bool {
+    guard inlineDesktop, let picture = controller, possible, !active, !starting, !stopping else { return false }
+    starting = true
+    watchStart(picture)
+    picture.startPictureInPicture()
     return true
+  }
+
+  func returnToInline(in scene: UIWindowScene) {
+    guard inlineDesktop, canvas.window?.windowScene === scene,
+          let picture = controller, !stopping else { return }
+    if !active {
+      if !starting { watchStart(picture) }
+      return
+    }
+    restoringInline = true
+    stopping = true
+    pendingPause?.cancel()
+    picture.stopPictureInPicture()
   }
 
   private func startDesktopWhenReady(_ picture: AVPictureInPictureController) {
@@ -140,6 +204,8 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   func stop() {
+    closeRequested = true
+    restoringInline = false
     guard !stopping else { return }
     if active || starting {
       stopping = true
@@ -150,6 +216,8 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
 
   private func releasePreview(_ error: String? = nil) {
     starting = false; stopping = false; active = false
+    startTimeout?.cancel(); startTimeout = nil
+    inlineDesktop = false; restoringInline = false; closeRequested = false
     desktopLyrics = false
     pendingPause?.cancel(); pendingPause = nil
     observation = nil; controller?.delegate = nil; controller = nil
@@ -246,7 +314,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     guard next != desktopStyle else { return }
     desktopStyle = next
     guard desktopLyrics else { return }
+    let bottom = canvas.frame.maxY
     canvas.frame.size.height = canvas.frame.width * next.size.height / next.size.width
+    if inlineDesktop { canvas.frame.origin.y = bottom - canvas.frame.height }
     lastImage = nil
     refresh()
   }
@@ -382,17 +452,25 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   func pictureInPictureControllerWillStartPictureInPicture(_ picture: AVPictureInPictureController) {
-    if controller === picture && desktopLyrics { observation = nil }
+    guard controller === picture, desktopLyrics else { return }
+    if inlineDesktop {
+      starting = true
+      watchStart(picture)
+      changed?(nil)
+    } else {
+      observation = nil
+    }
   }
   func pictureInPictureControllerDidStartPictureInPicture(_ picture: AVPictureInPictureController) {
     guard controller === picture else { return }
+    startTimeout?.cancel(); startTimeout = nil
     starting = false
     // 取消启动后即使系统仍回报成功，也不能触发灵动岛切换。
     active = !desktopLyrics || !stopping
     if stopping {
       picture.stopPictureInPicture()
     } else if desktopLyrics {
-      observation = nil
+      if !inlineDesktop { observation = nil }
       canvas.superview?.sendSubviewToBack(canvas)
     }
     changed?(nil)
@@ -405,6 +483,15 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
   func pictureInPictureControllerDidStopPictureInPicture(_ picture: AVPictureInPictureController) {
     guard controller === picture else { return }
+    if restoringInline && !closeRequested {
+      restoringInline = false
+      active = false; stopping = false; starting = false
+      canvas.superview?.bringSubviewToFront(canvas)
+      refresh(force: true)
+      watchStart(picture)
+      changed?(nil)
+      return
+    }
     releasePreview()
   }
   func pictureInPictureController(_ picture: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -418,6 +505,11 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   func pictureInPictureController(_ picture: AVPictureInPictureController,
       restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
     guard controller === picture else { completion(false); return }
+    if inlineDesktop {
+      restoringInline = !closeRequested
+      completion(true)
+      return
+    }
     preview?.dismiss(animated: false)
     guard let command else { completion(false); return }
     command("open", nil, completion)

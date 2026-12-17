@@ -136,6 +136,7 @@ class IosSystemLyrics extends ChangeNotifier {
       final result = await channel.invokeMapMethod<String, dynamic>('ready', {
         'owner': _owner,
         if (_card != null) 'keepLyricsOnLock': true,
+        if (_card != null) 'inlineDesktopLyrics': true,
       });
       if (_closed || result == null) return;
       _connected = true;
@@ -320,7 +321,9 @@ class IosSystemLyrics extends ChangeNotifier {
       final now = _elapsed.elapsed;
       // 只给正在显示的单行歌词补充句内位置，播放卡仍按句更新。
       final scrolling =
-          _card != null && (lockActive || (_desktopPicture && pipActive));
+          _card != null &&
+          (lockActive ||
+              (_desktopPicture && (pipActive || pipPhase == 'inline')));
       final interval = scrolling
           ? const Duration(milliseconds: 200)
           : const Duration(seconds: 1);
@@ -744,7 +747,12 @@ class IosSystemLyricsControls extends ConsumerWidget {
       playerProvider.select((s) => s.currentSong != null),
     );
     final closing = lyrics.pipPhase == 'stopping';
-    final preparing = lyrics.pipPrepared && !lyrics.pipActive;
+    final inline =
+        lyrics._desktopPicture &&
+        lyrics.pipPrepared &&
+        !lyrics.pipActive &&
+        lyrics.pipPhase == 'inline';
+    final preparing = lyrics.pipPrepared && !lyrics.pipActive && !inline;
     final style = lyrics._desktopStyle;
     final desktopIssue = !lyrics.pipSupported
         ? '此设备不支持桌面歌词'
@@ -776,6 +784,17 @@ class IosSystemLyricsControls extends ConsumerWidget {
                   ),
           ),
           if (lyrics._desktopPicture && lyrics.pipPrepared && !closing) ...[
+            if (inline)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: lyrics.busy
+                      ? null
+                      : () => lyrics.action('presentDesktopLyrics'),
+                  icon: const Icon(Icons.picture_in_picture_alt_outlined),
+                  label: const Text('立即弹出'),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: MusicColorPalette(

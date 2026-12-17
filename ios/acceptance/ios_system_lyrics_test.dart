@@ -148,6 +148,10 @@ void main() {
         case 'ready':
           keepLyricsOnLock =
               (call.arguments as Map)['keepLyricsOnLock'] == true;
+          expect(
+            (call.arguments as Map)['inlineDesktopLyrics'] == true,
+            keepLyricsOnLock,
+          );
         case 'startDesktopLyrics':
           desktopStyles.add(call.arguments);
           if (decline) {
@@ -743,6 +747,41 @@ void main() {
     expect(service.pipActive, isFalse);
     expect(settings.get('ik.ios.desktopLyrics'), isTrue);
     expect(calls.where((m) => m != 'ready' && m != 'sync'), isEmpty);
+  });
+
+  testWidgets('前台横条就绪后可等退到桌面或手动弹出，收回时保留歌词开关', (tester) async {
+    await showControls(tester, compact: true);
+    calls.clear();
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    status['pipPhase'] = 'inline';
+    await incoming('state', Map.of(status));
+    await tester.pump(const Duration(seconds: 9));
+    expect(switchedOn(tester, '桌面歌词'), isTrue);
+    expect(find.text('正在开启'), findsNothing);
+    expect(calls, isNot(contains('presentDesktopLyrics')));
+    final present = find.text('立即弹出');
+    await tester.ensureVisible(present);
+    await tester.tap(present);
+    await tester.pumpAndSettle();
+    expect(calls.where((m) => m == 'presentDesktopLyrics'), hasLength(1));
+    await incoming('state', {
+      ...status,
+      'pipPhase': 'active',
+      'pipActive': true,
+    });
+    await tester.pumpAndSettle();
+    expect(present, findsNothing);
+    await incoming('state', Map.of(status));
+    await tester.pumpAndSettle();
+    expect(present, findsOneWidget);
+    expect(switchedOn(tester, '灵动岛歌词'), isTrue);
+    await tester.tap(find.text('桌面歌词'));
+    await tester.pumpAndSettle();
+    expect(present, findsNothing);
+    expect(calls, isNot(contains('stopLock')));
+    expect(player.pauses, 0);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('桌面歌词准备中取消、系统异步失败、关闭均可重试', (tester) async {

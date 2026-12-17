@@ -44,6 +44,10 @@ on:
         description: 执行全部验收和联网报告后停止，不生成安装包
         type: boolean
         default: false
+      lyrics-preview:
+        description: 仅运行 iOS 系统歌词验收并构建个人歌词真机预览，不执行产品验收
+        type: boolean
+        default: false
   push:
     branches: [codex/ios-personal]
     paths:
@@ -66,7 +70,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-effects-run && format('product-effects-{0}', github.run_id) || inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.lyrics-preview && 'lyrics-device' || inputs.product-effects-run && format('product-effects-{0}', github.run_id) || inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
   cancel-in-progress: true
 
 env:
@@ -75,7 +79,7 @@ env:
 
 jobs:
   ios:
-    if: ${{ !inputs.effects-only || inputs.product-effects-run }}
+    if: ${{ (!inputs.effects-only || inputs.product-effects-run) && !inputs.lyrics-preview }}
     permissions:
       contents: read
       actions: read
@@ -522,8 +526,124 @@ jobs:
           retention-days: 7
           path: ${{ runner.temp }}/LukMusic-ProductBuild.log
 
+  lyrics-preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.lyrics-preview }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: xcode-27, xcode: '27.2', simulator: false}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+      FLUTTER_XCODE_OTHER_SWIFT_FLAGS: '$(inherited) -D LUK_PERSONAL_LYRICS'
+    steps:
+      - name: 拒绝与其他验收模式混用
+        if: >-
+          inputs.product-effects-run || inputs.effects-only || inputs.product-only || inputs.offline-sources ||
+          inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only ||
+          inputs.pcm-silence-only || inputs.skip-package
+        run: exit 1
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 准备公共空清单、固定依赖和原音效配置
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_public_source_inputs.py
+          [[ "$(xcodebuild -version | sed -n '1s/^Xcode //p')" == '${{ matrix.xcode }}' ]]
+          flutter config --no-enable-swift-package-manager
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          cp pubspec.lock "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          python3 scripts/prepare_ios_effects.py
+          flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("隔离副本必须保持0.9.46及path来源") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio"; abort("无关固定依赖发生变化") unless a == b' "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          version = json.loads(Path('lukmusic-version.json').read_text())
+          defines = json.loads(Path('ios/lukmusic-defines.json').read_text())
+          defines.update({'IK_IOS_EFFECTS': True, 'IK_CLEAR_IMPULSE_PREVIEW': True})
+          output = Path(os.environ['RUNNER_TEMP']) / 'lyrics-defines.json'
+          output.write_text(json.dumps(defines))
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f"IOS_BUILD_DEFINES={output}\nLUKMUSIC_VERSION={version['version']}\nLUKMUSIC_BUILD={version['build']}\n")
+          PY
+      - name: 运行系统歌词 Flutter 场景并选择模拟器
+        if: ${{ matrix.simulator }}
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --dart-define-from-file="$IOS_BUILD_DEFINES" \
+            --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_system_lyrics_test.dart
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          catalog = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))
+          devices = [(runtime, d) for runtime, group in catalog['devices'].items() if '.iOS-' in runtime
+                     for d in group if re.match(r'iPhone 1[5-8](?: |$)', d['name']) and d.get('isAvailable')]
+          runtime, device = max(devices, key=lambda item: (tuple(map(int, re.findall(r'\d+', item[0]))), item[1]['name'] == 'iPhone 15'))
+          print(device['name'], runtime)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f"IOS_DEVICE={device['udid']}\n")
+          if device['state'] != 'Booted':
+              subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
+          PY
+      - name: 运行系统歌词 XCTest 并核对通过数
+        if: ${{ matrix.simulator }}
+        run: |
+          set -euo pipefail
+          # RunnerTests 将该目录整份复制为资源，歌词用例无需生成 PCM 样本。
+          mkdir -p build/ios/lukmusic-pcm-fixtures
+          flutter build ios --config-only --simulator --debug --no-codesign --no-pub \
+            --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" \
+            --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+            -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -only-testing:RunnerTests/LukSystemLyricsTests \
+            -resultBundlePath "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" \
+            OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES || {
+            status=$?
+            if [[ -d "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" ]]; then
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" --format json
+              xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" --format json
+            fi
+            exit "$status"
+          }
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Lyrics.xcresult" \
+            --format json > "$RUNNER_TEMP/LukMusic-Lyrics-summary.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          source = Path('ios/RunnerTests/LukSystemLyricsTests.swift').read_text()
+          count = len(re.findall(r'\bfunc test\w+\s*\(', source))
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-Lyrics-summary.json').read_text())
+          if not count or result['totalTestCount'] != count or result['passedTests'] != count or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 XCTest 未全部通过')
+          print(f'系统歌词 XCTest 全部通过，共 {count} 项')
+          PY
+      - name: 构建 iPhone arm64 个人歌词预览
+        if: ${{ !matrix.simulator }}
+        run: |
+          set -euo pipefail
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == '27.2' ]]
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart \
+            --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto build/ios/iphoneos/Runner.app "$RUNNER_TEMP/Payload/LukMusic.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/LukMusic-iPhone-lyrics-preview.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.simulator && 'LukMusic-iPhone-lyrics-preview-simulator' || 'LukMusic-iPhone-lyrics-preview-app' }}
+          path: ${{ runner.temp }}/${{ matrix.simulator && 'LukMusic-Lyrics-summary.json' || 'LukMusic-iPhone-lyrics-preview.zip' }}
+          if-no-files-found: error
+          retention-days: 7
+
   effects:
-    if: ${{ inputs.effects-only && !inputs.product-effects-run }}
+    if: ${{ inputs.effects-only && !inputs.product-effects-run && !inputs.lyrics-preview }}
     runs-on: macos-15-intel
     timeout-minutes: 100
     steps:

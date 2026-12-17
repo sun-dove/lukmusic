@@ -149,6 +149,50 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNil(timeline.islandMotion(for: intro, at: 140))
   }
 
+  func testIslandEntrySurvivesMergedFirstFrameAndRepeatedLines() throws {
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["key": "同曲", "measuredLyrics": true, "lines": [
+      ["time": 0.0, "text": "让时空倒流"], ["time": 1.6, "text": "让时空倒流"],
+      ["time": 2.4, "text": "倒流"], ["time": 3.0, "text": "倒流"]]]
+    func motion(_ position: Double, speed: Double = 1) throws -> LukLyricsActivity.IslandMotion {
+      packet["revision"] = timeline.revision + 1
+      packet["position"] = position
+      packet["speed"] = speed
+      XCTAssertTrue(timeline.update(packet, now: 100))
+      let row = timeline.activityDisplay(at: 140)
+      return try XCTUnwrap(timeline.islandMotion(for: row, at: 140))
+    }
+    let entry = try motion(0.2)
+    XCTAssertEqual(entry.lineIndex, 0)
+    XCTAssertEqual(entry.startFraction, 0)
+    XCTAssertGreaterThan(entry.fraction, 0)
+    XCTAssertLessThan(entry.fraction, 1)
+    XCTAssertLessThanOrEqual(entry.duration, 0.8)
+    let tail = try motion(1.1)
+    XCTAssertEqual(tail.startFraction, entry.fraction)
+    XCTAssertEqual(tail.fraction, 1)
+    let paused = try motion(1.2, speed: 0)
+    XCTAssertEqual(paused.fraction, 0.75, accuracy: 0.001)
+    XCTAssertEqual(paused.duration, 0)
+    XCTAssertNil(paused.startFraction)
+    let repeated = try motion(1.8)
+    XCTAssertEqual(repeated.lineIndex, 1)
+    XCTAssertEqual(repeated.startFraction, 0)
+    XCTAssertLessThan(repeated.fraction, 1)
+    let short = try motion(2.4)
+    XCTAssertEqual(short.duration, 0)
+    XCTAssertEqual(short.lineIndex, 2)
+    XCTAssertEqual(try motion(3).lineIndex, 3)
+  }
+
+  func testIslandMotionAcceptsPreviousActivityPayload() throws {
+    let old = Data(#"{"fraction":0.5,"duration":1.25}"#.utf8)
+    let motion = try JSONDecoder().decode(LukLyricsActivity.IslandMotion.self, from: old)
+    XCTAssertEqual(motion, .init(fraction: 0.5, duration: 1.25))
+    XCTAssertNil(motion.startFraction)
+    XCTAssertNil(motion.lineIndex)
+  }
+
   func testCurrentLyricsReplacePendingMotionOnRefreshOrLineChange() throws {
     let old = LukLyricsActivity.ContentState(title: "歌", artist: "", line: "开头版权信息", detail: "", playing: true,
       islandMotion: .init(fraction: 0.4, duration: 1))
@@ -379,6 +423,24 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNil(updates.request(line, staleDate: later, reported: line, reportedDate: later,
                                  now: now.addingTimeInterval(4)))
     XCTAssertNotNil(updates.request(line, staleDate: nil, reported: line, reportedDate: later, now: now))
+  }
+
+  func testRepeatedShortLyricsCanReplaceAnUnfinishedUpdate() throws {
+    var updates = LukLyricsPublication()
+    let time = Date(timeIntervalSince1970: 100)
+    let first = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "回去", detail: "", playing: true,
+      islandMotion: .init(fraction: 0, duration: 0, lineIndex: 3))
+    let old = try XCTUnwrap(updates.request(first, staleDate: nil, reported: first, reportedDate: nil, now: time))
+    var current = first
+    current.islandMotion?.lineIndex = 4
+    let next = try XCTUnwrap(updates.request(current, staleDate: nil, reported: first, reportedDate: nil,
+                                             now: time.addingTimeInterval(0.6)))
+    updates.finish(old)
+    XCTAssertNil(updates.committed)
+    updates.finish(next)
+    XCTAssertEqual(updates.committed, current)
+    updates.finish(old)
+    XCTAssertEqual(updates.committed, current)
   }
 
   func testSlowActivityUpdateCoalescesShortLinesUntilCompletion() throws {

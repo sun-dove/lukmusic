@@ -30,6 +30,7 @@ struct LukLyricsPublication {
     // 句内平移可合并，不能让旧句的动画挡住真正的换句或系统恢复。
     if let pending, let pendingUntil, now < pendingUntil,
        !force, pending.playing == next.playing,
+       pending.islandMotion?.lineIndex == next.islandMotion?.lineIndex,
        pending.line == next.line || (pending.islandMotion == nil && next.islandMotion == nil) { return nil }
     let retry = !changed && now >= (retryAfter ?? .distantFuture)
       && (reported != next || deadlineChanged(from: reportedDate))
@@ -76,6 +77,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var keepLyricsOnLock = false
   private var pendingRefresh: DispatchWorkItem?
   private var desktopActive = false
+  private var inlineDesktop = false
   private var waitingForUnlock = false
   private var resumeAfterUnlock = false
 #if LUK_PERSONAL_LYRICS
@@ -107,6 +109,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.didEnterBackgroundNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteredBackground(_:)),
       name: UIScene.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteringForeground(_:)),
+      name: UIScene.willEnterForegroundNotification, object: nil)
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -212,6 +216,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
 #if LUK_PERSONAL_LYRICS
+      inlineDesktop = args["inlineDesktopLyrics"] as? Bool == true
       if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
       if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }
 #endif
@@ -278,11 +283,22 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
       while let top = view.presentedViewController { view = top }
       if desktop { picture.setDesktopStyle(args) }
-      let opened = desktop ? picture.showDesktop(from: view) : picture.show(from: view)
+      let opened: Bool
+      if desktop && inlineDesktop {
+        opened = picture.prepareInlineDesktop(from: view)
+      } else {
+        opened = desktop ? picture.showDesktop(from: view) : picture.show(from: view)
+      }
       guard opened else {
         result(failure("pip_unavailable", desktop ? "暂时无法开启桌面歌词，请重试" : "当前设备无法准备画中画")); return
       }
       schedule(); result(state)
+    case "presentDesktopLyrics":
+      message = nil
+      guard UIApplication.shared.applicationState == .active, picture.presentDesktop() else {
+        result(failure("pip_unavailable", "暂时无法弹出桌面歌词，请重试")); return
+      }
+      result(state)
     case "setDesktopLyricsStyle":
       picture.setDesktopStyle(args)
       result(true)
@@ -362,9 +378,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func sceneEnteredBackground(_ notification: Notification) {
     // 画中画仍在前台时，播放器所在场景可先于应用进入后台。
-    guard desktopActive, let scene = notification.object as? UIWindowScene,
+    guard desktopActive || picture.desktopLyrics, let scene = notification.object as? UIWindowScene,
           scene.session.role == .windowApplication else { return }
     refreshVisibleLyrics()
+  }
+
+  @objc private func sceneEnteringForeground(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    picture.returnToInline(in: scene)
   }
 
   private func refreshVisibleLyrics() {

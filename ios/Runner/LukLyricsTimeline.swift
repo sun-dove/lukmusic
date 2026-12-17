@@ -182,26 +182,33 @@ extension LukLyricsTimeline {
   func islandMotion(for row: LukLyricsDisplay, at now: Double) -> LukLyricsActivity.IslandMotion? {
     let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
     let next = firstIndex(after: time)
-    guard next > 0, lines[next - 1].text == row.line,
-          LukLyricsActivity.ContentState.islandText(row.line).count > 2 else { return nil }
-    let line = lines[next - 1]
+    guard next > 0, lines[next - 1].text == row.line else { return nil }
+    let index = next - 1
+    guard LukLyricsActivity.ContentState.islandText(row.line).count > 2 else {
+      return .init(fraction: 0, duration: 0, lineIndex: index)
+    }
+    let line = lines[index]
     let end = next < lines.count ? lines[next].time : duration + offset
     guard end.isFinite, end > line.time else { return nil }
     let range = line.scrollRange(until: end)
     let length = range.upperBound - range.lowerBound
     let elapsed = min(length, max(0, time - range.lowerBound))
-    guard speed > 0, speed.isFinite else { return .init(fraction: elapsed / length, duration: 0) }
+    guard speed > 0, speed.isFinite else {
+      return .init(fraction: elapsed / length, duration: 0, lineIndex: index)
+    }
 
     // 首尾各留一点阅读时间，段内由 SwiftUI 插值，播放器的细粒度采样不逐帧提交给系统。
     let span = length / speed
     let hold = min(0.18, span * 0.1)
     let moving = span - 2 * hold
     let progress = elapsed / speed - hold
-    guard progress > 0 else { return .init(fraction: 0, duration: 0) }
-    let steps = ceil(moving / 1.5)
+    guard progress > 0 else { return .init(fraction: 0, duration: 0, lineIndex: index) }
+    // 短句也保留中间位置，避免首个播放样本直接显示句尾。
+    let steps = max(2, ceil(moving / 0.8))
     let interval = moving / steps
     let target = min(steps, floor(progress / interval) + 1)
-    return .init(fraction: target / steps, duration: interval)
+    return .init(fraction: target / steps, duration: interval,
+                 startFraction: (target - 1) / steps, lineIndex: index)
   }
 
   // 只决定当前句中哪个字居中。暂停、缓冲和缺少样本时与原选句使用同一位置。

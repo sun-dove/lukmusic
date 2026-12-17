@@ -8,6 +8,8 @@ struct LukLyricsActivity: ActivityAttributes {
   struct IslandMotion: Codable, Hashable {
     let fraction: Double
     let duration: Double
+    var startFraction: Double?
+    var lineIndex: Int?
   }
 
   struct ContentState: Codable, Hashable {
@@ -120,12 +122,18 @@ struct LukIslandPage: View {
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
     let fraction = min(1, max(0, state.islandMotion?.fraction ?? legacy))
     let duration = state.playing ? state.islandMotion?.duration ?? 0 : 0
+    // 系统可能合并句首与首段更新。插入新行时从本段起点移入，后续段沿用整行平移。
+    let travel = distance * CGFloat(fraction - (state.islandMotion?.startFraction ?? fraction))
+    let entry: AnyTransition = duration > 0 && travel > 0
+      ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
     let fade = min(0.14, 4 / viewport)
     Text(verbatim: text)
       .font(Font(font)).lineLimit(1).fixedSize()
+      .contentTransition(.identity)
       .offset(x: -distance * CGFloat(fraction))
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-      .id(state.line)
+      .id("\(state.islandMotion?.lineIndex ?? -1):\(state.line)")
+      .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
       .mask(LinearGradient(stops: [
         .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
