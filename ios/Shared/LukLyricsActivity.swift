@@ -237,11 +237,17 @@ struct LukLyricsSchedule: Codable, Hashable {
     return schedule
   }
 
+  private struct DisplayCursor {
+    let lineIndex: Int
+    let offset: Int
+    let lowerBoundary: Date?
+    let truncated: Bool
+  }
+
   func line(at date: Date) -> String {
-    let time = lyricTime(at: date)
-    if let truncatedAt, time >= truncatedAt { return metadata }
-    let index = upperBound(for: time) - 1
-    return index >= 0 ? lines[index].text : initialLine
+    let cursor = displayCursor(at: date, columns: nil)
+    if cursor.truncated { return metadata }
+    return cursor.lineIndex >= 0 ? lines[cursor.lineIndex].text : initialLine
   }
 
   func mediaPosition(at date: Date) -> Double {
@@ -251,62 +257,109 @@ struct LukLyricsSchedule: Codable, Hashable {
   }
 
   func islandWindow(at date: Date, columns: Int) -> String {
-    let time = lyricTime(at: date)
-    if let truncatedAt, time >= truncatedAt { return metadata }
-    let index = upperBound(for: time) - 1
-    guard index >= 0 else { return String(Self.islandText(initialLine).prefix(columns)) }
-    let text = Self.islandText(lines[index].text)
-    let maximumOffset = max(0, text.count - columns)
-    guard maximumOffset > 0, let end = endTime(for: index), end > lines[index].time else {
-      return String(text.prefix(columns))
-    }
-    let progress = min(1, max(0, (time - lines[index].time) / (end - lines[index].time)))
-    let offset = min(maximumOffset, Int(progress * Double(maximumOffset)))
-    return String(text.dropFirst(offset).prefix(columns))
+    let cursor = displayCursor(at: date, columns: columns)
+    if cursor.truncated { return String(Self.islandText(metadata).prefix(columns)) }
+    let value = cursor.lineIndex >= 0 ? lines[cursor.lineIndex].text : initialLine
+    let text = Self.islandText(value)
+    return String(text.dropFirst(cursor.offset).prefix(columns))
   }
 
   func nextUpdate(after date: Date, columns: Int?) -> Date? {
-    let time = lyricTime(at: date)
-    let index = upperBound(for: time) - 1
-    let nextLineTime = index + 1 < lines.count ? lines[index + 1].time : truncatedAt
-    let lineChange = nextLineTime.flatMap(wallDate(forLyricTime:))
-    guard let columns, index >= 0,
-          Self.islandText(lines[index].text).count > columns,
-          let end = endTime(for: index), end > lines[index].time else { return lineChange }
-    let maximumOffset = Self.islandText(lines[index].text).count - columns
-    let progress = min(1, max(0, (time - lines[index].time) / (end - lines[index].time)))
-    let currentOffset = min(maximumOffset, Int(floor(progress * Double(maximumOffset) + 1e-9)))
-    guard currentOffset < maximumOffset else { return lineChange }
-    let nextFraction = Double(currentOffset + 1) / Double(maximumOffset)
-    let nextTime = lines[index].time + nextFraction * (end - lines[index].time)
-    guard let scrollDate = wallDate(forLyricTime: nextTime) else { return lineChange }
-    return min(lineChange ?? scrollDate, scrollDate)
+    let cursor = displayCursor(at: date, columns: columns)
+    guard !cursor.truncated else { return nil }
+    let effectiveDate = max(date, anchorDate)
+
+    var next: Date?
+    if let columns, cursor.lineIndex >= 0,
+       let boundary = scrollBoundary(for: cursor.lineIndex, offset: cursor.offset + 1, columns: columns),
+       boundary > effectiveDate {
+      next = boundary
+    }
+
+    let nextLineIndex = cursor.lineIndex + 1
+    if nextLineIndex < lines.count, let boundary = wallDate(forLyricTime: lines[nextLineIndex].time),
+       boundary > effectiveDate {
+      next = min(next ?? boundary, boundary)
+    }
+    if let truncatedAt, let boundary = wallDate(forLyricTime: truncatedAt), boundary > effectiveDate {
+      next = min(next ?? boundary, boundary)
+    }
+    return next
   }
 
   func previousUpdate(before date: Date, columns: Int?) -> Date? {
     guard speed > 0 else { return nil }
-    let time = lyricTime(at: date)
-    var previous: Date?
-    func include(_ lyricTime: Double) {
-      guard let candidate = wallDate(forLyricTime: lyricTime), candidate < date else { return }
-      if let previous, previous >= candidate { return }
-      previous = candidate
+    let cursor = displayCursor(at: date, columns: columns)
+    guard let boundary = cursor.lowerBoundary else { return nil }
+    return Date(timeIntervalSinceReferenceDate: boundary.timeIntervalSinceReferenceDate.nextDown)
+  }
+
+  private func displayCursor(at date: Date, columns: Int?) -> DisplayCursor {
+    let anchorIndex = lineIndex(atAnchor: anchorDate)
+    let lineIndex = date <= anchorDate ? anchorIndex : lineIndex(after: anchorIndex, at: date)
+    let effectiveDate = max(date, anchorDate)
+    if let truncatedAt,
+       (speed > 0 ? wallDate(forLyricTime: truncatedAt).map { $0 <= effectiveDate } ?? false
+                  : lyricTime(at: anchorDate) >= truncatedAt) {
+      let boundary = speed > 0 ? wallDate(forLyricTime: truncatedAt) : nil
+      return DisplayCursor(lineIndex: lineIndex, offset: 0,
+                           lowerBoundary: boundary.flatMap { $0 > anchorDate ? $0 : nil },
+                           truncated: true)
     }
-    if let truncatedAt, time >= truncatedAt {
-      include(truncatedAt)
-      return previous
+
+    guard speed > 0, let columns, lineIndex >= 0 else {
+      return DisplayCursor(lineIndex: lineIndex, offset: 0, lowerBoundary: nil, truncated: false)
     }
-    let index = upperBound(for: time) - 1
-    guard index >= 0 else { return nil }
-    include(lines[index].time)
-    guard let columns, Self.islandText(lines[index].text).count > columns,
-          let end = endTime(for: index), end > lines[index].time else { return previous }
-    let maximumOffset = Self.islandText(lines[index].text).count - columns
-    let progress = min(1, max(0, (time - lines[index].time) / (end - lines[index].time)))
-    let currentOffset = min(maximumOffset, Int(floor(progress * Double(maximumOffset) + 1e-9)))
-    guard currentOffset > 0 else { return previous }
-    include(lines[index].time + Double(currentOffset) / Double(maximumOffset) * (end - lines[index].time))
-    return previous
+
+    let offset = scrollOffset(for: lineIndex, columns: columns, at: effectiveDate)
+    let lowerBoundary = offset > 0 ? scrollBoundary(for: lineIndex, offset: offset, columns: columns) : nil
+    let lineBoundary = lineIndex > anchorIndex ? wallDate(forLyricTime: lines[lineIndex].time) : nil
+    let visibleBoundary = [lineBoundary, lowerBoundary].compactMap { $0 }.max()
+    return DisplayCursor(lineIndex: lineIndex, offset: offset,
+                         lowerBoundary: date > anchorDate ? visibleBoundary.flatMap { $0 > anchorDate ? $0 : nil } : nil,
+                         truncated: false)
+  }
+
+  private func lineIndex(atAnchor date: Date) -> Int {
+    guard speed > 0 else { return upperBound(for: lyricTime(at: date)) - 1 }
+    return lineIndex(after: -1, at: date)
+  }
+
+  private func lineIndex(after minimum: Int, at date: Date) -> Int {
+    var lower = max(0, minimum + 1)
+    var upper = lines.count
+    while lower < upper {
+      let middle = lower + (upper - lower) / 2
+      if let boundary = wallDate(forLyricTime: lines[middle].time), boundary <= date {
+        lower = middle + 1
+      } else {
+        upper = middle
+      }
+    }
+    return max(minimum, lower - 1)
+  }
+
+  private func scrollOffset(for index: Int, columns: Int, at date: Date) -> Int {
+    let maximumOffset = max(0, Self.islandText(lines[index].text).count - columns)
+    var lower = 1
+    var upper = maximumOffset + 1
+    while lower < upper {
+      let middle = lower + (upper - lower) / 2
+      if let boundary = scrollBoundary(for: index, offset: middle, columns: columns), boundary <= date {
+        lower = middle + 1
+      } else {
+        upper = middle
+      }
+    }
+    return min(maximumOffset, lower - 1)
+  }
+
+  private func scrollBoundary(for index: Int, offset: Int, columns: Int) -> Date? {
+    let maximumOffset = max(0, Self.islandText(lines[index].text).count - columns)
+    guard offset > 0, offset <= maximumOffset, let end = endTime(for: index),
+          end > lines[index].time else { return nil }
+    let fraction = Double(offset) / Double(maximumOffset)
+    return wallDate(forLyricTime: lines[index].time + fraction * (end - lines[index].time))
   }
 
   private var metadata: String {
@@ -319,16 +372,22 @@ struct LukLyricsSchedule: Codable, Hashable {
   }
 
   private func wallDate(forLyricTime time: Double) -> Date? {
-    guard speed > 0 else { return nil }
+    guard speed.isFinite, speed > 0, time.isFinite, offset.isFinite, anchorPosition.isFinite else { return nil }
     let position = max(0, time - offset)
+    guard duration <= 0 || position <= duration else { return nil }
     let date = anchorDate.addingTimeInterval((position - anchorPosition) / speed)
-    return date > anchorDate ? date : nil
+    return date.timeIntervalSinceReferenceDate.isFinite ? date : nil
   }
 
   private func endTime(for index: Int) -> Double? {
-    if index + 1 < lines.count { return lines[index + 1].time }
-    guard duration > 0 else { return nil }
-    return max(lines[index].time, duration + offset)
+    let naturalEnd: Double
+    if index + 1 < lines.count {
+      naturalEnd = lines[index + 1].time
+    } else {
+      guard duration > 0 else { return nil }
+      naturalEnd = duration + offset
+    }
+    return duration > 0 ? min(naturalEnd, duration + offset) : naturalEnd
   }
 
   private func upperBound(for time: Double) -> Int {
