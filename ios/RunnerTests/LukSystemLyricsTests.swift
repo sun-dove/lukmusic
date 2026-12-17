@@ -48,6 +48,28 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(LukLyricsActivity.ContentState.minimalLine(" \n\t"), "")
   }
 
+  func testVisibleLyricsHandoffIsBoundedAndIgnoresLateExpirations() throws {
+    var handoff = LukLyricsHandoff()
+    XCTAssertGreaterThan(LukLyricsHandoff.duration, 15)
+    XCTAssertLessThanOrEqual(LukLyricsHandoff.duration, 25)
+    let island = try XCTUnwrap(handoff.begin(.island))
+    XCTAssertNil(handoff.begin(.island))
+    XCTAssertNil(handoff.begin(.lockScreen))
+    XCTAssertTrue(handoff.finish(expired: island))
+    XCTAssertNil(handoff.begin(.lockScreen))
+    XCTAssertFalse(handoff.finish())
+    let wake = try XCTUnwrap(handoff.begin(.lockScreen))
+    XCTAssertFalse(handoff.finish(expired: island))
+    XCTAssertTrue(handoff.finish())
+    XCTAssertFalse(handoff.finish(expired: wake))
+    XCTAssertNotNil(handoff.begin(.lockScreen))
+    XCTAssertTrue(handoff.finish())
+    // 暂停时下拉，用户在通知中心点播放，恢复出样时只申请一次。
+    let resumed = try XCTUnwrap(handoff.begin(.lockScreen))
+    XCTAssertTrue(handoff.finish(expired: resumed))
+    XCTAssertNil(handoff.begin(.lockScreen))
+  }
+
   func testPullingNotificationCenterDoesNotEndDesktopLyrics() {
     // iPhone 15 下拉只变更锁定值，侧键还会熄屏。点亮时等待真正解锁。
     let samples: [(Bool, Bool, Bool)] = [
@@ -137,6 +159,8 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(try motion(2).fraction, 0)
     let start = try motion(2.35)
     XCTAssertEqual(try motion(2.67), start)
+    XCTAssertEqual(try motion(3.2), start)
+    XCTAssertGreaterThan(start.duration, 1.4)
     XCTAssertGreaterThan(start.duration, 0)
     XCTAssertLessThanOrEqual(start.duration, 2)
     XCTAssertGreaterThan(try motion(4.1).fraction, start.fraction)
@@ -183,6 +207,16 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(short.duration, 0)
     XCTAssertEqual(short.lineIndex, 2)
     XCTAssertEqual(try motion(3).lineIndex, 3)
+  }
+
+  @MainActor
+  func testDesktopCloseHandlesMissingCallbackAndRestoration() {
+    typealias Picture = LukLyricsPicture
+    XCTAssertEqual(Picture.closeAction(restore: true, active: true, retried: false), .retry)
+    XCTAssertEqual(Picture.closeAction(restore: true, active: true, retried: true), .release)
+    XCTAssertEqual(Picture.closeAction(restore: true, active: false, retried: true), .resumeInline)
+    XCTAssertEqual(Picture.closeAction(restore: false, active: false, retried: false), .release)
+    XCTAssertEqual(Picture.closeAction(restore: false, active: true, retried: true), .release)
   }
 
   func testIslandMotionAcceptsPreviousActivityPayload() throws {
@@ -773,5 +807,50 @@ final class LukSystemLyricsTests: XCTestCase {
     let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
     let offset = (y * width + x) * 4
     return (bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
+  }
+
+  func testDesktopSweepUsesMeasuredWordsPausesGapsAndWholeCharacters() throws {
+    var timeline = LukLyricsTimeline()
+    let family = "👩‍👩‍👧‍👦"
+    let lines: [[String: Any]] = [
+      ["time": 2.0, "text": "听\(family)  好", "words": [
+        ["word": "听\(family)", "start": 2.25, "duration": 1.0],
+        ["word": "好", "start": 4.0, "duration": 0.5],
+      ]],
+      ["time": 6.0, "text": "普通歌词"], ["time": 10.0, "text": "最后"],
+    ]
+    func progress(_ position: Double, speed: Double = 1) throws -> Double {
+      XCTAssertTrue(timeline.update(["key": "同曲", "position": position, "duration": 12.0,
+        "revision": timeline.revision + 1, "speed": speed, "measuredLyrics": true, "lines": lines], now: 10))
+      return try XCTUnwrap(timeline.desktopProgress(for: timeline.activityDisplay(at: 100), at: 100))
+    }
+    XCTAssertEqual(try progress(2), 0)
+    XCTAssertEqual(try progress(2.5), 0.5)
+    XCTAssertEqual(try progress(3.0), 1.5)
+    XCTAssertEqual(try progress(3.75), 2)
+    XCTAssertEqual(try progress(4.25), 3.5)
+    XCTAssertEqual(try progress(4.75), 4)
+    XCTAssertEqual(try progress(8, speed: 0), 2)
+    XCTAssertEqual(try progress(6.5, speed: 0), 0.5)
+    XCTAssertEqual(try progress(11), 1)
+    XCTAssertTrue(timeline.update(["key": "纯文本", "position": 3.0, "duration": 150.0,
+      "revision": timeline.revision + 1, "lines": [["time": 0.0, "text": "无时间戳"]]], now: 10))
+    XCTAssertNil(timeline.desktopProgress(for: timeline.activityDisplay(at: 10), at: 10))
+  }
+
+  @MainActor
+  func testDesktopSweepRendersPartialGlyphAndScrollsPastTheFirstWindow() throws {
+    let picture = LukLyricsPicture()
+    let rect = CGRect(origin: .zero, size: picture.desktopFrameSize)
+    let renderer = UIGraphicsImageRenderer(size: rect.size)
+    func image(_ progress: Double) throws -> Data {
+      let result = renderer.image { _ in
+        picture.drawDesktopSweep("春天" + String(repeating: "一", count: 23) + "结尾", progress: progress, in: rect)
+      }
+      return try XCTUnwrap(result.pngData())
+    }
+    XCTAssertNotEqual(try image(0), try image(0.5))
+    XCTAssertNotEqual(try image(0.5), try image(1))
+    XCTAssertNotEqual(try image(15), try image(27))
   }
 }

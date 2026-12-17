@@ -30,7 +30,7 @@ private struct LukLyricLine {
   let time: Double
   let text: String
   let translation: String
-  private let cues: [(start: Double, end: Int)]
+  private let cues: [(start: Double, end: Int, duration: Double)]
 
   init?(values: [String: Any]) {
     guard let text = values["text"] as? String, let time = values["time"] as? Double,
@@ -40,7 +40,7 @@ private struct LukLyricLine {
     self.translation = values["translation"] as? String ?? ""
     let string = text as NSString
     var cursor = 0
-    var highlights: [(start: Double, end: Int)] = []
+    var highlights: [(start: Double, end: Int, duration: Double)] = []
     for timing in values["words"] as? [[String: Any]] ?? [] {
       guard let word = timing["word"] as? String, let start = timing["start"] as? Double, start.isFinite,
             let duration = timing["duration"] as? Double, duration.isFinite else { continue }
@@ -54,7 +54,7 @@ private struct LukLyricLine {
       for (index, character) in matched.enumerated() {
         cursor += String(character).utf16.count
         let end = NSMaxRange(string.rangeOfComposedCharacterSequence(at: cursor - 1))
-        highlights.append((start + interval * Double(index), end))
+        highlights.append((start + interval * Double(index), end, interval))
       }
     }
     cues = highlights.sorted { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }
@@ -204,10 +204,12 @@ extension LukLyricsTimeline {
     let progress = elapsed / speed - hold
     guard progress > 0 else { return .init(fraction: 0, duration: 0, lineIndex: index) }
     // 短句也保留中间位置，避免首个播放样本直接显示句尾。
-    let steps = max(2, ceil(moving / 0.8))
+    let steps = max(2, ceil(moving / 1.65))
     let interval = moving / steps
     let target = min(steps, floor(progress / interval) + 1)
-    return .init(fraction: target / steps, duration: interval,
+    // 留出下一次实测样本的送达时间，末段在句尾前停稳。
+    let duration = target < steps ? min(1.9, interval + min(0.15, interval * 0.15)) : interval
+    return .init(fraction: target / steps, duration: duration,
                  startFraction: (target - 1) / steps, lineIndex: index)
   }
 
@@ -258,5 +260,30 @@ private extension LukLyricLine {
     guard let first = cues.first, let last = cues.last, first.start >= time,
           last.start > first.start, last.start < end else { return time...end }
     return first.start...last.start
+  }
+
+  func desktopWordProgress(at time: Double, through end: Int) -> Double {
+    guard end > 0, let cue = cues.last(where: { $0.start <= time && $0.end == end }) else { return 0 }
+    let sung = String(decoding: text.utf16.prefix(end), as: UTF16.self)
+    let count = LukLyricsActivity.ContentState.islandText(sung).count
+    let fraction = cue.duration > 0 ? min(1, (time - cue.start) / cue.duration) : 1
+    return max(0, Double(count) - 1 + fraction)
+  }
+}
+
+extension LukLyricsTimeline {
+  // 返回折叠空白后的完整字符数和当前字内进度，仅供桌面横条绘制。
+  func desktopProgress(for row: LukLyricsDisplay, at now: Double) -> Double? {
+    let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
+    let next = firstIndex(after: time)
+    guard next > 0, lines[next - 1].text == row.line else { return nil }
+    let line = lines[next - 1]
+    if let end = row.highlightedLength { return line.desktopWordProgress(at: time, through: end) }
+    // 无时间戳的文档由播放器以单行零秒传入。
+    guard lines.count > 1 || line.time > 0 else { return nil }
+    let end = next < lines.count ? lines[next].time : duration + offset
+    guard end.isFinite, end > line.time else { return nil }
+    let count = LukLyricsActivity.ContentState.islandText(row.line).count
+    return Double(count) * min(1, (time - line.time) / (end - line.time))
   }
 }

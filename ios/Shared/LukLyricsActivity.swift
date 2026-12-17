@@ -116,7 +116,7 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-    let font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
+    let font = UIFont.systemFont(ofSize: 10, weight: .medium)
     let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
     let distance = max(0, textWidth - viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))

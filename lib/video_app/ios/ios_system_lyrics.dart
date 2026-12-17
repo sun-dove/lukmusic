@@ -789,7 +789,7 @@ class IosSystemLyricsControls extends ConsumerWidget {
         lyrics._desktopPicture &&
         lyrics.pipPrepared &&
         !lyrics.pipActive &&
-        lyrics.pipPhase == 'inline';
+        (lyrics.pipPhase == 'inline' || lyrics.pipPhase == 'restoring');
     final preparing = lyrics.pipPrepared && !lyrics.pipActive && !inline;
     final style = lyrics._desktopStyle;
     final desktopIssue = !lyrics.pipSupported
@@ -822,17 +822,6 @@ class IosSystemLyricsControls extends ConsumerWidget {
                   ),
           ),
           if (lyrics._desktopPicture && lyrics.pipPrepared && !closing) ...[
-            if (inline)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: lyrics.busy
-                      ? null
-                      : () => lyrics.action('presentDesktopLyrics'),
-                  icon: const Icon(Icons.picture_in_picture_alt_outlined),
-                  label: const Text('立即弹出'),
-                ),
-              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: MusicColorPalette(

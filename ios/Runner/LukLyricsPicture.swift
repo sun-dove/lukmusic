@@ -19,6 +19,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   private var restoringInline = false
   private var closeRequested = false
   private var startTimeout: DispatchWorkItem?
+  private var stopTimeout: DispatchWorkItem?
   private var pendingPause: DispatchWorkItem?
   private var timebase: CMTimebase?
   private var starting = false
@@ -32,6 +33,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   var prepared: Bool { controller != nil }
   var possible: Bool { controller?.isPictureInPicturePossible == true }
   var phase: String {
+    if stopping && restoringInline && !closeRequested { return "restoring" }
     if stopping { return "stopping" }
     if active { return "active" }
     if starting { return "starting" }
@@ -45,8 +47,10 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     let row: LukLyricsDisplay
     let style: LukLyricsStyle
     let desktopCursor: Int?
+    let desktopProgress: Double?
   }
   private var lastImage: Frame?
+  private var sweepStart: (revision: Int, progress: Double)?
   private var fontPath: String?
   private var graphicsFont: CGFont?
 
@@ -140,16 +144,15 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   func returnToInline(in scene: UIWindowScene) {
-    guard inlineDesktop, canvas.window?.windowScene === scene,
-          let picture = controller, !stopping else { return }
-    if !active {
-      if starting { restoringInline = true } else { watchStart(picture) }
+    guard inlineDesktop, canvas.window?.windowScene === scene, scene.activationState == .foregroundActive,
+          let picture = controller, !closeRequested else { return }
+    guard active || starting || stopping || picture.isPictureInPictureActive else {
+      watchStart(picture)
       return
     }
     restoringInline = true
-    stopping = true
-    pendingPause?.cancel()
-    picture.stopPictureInPicture()
+    watchStop(picture)
+    if picture.isPictureInPictureActive { picture.stopPictureInPicture() }
   }
 
   private func startDesktopWhenReady(_ picture: AVPictureInPictureController) {
@@ -207,25 +210,71 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   func stop() {
     closeRequested = true
     restoringInline = false
-    guard !stopping else { return }
-    if active || starting {
-      stopping = true
+    guard let picture = controller, active || starting || stopping || picture.isPictureInPictureActive else {
+      releasePreview()
+      return
+    }
+    watchStop(picture)
+    if picture.isPictureInPictureActive { picture.stopPictureInPicture() }
+  }
+
+  enum CloseAction: Equatable { case retry, release, resumeInline }
+
+  static func closeAction(restore: Bool, active: Bool, retried: Bool) -> CloseAction {
+    if active { return retried ? .release : .retry }
+    return restore ? .resumeInline : .release
+  }
+
+  private func watchStop(_ picture: AVPictureInPictureController, retried: Bool = false) {
+    guard stopTimeout == nil else { return }
+    stopping = true
+    pendingPause?.cancel()
+    startTimeout?.cancel(); startTimeout = nil
+    let timeout = DispatchWorkItem { [weak self, weak picture] in
+      guard let self, let picture, self.controller === picture, self.stopping else { return }
+      self.finishStop(picture, stillActive: picture.isPictureInPictureActive, retried: retried)
+    }
+    stopTimeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: timeout)
+    changed?(nil)
+  }
+
+  private func finishStop(_ picture: AVPictureInPictureController, stillActive: Bool, retried: Bool) {
+    stopTimeout?.cancel(); stopTimeout = nil
+    switch Self.closeAction(restore: restoringInline && !closeRequested, active: stillActive, retried: retried) {
+    case .retry:
+      // 系统有时在前台切换期间忽略首次收窗请求，最多再试一次。
+      watchStop(picture, retried: true)
+      if inlineDesktop { picture.canStartPictureInPictureAutomaticallyFromInline = false }
+      picture.stopPictureInPicture()
+    case .release:
+      releasePreview()
+    case .resumeInline:
+      restoringInline = false
+      active = false; stopping = false; starting = false
+      picture.canStartPictureInPictureAutomaticallyFromInline = true
+      canvas.superview?.bringSubviewToFront(canvas)
+      refresh(force: true)
+      watchStart(picture)
       changed?(nil)
-      if active { controller?.stopPictureInPicture() }
-    } else { releasePreview() }
+    }
   }
 
   private func releasePreview(_ error: String? = nil) {
     starting = false; stopping = false; active = false
     startTimeout?.cancel(); startTimeout = nil
+    stopTimeout?.cancel(); stopTimeout = nil
     inlineDesktop = false; restoringInline = false; closeRequested = false
     desktopLyrics = false
     pendingPause?.cancel(); pendingPause = nil
-    observation = nil; controller?.delegate = nil; controller = nil
+    observation = nil; controller?.delegate = nil
+    controller?.contentSource = nil
+    controller = nil
     preview?.dismiss(animated: true); preview = nil
     layer.flushAndRemoveImage(); canvas.removeFromSuperview(); layer.controlTimebase = nil
     // 旧预览的宽高约束和已结束的显示层均随本次会话释放。
     canvas = LukLyricsCanvas()
+    sweepStart = nil
     timebase = nil; lastImage = nil; graphicsFont = nil; fontPath = nil; changed?(error)
   }
 
@@ -240,8 +289,18 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       CMTimebaseSetRate(timebase, rate: timeline.speed)
     }
     let row = desktopLyrics ? timeline.activityDisplay(at: now) : timeline.display(at: now)
+    var progress = desktopLyrics ? timeline.desktopProgress(for: row, at: now) : nil
+    if let target = progress, timeline.measuredLyrics, timeline.speed > 0, !force,
+       let previous = lastImage, previous.row.line == row.line, let prior = previous.desktopProgress,
+       target > prior {
+      // 只在两次已收到的实测位置之间补帧，回拖、停播或换句立即落到新位置。
+      if sweepStart?.revision != timeline.revision { sweepStart = (timeline.revision, prior) }
+      let start = sweepStart?.progress ?? prior
+      progress = start + (target - start) * min(1, max(0, now - timeline.observedAt) / 0.15)
+    }
     let image = Frame(title: timeline.title, row: row, style: timeline.style,
-                      desktopCursor: desktopLyrics ? timeline.islandCursor(for: row, at: now) : nil)
+                      desktopCursor: desktopLyrics && progress == nil ? timeline.islandCursor(for: row, at: now) : nil,
+                      desktopProgress: progress)
     if force { controller.invalidatePlaybackState() }
     guard force || lastImage != image || layer.status == .failed else { return }
     if force || layer.status == .failed { layer.flush() }
@@ -364,6 +423,38 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     Self.drawDesktop(desktopText(row, cursor: cursor), background: desktopStyle.background, in: rect)
   }
 
+  func drawDesktopSweep(_ line: String, progress: Double, in rect: CGRect) {
+    let text = LukLyricsActivity.ContentState.islandText(line)
+    guard !text.isEmpty, let context = UIGraphicsGetCurrentContext() else {
+      drawDesktopRow(LukLyricsDisplay(line: line, detail: "", highlightedLength: nil), cursor: 0, in: rect)
+      return
+    }
+    let label = NSMutableAttributedString(string: text, attributes: [
+      .font: desktopStyle.font, .foregroundColor: desktopStyle.remaining,
+    ])
+    // 用整句排版所得的字形位置裁剪高亮层，保留英文比例字宽及组合字符。
+    let layout = CTLineCreateWithAttributedString(label as CFAttributedString)
+    let completed = min(text.count, max(0, Int(progress)))
+    let index = text.index(text.startIndex, offsetBy: completed)
+    let next = index == text.endIndex ? index : text.index(after: index)
+    let left = CTLineGetOffsetForStringIndex(layout, index.utf16Offset(in: text), nil)
+    let right = CTLineGetOffsetForStringIndex(layout, next.utf16Offset(in: text), nil)
+    let edge = left + (right - left) * CGFloat(progress - Double(completed))
+    let viewport = rect.insetBy(dx: Self.desktopPadding, dy: 0)
+    let size = label.size()
+    let shift = min(max(0, size.width - viewport.width), max(0, edge - viewport.width / 2))
+    let origin = CGPoint(x: viewport.minX - shift, y: rect.midY - size.height / 2)
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.setFillColor(desktopStyle.background.cgColor)
+    context.fill(rect)
+    context.clip(to: viewport)
+    label.draw(at: origin)
+    context.clip(to: CGRect(x: origin.x, y: rect.minY, width: edge, height: rect.height))
+    label.addAttribute(.foregroundColor, value: desktopStyle.current, range: NSRange(location: 0, length: label.length))
+    label.draw(at: origin)
+  }
+
   static func drawDesktop(_ line: String, in rect: CGRect) {
     let text = NSAttributedString(string: line, attributes: [
       .font: defaultDesktop.font, .foregroundColor: defaultDesktop.current,
@@ -401,7 +492,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     let rect = CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h))
     context.translateBy(x: 0, y: CGFloat(h)); context.scaleBy(x: 1, y: -1)
     UIGraphicsPushContext(context)
-    if let cursor = frame.desktopCursor {
+    if let progress = frame.desktopProgress {
+      drawDesktopSweep(frame.row.line, progress: progress, in: rect)
+    } else if let cursor = frame.desktopCursor {
       drawDesktopRow(frame.row, cursor: cursor, in: rect)
     } else {
       drawPreview(frame, in: rect, context: context)
@@ -454,7 +547,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
 
   func pictureInPictureControllerWillStartPictureInPicture(_ picture: AVPictureInPictureController) {
-    guard controller === picture, desktopLyrics else { return }
+    guard controller === picture, desktopLyrics, !stopping else { return }
     if inlineDesktop {
       starting = true
       watchStart(picture)
@@ -470,7 +563,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     // 取消启动后即使系统仍回报成功，也不能触发灵动岛切换。
     active = !desktopLyrics || !stopping
     if stopping || restoringInline {
-      stopping = true
+      watchStop(picture)
       picture.stopPictureInPicture()
     } else if desktopLyrics {
       if !inlineDesktop { observation = nil }
@@ -480,22 +573,11 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
   func pictureInPictureControllerWillStopPictureInPicture(_ picture: AVPictureInPictureController) {
     guard controller === picture, desktopLyrics else { return }
-    stopping = true
-    pendingPause?.cancel()
-    changed?(nil)
+    watchStop(picture)
   }
   func pictureInPictureControllerDidStopPictureInPicture(_ picture: AVPictureInPictureController) {
-    guard controller === picture else { return }
-    if restoringInline && !closeRequested {
-      restoringInline = false
-      active = false; stopping = false; starting = false
-      canvas.superview?.bringSubviewToFront(canvas)
-      refresh(force: true)
-      watchStart(picture)
-      changed?(nil)
-      return
-    }
-    releasePreview()
+    guard controller === picture, stopping || (active && !picture.isPictureInPictureActive) else { return }
+    finishStop(picture, stillActive: false, retried: false)
   }
   func pictureInPictureController(_ picture: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
     guard controller === picture else { return }
@@ -510,6 +592,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     guard controller === picture else { completion(false); return }
     if inlineDesktop {
       restoringInline = !closeRequested
+      watchStop(picture)
       completion(true)
       return
     }

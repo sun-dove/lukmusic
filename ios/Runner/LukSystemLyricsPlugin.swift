@@ -66,6 +66,35 @@ struct LukLyricsPublication {
   }
 }
 
+// 一个可见场景只交接一次。过期后等真正的屏幕切换，迟到的回调只处理原任务。
+struct LukLyricsHandoff {
+  enum Surface { case island, lockScreen }
+  static let duration: TimeInterval = 24
+  private var surface: Surface?
+  private var generation = 0
+  private var active = false
+
+  mutating func begin(_ next: Surface) -> Int? {
+    guard surface != next, surface != .lockScreen else { return nil }
+    surface = next
+    guard !active else { return nil }
+    generation += 1
+    active = true
+    return generation
+  }
+
+  mutating func finish(expired: Int? = nil) -> Bool {
+    if let expired {
+      guard generation == expired else { return false }
+    } else {
+      surface = nil
+    }
+    guard active else { return false }
+    active = false
+    return true
+  }
+}
+
 final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private let picture = LukLyricsPicture()
@@ -85,6 +114,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_PERSONAL_LYRICS
   private var screenToken: Int32?
   private var blankToken: Int32?
+  private var handoff = LukLyricsHandoff()
+  private var handoffTask: UIBackgroundTaskIdentifier = .invalid
 #endif
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
@@ -111,8 +142,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.didEnterBackgroundNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteredBackground(_:)),
       name: UIScene.didEnterBackgroundNotification, object: nil)
-    NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteringForeground(_:)),
-      name: UIScene.willEnterForegroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated(_:)),
+      name: UIScene.didActivateNotification, object: nil)
+#if LUK_PERSONAL_LYRICS
+    NotificationCenter.default.addObserver(self, selector: #selector(leavingPlayer(_:)),
+      name: UIApplication.willResignActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(playerActive(_:)),
+      name: UIApplication.didBecomeActiveNotification, object: nil)
+#endif
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -132,6 +169,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
 #if LUK_PERSONAL_LYRICS
   deinit {
+    let task = handoffTask
+    if task != .invalid { DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) } }
     if let screenToken { notify_cancel(screenToken) }
     if let blankToken { notify_cancel(blankToken) }
   }
@@ -152,12 +191,50 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
 #if LUK_PERSONAL_LYRICS
+  @objc private func leavingPlayer(_ notification: Notification) {
+    // 画中画可见时由系统维持前台，等通知中心实际遮住横条时再交接。
+    guard !picture.desktopLyrics, screenFlag(blankToken) != true else { return }
+    beginHandoff(.island)
+  }
+
+  @objc private func playerActive(_ notification: Notification) {
+    if screenFlag(screenToken) != true { finishHandoff() }
+  }
+
+  private func beginHandoff(_ surface: LukLyricsHandoff.Surface) {
+    guard ready, keepLyricsOnLock, activity != nil, !timeline.key.isEmpty, timeline.speed > 0,
+          let ticket = handoff.begin(surface) else { return }
+    handoffTask = UIApplication.shared.beginBackgroundTask(withName: "LukMusic.LyricsHandoff") { [weak self] in
+      self?.finishHandoff(expired: ticket)
+    }
+    guard handoffTask != .invalid else { finishHandoff(expired: ticket); return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + LukLyricsHandoff.duration) { [weak self] in
+      self?.finishHandoff(expired: ticket)
+    }
+  }
+
+  private func finishHandoff(expired: Int? = nil) {
+    guard handoff.finish(expired: expired), handoffTask != .invalid else { return }
+    let task = handoffTask
+    handoffTask = .invalid
+    UIApplication.shared.endBackgroundTask(task)
+  }
+
   private func observeScreen(_ name: String) -> Int32? {
     var token: Int32 = 0
     let status = notify_register_dispatch(name, &token, .main) { [weak self] _ in
       guard let self else { return }
       if self.keepLyricsOnLock {
-        if self.screenFlag(self.blankToken) != true { self.refreshVisibleLyrics() }
+        if self.screenFlag(self.blankToken) == true {
+          self.finishHandoff()
+          return
+        }
+        if self.screenFlag(self.screenToken) == true {
+          self.beginHandoff(.lockScreen)
+        } else {
+          self.finishHandoff()
+        }
+        self.refreshVisibleLyrics()
       } else if self.screenLocked {
         self.retireForLock()
       } else if self.waitingForUnlock && UIApplication.shared.isProtectedDataAvailable {
@@ -219,6 +296,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
 #if LUK_PERSONAL_LYRICS
       inlineDesktop = args["inlineDesktopLyrics"] as? Bool == true
+      if !keepLyricsOnLock || timeline.key.isEmpty { finishHandoff() }
       if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
       if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }
 #endif
@@ -245,8 +323,18 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       result(state)
     case "sync":
       let previousKey = timeline.key
+#if LUK_PERSONAL_LYRICS
+      let hadPlayback = timeline.speed > 0
+#endif
       guard args["owner"] as? String == authority,
             timeline.update(args, now: ProcessInfo.processInfo.systemUptime) else { result(false); return }
+#if LUK_PERSONAL_LYRICS
+      if !timeline.playing {
+        finishHandoff()
+      } else if !hadPlayback && timeline.speed > 0 && screenFlag(screenToken) == true && screenFlag(blankToken) != true {
+        beginHandoff(.lockScreen)
+      }
+#endif
       cardLyrics = args["cardLyrics"] as? Bool ?? (previousKey == timeline.key && cardLyrics)
       if args["showTransport"] as? Bool == true && !timeline.key.isEmpty {
         playback = LukLyricsActivity.Playback(playing: timeline.playing, position: timeline.position,
@@ -385,7 +473,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     refreshVisibleLyrics()
   }
 
-  @objc private func sceneEnteringForeground(_ notification: Notification) {
+  @objc private func sceneActivated(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
     picture.returnToInline(in: scene)
   }
@@ -440,6 +528,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func detachActivity() {
+#if LUK_PERSONAL_LYRICS
+    finishHandoff()
+#endif
     activity = nil
     pendingRefresh?.cancel(); pendingRefresh = nil
     observation?.cancel(); observation = nil
