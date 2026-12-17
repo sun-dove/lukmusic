@@ -350,11 +350,12 @@ struct LukLyricsSchedule: Codable, Hashable {
     encoder.outputFormat = .binary
     guard let raw = try? encoder.encode(self) else { return nil }
     var compressed = Data(count: raw.count + max(1024, raw.count / 16))
+    let compressedCapacity = compressed.count
     let compressedCount = raw.withUnsafeBytes { source in
       compressed.withUnsafeMutableBytes { destination in
         guard let sourceAddress = source.bindMemory(to: UInt8.self).baseAddress,
               let destinationAddress = destination.bindMemory(to: UInt8.self).baseAddress else { return 0 }
-        return compression_encode_buffer(destinationAddress, compressed.count, sourceAddress, raw.count,
+        return compression_encode_buffer(destinationAddress, compressedCapacity, sourceAddress, raw.count,
                                          nil, COMPRESSION_LZFSE)
       }
     }
