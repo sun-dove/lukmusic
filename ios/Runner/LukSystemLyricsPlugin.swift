@@ -359,7 +359,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         playback = nil
       }
       if keepLyricsOnLock && Self.activityLyricsScheduleNeedsReanchor(args, timeline: timeline,
-          previousKey: previousKey, previousTitle: previousTitle, previousArtist: previousArtist,
+          previousKey: previousKey, previousScheduleKey: activityLyricsScheduleKey,
+          previousTitle: previousTitle, previousArtist: previousArtist,
           previousDuration: previousDuration, previousSpeed: previousSpeed,
           previousMeasured: previousMeasured, schedule: activityLyricsSchedule, at: syncDate) {
         updateActivityLyricsSchedule(at: syncDate, uptime: syncUptime)
@@ -636,6 +637,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private static func activityLyricsScheduleNeedsReanchor(
     _ args: [String: Any], timeline: LukLyricsTimeline, previousKey: String,
+    previousScheduleKey: String?,
     previousTitle: String, previousArtist: String, previousDuration: Double,
     previousSpeed: Double, previousMeasured: Bool, schedule: LukLyricsSchedule?, at date: Date
   ) -> Bool {
@@ -645,7 +647,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         previousSpeed != timeline.speed || previousMeasured != timeline.measuredLyrics ||
         args["discontinuity"] as? Bool == true || args["forcePublish"] as? Bool == true ||
         args["lines"] != nil { return true }
-    guard activityLyricsScheduleKey != timeline.key else {
+    guard previousScheduleKey != timeline.key else {
       guard let schedule else { return false }
       return abs(schedule.mediaPosition(at: date) - timeline.position) > 0.75
     }
