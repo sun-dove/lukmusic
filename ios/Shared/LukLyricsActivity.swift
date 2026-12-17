@@ -307,12 +307,22 @@ struct LukLyricsSchedule: Codable, Hashable {
                            truncated: true)
     }
 
-    guard speed > 0, let columns, lineIndex >= 0 else {
+    guard speed > 0, lineIndex >= 0 else {
       return DisplayCursor(lineIndex: lineIndex, offset: 0, lowerBoundary: nil, truncated: false)
     }
 
-    let offset = scrollOffset(for: lineIndex, columns: columns, at: effectiveDate)
-    let lowerBoundary = offset > 0 ? scrollBoundary(for: lineIndex, offset: offset, columns: columns) : nil
+    let offset: Int
+    if let columns {
+      offset = scrollOffset(for: lineIndex, columns: columns, at: effectiveDate)
+    } else {
+      offset = 0
+    }
+    let lowerBoundary: Date?
+    if offset > 0, let columns {
+      lowerBoundary = scrollBoundary(for: lineIndex, offset: offset, columns: columns)
+    } else {
+      lowerBoundary = nil
+    }
     let lineBoundary = lineIndex > anchorIndex ? wallDate(forLyricTime: lines[lineIndex].time) : nil
     let visibleBoundary = [lineBoundary, lowerBoundary].compactMap { $0 }.max()
     return DisplayCursor(lineIndex: lineIndex, offset: offset,
@@ -487,10 +497,12 @@ struct LukIslandPage: View {
       if #available(iOS 18.0, *), let schedule {
         Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule,
                                                            columns: sizeClass.scheduledColumns))
+          .font(Font(font)).lineLimit(1).fixedSize()
           .contentTransition(.interpolate)
           .frame(width: viewport, height: 13, alignment: .center)
       } else {
         Text(verbatim: text)
+          .font(Font(font)).lineLimit(1).fixedSize()
           .contentTransition(.identity)
           .offset(x: -distance * CGFloat(fraction))
           .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
@@ -505,7 +517,6 @@ struct LukIslandPage: View {
           ], startPoint: .leading, endPoint: .trailing))
       }
     }
-      .font(Font(font)).lineLimit(1).fixedSize()
       .clipped()
       .frame(width: width, height: height)
       .clipShape(Capsule().inset(by: 0.7))
