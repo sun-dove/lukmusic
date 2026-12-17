@@ -119,6 +119,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
   private var cardLyrics = false
   private var playback: LukLyricsActivity.Playback?
+  private var activityLyricsSchedule: LukLyricsSchedule?
+  private var activityLyricsScheduleData: Data?
+  private var activityLyricsScheduleKey: String?
   private var snapshot: LukWidgetSnapshot?
   private var timer: Timer?
   private var message: String?
@@ -306,6 +309,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         waitingForUnlock = false
       }
       ready = true
+      if !keepLyricsOnLock {
+        activityLyricsSchedule = nil
+        activityLyricsScheduleData = nil
+        activityLyricsScheduleKey = nil
+      }
       Task { @MainActor [weak self] in
         LukWidgetPlayback.currentTrackID = { [weak self] in self?.playback?.trackID }
         LukWidgetPlayback.command = { [weak self] action in
@@ -323,11 +331,18 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       result(state)
     case "sync":
       let previousKey = timeline.key
+      let previousTitle = timeline.title
+      let previousArtist = timeline.artist
+      let previousDuration = timeline.duration
+      let previousSpeed = timeline.speed
+      let previousMeasured = timeline.measuredLyrics
+      let syncUptime = ProcessInfo.processInfo.systemUptime
+      let syncDate = Date()
 #if LUK_PERSONAL_LYRICS
       let hadPlayback = timeline.speed > 0
 #endif
       guard args["owner"] as? String == authority,
-            timeline.update(args, now: ProcessInfo.processInfo.systemUptime) else { result(false); return }
+            timeline.update(args, now: syncUptime) else { result(false); return }
 #if LUK_PERSONAL_LYRICS
       if !timeline.playing {
         finishHandoff()
@@ -343,6 +358,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       } else {
         playback = nil
       }
+      if keepLyricsOnLock && Self.activityLyricsScheduleNeedsReanchor(args, timeline: timeline,
+          previousKey: previousKey, previousTitle: previousTitle, previousArtist: previousArtist,
+          previousDuration: previousDuration, previousSpeed: previousSpeed,
+          previousMeasured: previousMeasured, schedule: activityLyricsSchedule, at: syncDate) {
+        updateActivityLyricsSchedule(at: syncDate, uptime: syncUptime)
+      }
       let home = LukWidgetSnapshot(title: timeline.title, artist: timeline.artist, playing: timeline.playing)
       if snapshot != home {
         snapshot = home
@@ -354,6 +375,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         }
       }
       if timeline.key.isEmpty {
+        activityLyricsSchedule = nil
+        activityLyricsScheduleData = nil
+        activityLyricsScheduleKey = nil
         if picture.prepared { picture.stop() }
         resumeAfterUnlock = false
         endActivity()
@@ -578,6 +602,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func currentContent(at timestamp: Date) -> ActivityContent<LukLyricsActivity.ContentState> {
+    currentContent(at: timestamp, includeSchedule: true)
+  }
+
+  private func currentContent(at timestamp: Date, includeSchedule: Bool) -> ActivityContent<LukLyricsActivity.ContentState> {
     let now = ProcessInfo.processInfo.systemUptime
     let row = timeline.activityDisplay(at: now)
     let deadline = timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) }
@@ -597,12 +625,48 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     // 兼容旧组件的两个字段与动画段一起变化，避免每个字都触发实时活动重绘。
     let cursor = motion.map { Int($0.fraction * Double(max(0, line.count - 1))) }
     let step = LukLyricsActivity.ContentState.islandStep
-    let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
-      line: line, detail: visible(row.detail), playing: timeline.speed > 0,
+    var state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
+      line: line, detail: visible(row.detail), playing: timeline.playing,
       cardLyrics: cardLyrics, playback: playback,
       islandStart: cursor.map { $0 / step * step } ?? timeline.islandStart(for: row, at: now),
       islandCursor: cursor ?? timeline.islandCursor(for: row, at: now), islandMotion: motion)
+    state.lyricSchedule = includeSchedule && keepLyricsOnLock ? activityLyricsScheduleData : nil
     return ActivityContent(state: state, staleDate: deadline)
+  }
+
+  private static func activityLyricsScheduleNeedsReanchor(
+    _ args: [String: Any], timeline: LukLyricsTimeline, previousKey: String,
+    previousTitle: String, previousArtist: String, previousDuration: Double,
+    previousSpeed: Double, previousMeasured: Bool, schedule: LukLyricsSchedule?, at date: Date
+  ) -> Bool {
+    guard !timeline.key.isEmpty else { return false }
+    if previousKey != timeline.key || previousTitle != timeline.title ||
+        previousArtist != timeline.artist || previousDuration != timeline.duration ||
+        previousSpeed != timeline.speed || previousMeasured != timeline.measuredLyrics ||
+        args["discontinuity"] as? Bool == true || args["forcePublish"] as? Bool == true ||
+        args["lines"] != nil { return true }
+    guard activityLyricsScheduleKey != timeline.key else {
+      guard let schedule else { return false }
+      return abs(schedule.mediaPosition(at: date) - timeline.position) > 0.75
+    }
+    return true
+  }
+
+  private func updateActivityLyricsSchedule(at date: Date, uptime: Double) {
+    activityLyricsScheduleKey = timeline.key
+    guard let schedule = timeline.activitySchedule(at: uptime, date: date) else {
+      activityLyricsSchedule = nil
+      activityLyricsScheduleData = nil
+      return
+    }
+    let state = currentContent(at: date, includeSchedule: false).state
+    guard let data = schedule.compressedData(for: state) else {
+      activityLyricsSchedule = nil
+      activityLyricsScheduleData = nil
+      return
+    }
+    activityLyricsSchedule = schedule
+    activityLyricsScheduleData = data
   }
 
   private func publish(force: Bool = false) {

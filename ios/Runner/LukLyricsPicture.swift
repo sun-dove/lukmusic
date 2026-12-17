@@ -360,11 +360,11 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       }
       let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
       if luminance < 0.18 {
-        current = .white
-        remaining = UIColor(white: luminance < 0.12 ? 0.72 : 0.86, alpha: 1)
+        current = UIColor(red: 1, green: 0.88, blue: 0.38, alpha: 1)
+        remaining = UIColor(red: 0.87, green: 0.93, blue: 1, alpha: 1)
       } else {
         current = .black
-        remaining = UIColor(white: luminance < 0.52 ? 0.15 : 0.38, alpha: 1)
+        remaining = UIColor(red: 0.12, green: 0.19, blue: 0.26, alpha: 1)
       }
     }
   }

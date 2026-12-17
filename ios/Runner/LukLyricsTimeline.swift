@@ -287,3 +287,16 @@ extension LukLyricsTimeline {
     return Double(count) * min(1, (time - line.time) / (end - line.time))
   }
 }
+
+extension LukLyricsTimeline {
+  func activitySchedule(at uptime: Double, date: Date) -> LukLyricsSchedule? {
+    guard !lines.isEmpty else { return nil }
+    let time = lyricTime(position)
+    let firstIncluded = max(0, firstIndex(after: time) - 1)
+    let sampleDate = date.addingTimeInterval(observedAt - uptime)
+    return LukLyricsSchedule(anchorDate: sampleDate, anchorPosition: position,
+      speed: speed, offset: offset, duration: duration, initialLine: activityDisplay(at: uptime).line,
+      title: title, artist: artist,
+      lines: lines.dropFirst(firstIncluded).map { .init(time: $0.time, text: $0.text) })
+  }
+}

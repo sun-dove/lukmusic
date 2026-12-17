@@ -65,10 +65,23 @@ private struct LukPlayerWidget: Widget {
   }
 }
 
+@ViewBuilder
+private func activityLyricsText(_ state: LukLyricsActivity.ContentState, columns: Int? = nil) -> some View {
+  if let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
+    Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule, columns: columns))
+  } else {
+    Text(verbatim: state.lyricLabel)
+  }
+}
+
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      Label(context.state.lyricLabel, systemImage: "waveform")
+      Label {
+        activityLyricsText(context.state)
+      } icon: {
+        Image(systemName: "waveform")
+      }
         .font(.subheadline).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal).padding(.vertical, 10)
@@ -76,8 +89,10 @@ private struct LukLockLyrics: Widget {
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
-          Text(verbatim: context.state.lyricLabel)
-            .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
+          if context.state.showsIslandLyrics {
+            activityLyricsText(context.state)
+              .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
+          }
         }
       } compactLeading: {
         IslandLyrics(state: context.state, sizeClass: .compact)
@@ -98,15 +113,17 @@ private struct IslandLyrics: View {
   let sizeClass: LukIslandPage.SizeClass
 
   var body: some View {
+    if state.showsIslandLyrics {
 #if compiler(>=6.4)
-    if #available(iOS 27.0, *) {
-      WidthAwareIslandLyrics(state: state, sizeClass: sizeClass)
-    } else {
-      LukIslandPage(state: state, sizeClass: sizeClass)
-    }
+      if #available(iOS 27.0, *) {
+        WidthAwareIslandLyrics(state: state, sizeClass: sizeClass)
+      } else {
+        LukIslandPage(state: state, sizeClass: sizeClass)
+      }
 #else
-    LukIslandPage(state: state, sizeClass: sizeClass)
+      LukIslandPage(state: state, sizeClass: sizeClass)
 #endif
+    }
   }
 }
 
