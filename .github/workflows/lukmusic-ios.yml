@@ -244,11 +244,14 @@ jobs:
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         id: native
-        if: ${{ !inputs.lyrics-diagnostics-only }}
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           selected_tests=()
-          if [ "${{ inputs.product-only }}" = "true" ]; then
+          result_bundle="$RUNNER_TEMP/LukMusic-Sandbox.xcresult"
+          if [ "${{ inputs.lyrics-diagnostics-only }}" = "true" ]; then
+            selected_tests=("-only-testing:RunnerTests/LukSystemLyricsTests" "-only-testing:RunnerTests/LukShareFolderTests")
+            result_bundle="$RUNNER_TEMP/LukMusic-System.xcresult"
+          elif [ "${{ inputs.product-only }}" = "true" ]; then
             python3 - <<'PY'
           import re
           from pathlib import Path
@@ -289,21 +292,16 @@ jobs:
             done
           fi
           set -o pipefail
-          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$result_bundle" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
           if [ "${{ inputs.product-only }}" != "true" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ] && [ "${{ inputs.pcm-silence-only }}" != "true" ]; then
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
 
       - name: 验证 iPhone 系统歌词时间轴、分享接收与授权文件夹
         id: system_lyrics
-        if: ${{ inputs.product-only && inputs.offline-sources }}
+        if: ${{ inputs.product-only && inputs.offline-sources && !inputs.lyrics-diagnostics-only }}
         run: |
-          if [ "${{ inputs.lyrics-diagnostics-only }}" = "true" ]; then
-            flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
-            xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
-          else
-            xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
-          fi
+          xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-System.xcresult" --format json > "$RUNNER_TEMP/LukMusic-System.json"
           python3 - <<'PY'
           import json, os, re
@@ -316,8 +314,29 @@ jobs:
           PY
           echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
 
+      - name: 核对定向系统歌词 XCTest 结果
+        id: system_lyrics_diagnostics
+        if: ${{ always() && inputs.product-only && inputs.offline-sources && inputs.lyrics-diagnostics-only }}
+        run: |
+          result="$RUNNER_TEMP/LukMusic-System.xcresult"
+          if [ ! -d "$result" ]; then
+            echo "系统歌词 XCTest 未生成 xcresult。" >&2
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" --format json > "$RUNNER_TEMP/LukMusic-System.json"
+          xcrun xcresulttool get test-results tests --path "$result" --format json > "$RUNNER_TEMP/LukMusic-System-tests.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          tests = sum(len(re.findall(r'\bfunc test\w+\s*\(', (Path('ios/RunnerTests') / name).read_text())) for name in
+                      ['LukSystemLyricsTests.swift', 'LukShareFolderTests.swift'])
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-System.json').read_text())
+          if tests < 3 or result['totalTestCount'] != tests or result['passedTests'] != tests or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('定向系统歌词 XCTest 仍有失败或缺失')
+          PY
+
       - name: 导出系统歌词 XCTest 失败详情
-        if: ${{ always() && inputs.product-only && inputs.offline-sources && steps.system_lyrics.outcome == 'failure' }}
+        if: ${{ always() && inputs.product-only && inputs.offline-sources && (steps.system_lyrics.outcome == 'failure' || steps.system_lyrics_diagnostics.outcome == 'failure') }}
         run: |
           result="$RUNNER_TEMP/LukMusic-System.xcresult"
           if [ -d "$result" ]; then
