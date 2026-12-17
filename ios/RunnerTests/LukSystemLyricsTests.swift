@@ -914,8 +914,10 @@ final class LukSystemLyricsTests: XCTestCase {
         .format(anchor.addingTimeInterval(1)), "BCD")
     }
 
-    var paused = schedule
-    paused.speed = 0
+    let paused = LukLyricsSchedule(anchorDate: schedule.anchorDate, anchorPosition: schedule.anchorPosition,
+      speed: 0, offset: schedule.offset, duration: schedule.duration, initialLine: schedule.initialLine,
+      title: schedule.title, artist: schedule.artist, lines: schedule.lines,
+      truncatedAt: schedule.truncatedAt)
     XCTAssertEqual(paused.line(at: anchor.addingTimeInterval(60)), "ABCDEFGHIJ")
     XCTAssertNil(paused.nextUpdate(after: anchor, columns: nil))
   }
