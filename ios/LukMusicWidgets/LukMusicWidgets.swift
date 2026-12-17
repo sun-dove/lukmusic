@@ -67,7 +67,7 @@ private struct LukPlayerWidget: Widget {
 
 @ViewBuilder
 private func activityLyricsText(_ state: LukLyricsActivity.ContentState, columns: Int? = nil) -> some View {
-  if let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
+  if #available(iOS 18.0, *), let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
     Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule, columns: columns))
   } else {
     Text(verbatim: state.lyricLabel)

@@ -367,6 +367,7 @@ struct LukLyricsSchedule: Codable, Hashable {
   }
 }
 
+@available(iOS 18.0, *)
 struct LukLyricsTimeFormatStyle: DiscreteFormatStyle {
   typealias FormatInput = Date
   typealias FormatOutput = String
@@ -423,7 +424,7 @@ struct LukIslandPage: View {
       ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
     let fade = min(0.14, 4 / viewport)
     Group {
-      if let schedule {
+      if #available(iOS 18.0, *), let schedule {
         Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule,
                                                            columns: sizeClass.scheduledColumns))
           .contentTransition(.interpolate)

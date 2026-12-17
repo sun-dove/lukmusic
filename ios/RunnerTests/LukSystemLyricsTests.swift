@@ -909,8 +909,10 @@ final class LukSystemLyricsTests: XCTestCase {
     let secondScroll = try XCTUnwrap(schedule.nextUpdate(after: firstScroll, columns: 3))
     XCTAssertGreaterThan(secondScroll, firstScroll)
     XCTAssertEqual(secondScroll.timeIntervalSince(anchor), 12.0 / 7.0, accuracy: 0.000001)
-    XCTAssertEqual(LukLyricsTimeFormatStyle(schedule: schedule, columns: 3)
-      .format(anchor.addingTimeInterval(1)), "BCD")
+    if #available(iOS 18.0, *) {
+      XCTAssertEqual(LukLyricsTimeFormatStyle(schedule: schedule, columns: 3)
+        .format(anchor.addingTimeInterval(1)), "BCD")
+    }
 
     var paused = schedule
     paused.speed = 0
