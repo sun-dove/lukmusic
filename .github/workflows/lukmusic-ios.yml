@@ -44,6 +44,10 @@ on:
         description: 执行全部验收和联网报告后停止，不生成安装包
         type: boolean
         default: false
+      lyrics-diagnostics-only:
+        description: 只运行离线系统歌词验收并保留 XCTest 失败详情
+        type: boolean
+        default: false
   push:
     branches: [codex/ios-personal]
     paths:
@@ -96,6 +100,10 @@ jobs:
           fi
           if [ "${{ inputs.offline-sources }}" = "true" ] && [ "${{ inputs.product-only }}" != "true" ]; then
             echo "离线音源基包须显式选择产品定向模式。" >&2
+            exit 1
+          fi
+          if [ "${{ inputs.lyrics-diagnostics-only }}" = "true" ] && { [ "${{ github.event_name }}" != workflow_dispatch ] || [ "${{ inputs.product-only }}" != true ] || [ "${{ inputs.offline-sources }}" != true ] || [ "${{ inputs.skip-package }}" != true ]; }; then
+            echo "歌词诊断模式必须使用显式离线产品验收，并跳过发行报告与打包。" >&2
             exit 1
           fi
           if [ "${{ inputs.product-only }}" = "true" ]; then
@@ -378,7 +386,7 @@ jobs:
           fi
 
       - name: 执行完整 Dart 音源运行时门
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.lyrics-diagnostics-only && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file="$IOS_BUILD_DEFINES" --build-timeout 1800
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
