@@ -208,14 +208,12 @@ jobs:
 
       - name: 恢复全部 PCM 验收素材缓存
         id: pcm-fixtures-cache
-        if: ${{ !inputs.lyrics-diagnostics-only }}
         uses: actions/cache/restore@v4
         with:
           path: build/ios/lukmusic-pcm-fixtures
           key: lukmusic-pcm-fixtures-ffmpeg-epoch1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare_ios_audio.py') }}
 
       - name: 准备并核验全部 PCM 验收素材
-        if: ${{ !inputs.lyrics-diagnostics-only }}
         run: |
           if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
             echo "PCM 素材缺失或校验未通过，重新生成全部格式与生命周期素材。"
@@ -225,7 +223,7 @@ jobs:
           python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
 
       - name: 保存已核验的 PCM 验收素材缓存
-        if: ${{ !inputs.lyrics-diagnostics-only && steps.pcm-fixtures-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.pcm-fixtures-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: build/ios/lukmusic-pcm-fixtures
