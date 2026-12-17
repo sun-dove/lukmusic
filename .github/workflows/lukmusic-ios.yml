@@ -208,12 +208,14 @@ jobs:
 
       - name: 恢复全部 PCM 验收素材缓存
         id: pcm-fixtures-cache
+        if: ${{ !inputs.lyrics-diagnostics-only }}
         uses: actions/cache/restore@v4
         with:
           path: build/ios/lukmusic-pcm-fixtures
           key: lukmusic-pcm-fixtures-ffmpeg-epoch1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare_ios_audio.py') }}
 
       - name: 准备并核验全部 PCM 验收素材
+        if: ${{ !inputs.lyrics-diagnostics-only }}
         run: |
           if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
             echo "PCM 素材缺失或校验未通过，重新生成全部格式与生命周期素材。"
@@ -223,25 +225,26 @@ jobs:
           python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
 
       - name: 保存已核验的 PCM 验收素材缓存
-        if: ${{ steps.pcm-fixtures-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !inputs.lyrics-diagnostics-only && steps.pcm-fixtures-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: build/ios/lukmusic-pcm-fixtures
           key: ${{ steps.pcm-fixtures-cache.outputs.cache-primary-key }}
 
       - name: 准备独立编解码对照素材
-        if: ${{ inputs.pcm-codec-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-silence-only) }}
+        if: ${{ !inputs.lyrics-diagnostics-only && (inputs.pcm-codec-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-silence-only)) }}
         run: |
           if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
           python3 scripts/prepare_ios_codec_probes.py
 
       - name: 准备独立合法静音素材
-        if: ${{ inputs.pcm-silence-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only) }}
+        if: ${{ !inputs.lyrics-diagnostics-only && (inputs.pcm-silence-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only)) }}
         run: |
           python3 scripts/prepare_ios_silence_probe.py
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         id: native
+        if: ${{ !inputs.lyrics-diagnostics-only }}
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           selected_tests=()
@@ -295,7 +298,12 @@ jobs:
         id: system_lyrics
         if: ${{ inputs.product-only && inputs.offline-sources }}
         run: |
-          xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          if [ "${{ inputs.lyrics-diagnostics-only }}" = "true" ]; then
+            flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+            xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          else
+            xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          fi
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-System.xcresult" --format json > "$RUNNER_TEMP/LukMusic-System.json"
           python3 - <<'PY'
           import json, os, re
@@ -324,7 +332,7 @@ jobs:
           fi
 
       - name: 提取原生场景结果
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.lyrics-diagnostics-only }}
         run: |
           if [ -d "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" ]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
