@@ -425,6 +425,23 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNotNil(updates.request(line, staleDate: nil, reported: line, reportedDate: later, now: now))
   }
 
+  func testPullDownDoesNotHoldNewMotionForFiveSeconds() throws {
+    var updates = LukLyricsPublication()
+    let time = Date(timeIntervalSince1970: 100)
+    let first = LukLyricsActivity.ContentState(title: "同曲", artist: "", line: "等一首歌的时间", detail: "", playing: true,
+      islandMotion: .init(fraction: 0, duration: 0, lineIndex: 3))
+    let old = try XCTUnwrap(updates.request(first, staleDate: nil, reported: first, reportedDate: nil, now: time, force: true))
+    var next = first
+    next.islandMotion = .init(fraction: 0.5, duration: 0.75, startFraction: 0.25, lineIndex: 3)
+    XCTAssertNil(updates.request(next, staleDate: nil, reported: first, reportedDate: nil, now: time.addingTimeInterval(0.5)))
+    XCTAssertNil(updates.request(first, staleDate: nil, reported: first, reportedDate: nil, now: time.addingTimeInterval(1)))
+    let ticket = try XCTUnwrap(updates.request(next, staleDate: nil, reported: first, reportedDate: nil,
+                                             now: time.addingTimeInterval(1)))
+    updates.finish(ticket)
+    updates.finish(old)
+    XCTAssertEqual(updates.committed, next)
+  }
+
   func testRepeatedShortLyricsCanReplaceAnUnfinishedUpdate() throws {
     var updates = LukLyricsPublication()
     let time = Date(timeIntervalSince1970: 100)

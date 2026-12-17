@@ -109,6 +109,7 @@ class IosSystemLyrics extends ChangeNotifier {
   bool _connected = false, _closed = false, _listening = false;
   bool pipSupported = false, pipPrepared = false, pipActive = false;
   bool _desktopPicture = false;
+  double _inlineHeight = 0;
   bool lockAllowed = false, lockActive = false, busy = false;
   String pipPhase = 'idle';
   String message = '';
@@ -224,6 +225,9 @@ class IosSystemLyrics extends ChangeNotifier {
     pipSupported = data['pipSupported'] == true;
     pipPrepared = data['pipPrepared'] == true;
     pipActive = data['pipActive'] == true;
+    _inlineHeight = _desktopPicture && pipPrepared && !pipActive
+        ? (data['inlineHeight'] as num?)?.toDouble() ?? 0
+        : 0;
     pipPhase =
         data['pipPhase'] as String? ??
         (pipActive
@@ -732,6 +736,40 @@ class IosSystemLyrics extends ChangeNotifier {
     _listen(false);
     channel.setMethodCallHandler(null);
     super.dispose();
+  }
+}
+
+class IosDesktopLyricsInset extends ConsumerWidget {
+  const IosDesktopLyricsInset({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final height = ref.watch(
+      iosSystemLyricsProvider.select((s) => s._inlineHeight),
+    );
+    final media = MediaQuery.of(context);
+    final visible = height > 0 && media.viewInsets.bottom == 0;
+    final bottom = visible ? media.viewPadding.bottom + height + 16 : 0.0;
+    return ColoredBox(
+      color: visible
+          ? Theme.of(context).scaffoldBackgroundColor
+          : Colors.transparent,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottom),
+        child: MediaQuery(
+          data: visible
+              ? media
+                    .removePadding(removeBottom: true)
+                    .copyWith(
+                      size: Size(media.size.width, media.size.height - bottom),
+                    )
+              : media,
+          child: child,
+        ),
+      ),
+    );
   }
 }
 

@@ -35,7 +35,9 @@ struct LukLyricsPublication {
     let retry = !changed && now >= (retryAfter ?? .distantFuture)
       && (reported != next || deadlineChanged(from: reportedDate))
     guard changed || retry || force else { return nil }
-    pendingUntil = now.addingTimeInterval(5)
+    // 系统可能在下拉时挂起首段回执。一个动画段后允许最新实测位置接替它。
+    let movingLine = next.playing && next.islandMotion?.lineIndex != nil
+    pendingUntil = now.addingTimeInterval(movingLine ? 1 : 5)
     deadline = staleDate
     // update 返回后系统可能仍保留旧句。每次只补发一次，并且只补当前句。
     retryAfter = retry ? nil : now.addingTimeInterval(2)
@@ -197,7 +199,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var state: [String: Any] {
     ["pipSupported": AVPictureInPictureController.isPictureInPictureSupported(),
      "pipPrepared": picture.prepared, "pipActive": picture.active,
-     "desktopLyrics": picture.desktopLyrics,
+     "desktopLyrics": picture.desktopLyrics, "inlineHeight": Double(picture.inlineHeight),
      "pipPossible": picture.possible, "pipPhase": picture.phase, "frames": picture.frames,
      "revision": timeline.revision, "position": timeline.seconds(at: ProcessInfo.processInfo.systemUptime),
      "lockAllowed": ActivityAuthorizationInfo().areActivitiesEnabled,

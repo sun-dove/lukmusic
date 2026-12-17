@@ -162,6 +162,9 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
     ref.watch(historyProvider);
     ref.watch(sleepTimerProvider);
     ref.watch(ikAudioRuntimeProvider);
+    final content = _systemLyrics == null
+        ? widget.child
+        : IosDesktopLyricsInset(child: widget.child);
     return ProviderScope(
       overrides: [ikDesktopProvider.overrideWithValue(_desktop)],
       child: preciseLyrics
@@ -174,11 +177,11 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
               child: _PreciseLyricsRuntime(
                 child: IkLinkRuntime(
                   onNavigate: widget.onNavigate,
-                  child: widget.child,
+                  child: content,
                 ),
               ),
             )
-          : IkLinkRuntime(onNavigate: widget.onNavigate, child: widget.child),
+          : IkLinkRuntime(onNavigate: widget.onNavigate, child: content),
     );
   }
 }

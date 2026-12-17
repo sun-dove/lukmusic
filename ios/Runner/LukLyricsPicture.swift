@@ -28,6 +28,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   var timeline: (() -> LukLyricsTimeline)?
   private(set) var active = false
   private(set) var desktopLyrics = false
+  var inlineHeight: CGFloat { inlineDesktop && !active ? canvas.bounds.height : 0 }
   var prepared: Bool { controller != nil }
   var possible: Bool { controller?.isPictureInPicturePossible == true }
   var phase: String {
@@ -142,7 +143,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     guard inlineDesktop, canvas.window?.windowScene === scene,
           let picture = controller, !stopping else { return }
     if !active {
-      if !starting { watchStart(picture) }
+      if starting { restoringInline = true } else { watchStart(picture) }
       return
     }
     restoringInline = true
@@ -319,6 +320,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     if inlineDesktop { canvas.frame.origin.y = bottom - canvas.frame.height }
     lastImage = nil
     refresh()
+    if inlineDesktop && !active { changed?(nil) }
   }
 
   static func desktopLine(_ line: String, cursor: Int) -> String {
@@ -467,7 +469,8 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     starting = false
     // 取消启动后即使系统仍回报成功，也不能触发灵动岛切换。
     active = !desktopLyrics || !stopping
-    if stopping {
+    if stopping || restoringInline {
+      stopping = true
       picture.stopPictureInPicture()
     } else if desktopLyrics {
       if !inlineDesktop { observation = nil }

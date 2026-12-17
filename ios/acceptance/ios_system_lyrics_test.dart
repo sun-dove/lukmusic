@@ -749,6 +749,75 @@ void main() {
     expect(calls.where((m) => m != 'ready' && m != 'sync'), isEmpty);
   });
 
+  testWidgets('前台横条给底部操作留出空间，弹出与关闭恢复高度', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    await showControls(tester);
+    var taps = 0;
+    for (final size in [const Size(393, 852), const Size(320, 568)]) {
+      tester.view.physicalSize = size;
+      final safe = EdgeInsets.only(bottom: size.width == 393 ? 34 : 0);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: size,
+                padding: safe,
+                viewPadding: safe,
+              ),
+              child: IosDesktopLyricsInset(
+                child: Scaffold(
+                  body: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: TextButton(
+                      onPressed: () => taps++,
+                      child: const Text('更多'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final button = find.byType(TextButton);
+      for (final height in [33.0, 43.0]) {
+        await incoming('state', {
+          ...status,
+          'pipPrepared': true,
+          'desktopLyrics': true,
+          'pipPhase': 'inline',
+          'inlineHeight': height,
+        });
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(button);
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(size.height - safe.bottom - height - 8),
+        );
+        final before = taps;
+        await tester.tap(button);
+        expect(taps, before + 1);
+      }
+      await incoming('state', {
+        ...status,
+        'pipPrepared': true,
+        'desktopLyrics': true,
+        'pipActive': true,
+        'inlineHeight': 0.0,
+      });
+      await tester.pumpAndSettle();
+      expect(tester.getRect(button).bottom, size.height);
+      await incoming('state', Map.of(status));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(button).bottom, size.height);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('前台横条就绪后可等退到桌面或手动弹出，收回时保留歌词开关', (tester) async {
     await showControls(tester, compact: true);
     calls.clear();
