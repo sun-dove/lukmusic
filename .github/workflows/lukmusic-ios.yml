@@ -284,6 +284,7 @@ jobs:
           fi
 
       - name: 验证 iPhone 系统歌词时间轴、分享接收与授权文件夹
+        id: system_lyrics
         if: ${{ inputs.product-only && inputs.offline-sources }}
         run: |
           xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
@@ -298,6 +299,21 @@ jobs:
               raise SystemExit('系统歌词、分享和授权文件夹的 XCTest 结果不完整')
           PY
           echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
+
+      - name: 导出系统歌词 XCTest 失败详情
+        if: ${{ always() && inputs.product-only && inputs.offline-sources && steps.system_lyrics.outcome == 'failure' }}
+        run: |
+          result="$RUNNER_TEMP/LukMusic-System.xcresult"
+          if [ -d "$result" ]; then
+            if ! xcrun xcresulttool get test-results summary --path "$result" --format json > "$RUNNER_TEMP/LukMusic-System.json"; then
+              echo "无法提取系统歌词 XCTest summary。" >&2
+            fi
+            if ! xcrun xcresulttool get test-results tests --path "$result" --format json > "$RUNNER_TEMP/LukMusic-System-tests.json"; then
+              echo "无法提取系统歌词 XCTest 详情。" >&2
+            fi
+          else
+            echo "系统歌词 XCTest 未生成 xcresult。" >&2
+          fi
 
       - name: 提取原生场景结果
         if: ${{ !cancelled() }}
@@ -403,6 +419,8 @@ jobs:
             ${{ runner.temp }}/LukMusic-XCTest-summary.json
             ${{ runner.temp }}/LukMusic-XCTest-tests.json
             ${{ runner.temp }}/LukMusic-System.json
+            ${{ runner.temp }}/LukMusic-System-tests.json
+            ${{ runner.temp }}/LukMusic-System.xcresult
             ${{ runner.temp }}/LukMusic-Runtime.log
             ${{ runner.temp }}/LukMusic-App.log
             ${{ runner.temp }}/LukMusic-Network.log
