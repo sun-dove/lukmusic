@@ -342,7 +342,7 @@ struct LukLyricsSchedule: Codable, Hashable {
   }
 
   private static func islandText(_ value: String) -> String {
-    value.split(whereSeparator: .isWhitespace).joined(separator: " ")
+    value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
   }
 
   private func encode() -> Data? {
