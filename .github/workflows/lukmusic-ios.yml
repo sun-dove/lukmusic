@@ -402,6 +402,7 @@ jobs:
             ${{ runner.temp }}/LukMusic-XCTest.log
             ${{ runner.temp }}/LukMusic-XCTest-summary.json
             ${{ runner.temp }}/LukMusic-XCTest-tests.json
+            ${{ runner.temp }}/LukMusic-System.xcresult
             ${{ runner.temp }}/LukMusic-System.json
             ${{ runner.temp }}/LukMusic-Runtime.log
             ${{ runner.temp }}/LukMusic-App.log
