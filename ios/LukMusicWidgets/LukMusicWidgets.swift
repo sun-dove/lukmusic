@@ -65,10 +65,24 @@ private struct LukPlayerWidget: Widget {
   }
 }
 
+@ViewBuilder
+private func activityLyricsText(_ state: LukLyricsActivity.ContentState) -> some View {
+  if #available(iOS 18.0, *), state.playing, let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
+    Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule, columns: nil))
+      .frame(maxWidth: .infinity, alignment: .leading)
+  } else {
+    Text(verbatim: state.lyricLabel)
+  }
+}
+
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      Label(context.state.lyricLabel, systemImage: "waveform")
+      Label {
+        activityLyricsText(context.state)
+      } icon: {
+        Image(systemName: "waveform")
+      }
         .font(.subheadline).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal).padding(.vertical, 10)
@@ -76,15 +90,15 @@ private struct LukLockLyrics: Widget {
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
-          Text(verbatim: context.state.lyricLabel)
+          activityLyricsText(context.state)
             .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
         }
       } compactLeading: {
-        IslandLyrics(state: context.state, sizeClass: .compact)
+        IslandLyrics(state: context.state, sizeClass: .compact, isStale: context.isStale)
       } compactTrailing: {
         EmptyView()
       } minimal: {
-        IslandLyrics(state: context.state, sizeClass: .minimal)
+        IslandLyrics(state: context.state, sizeClass: .minimal, isStale: context.isStale)
       }.contentMargins(.all, 0, for: .minimal)
         .contentMargins(.horizontal, 3, for: .compactLeading)
         .contentMargins(.horizontal, 0, for: .compactTrailing)
@@ -96,16 +110,17 @@ private struct LukLockLyrics: Widget {
 private struct IslandLyrics: View {
   let state: LukLyricsActivity.ContentState
   let sizeClass: LukIslandPage.SizeClass
+  let isStale: Bool
 
   var body: some View {
 #if compiler(>=6.4)
     if #available(iOS 27.0, *) {
-      WidthAwareIslandLyrics(state: state, sizeClass: sizeClass)
+      WidthAwareIslandLyrics(state: state, sizeClass: sizeClass, isStale: isStale)
     } else {
-      LukIslandPage(state: state, sizeClass: sizeClass)
+      LukIslandPage(state: state, sizeClass: sizeClass, isStale: isStale)
     }
 #else
-    LukIslandPage(state: state, sizeClass: sizeClass)
+    LukIslandPage(state: state, sizeClass: sizeClass, isStale: isStale)
 #endif
   }
 }
@@ -116,9 +131,10 @@ private struct WidthAwareIslandLyrics: View {
   @Environment(\.isDynamicIslandLimitedInWidth) private var limitedInWidth
   let state: LukLyricsActivity.ContentState
   let sizeClass: LukIslandPage.SizeClass
+  let isStale: Bool
 
   var body: some View {
-    LukIslandPage(state: state, sizeClass: limitedInWidth ? .limited : sizeClass)
+    LukIslandPage(state: state, sizeClass: limitedInWidth ? .limited : sizeClass, isStale: isStale)
   }
 }
 #endif

@@ -359,12 +359,20 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
         value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
       }
       let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-      if luminance < 0.18 {
-        current = .white
-        remaining = UIColor(white: luminance < 0.12 ? 0.72 : 0.86, alpha: 1)
+      // 预设深底用金黄和冰蓝。中间亮度收窄色阶，保证两种字与背景均有 4.5:1 对比度。
+      if luminance < 0.145 {
+        current = UIColor(red: 1, green: 0.94, blue: 0.21, alpha: 1)
+        remaining = UIColor(red: 0.8, green: 0.96, blue: 1, alpha: 1)
+      } else if luminance < 0.176 {
+        current = UIColor(red: 1, green: 1, blue: 0.78, alpha: 1)
+        remaining = UIColor(red: 0.93, green: 1, blue: 1, alpha: 1)
+      } else if luminance < 0.183 {
+        current = .black
+        remaining = .white
       } else {
         current = .black
-        remaining = UIColor(white: luminance < 0.52 ? 0.15 : 0.38, alpha: 1)
+        remaining = luminance < 0.26 ? UIColor(red: 0, green: 0, blue: 0.16, alpha: 1)
+          : UIColor(red: 0.05, green: 0.1, blue: 0.4, alpha: 1)
       }
     }
   }

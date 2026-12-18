@@ -99,6 +99,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private let picture = LukLyricsPicture()
   private var timeline = LukLyricsTimeline()
+  private var scheduleCache = LukActivityScheduleCache()
   private var activity: Activity<LukLyricsActivity>?
   private var observation: Task<Void, Never>?
   private var publication: Task<Void, Never>?
@@ -293,6 +294,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       if let client = args["owner"] as? String, client != authority {
         authority = client; timeline = LukLyricsTimeline(); cardLyrics = false; playback = nil
       }
+      scheduleCache = LukActivityScheduleCache()
       keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
 #if LUK_PERSONAL_LYRICS
       inlineDesktop = args["inlineDesktopLyrics"] as? Bool == true
@@ -323,6 +325,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       result(state)
     case "sync":
       let previousKey = timeline.key
+      let previousMeasured = timeline.measuredLyrics
 #if LUK_PERSONAL_LYRICS
       let hadPlayback = timeline.speed > 0
 #endif
@@ -335,6 +338,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         beginHandoff(.lockScreen)
       }
 #endif
+      if previousKey != timeline.key || previousMeasured != timeline.measuredLyrics ||
+          args["lines"] != nil || args["discontinuity"] as? Bool == true || args["forcePublish"] as? Bool == true {
+        scheduleCache = LukActivityScheduleCache()
+      }
       cardLyrics = args["cardLyrics"] as? Bool ?? (previousKey == timeline.key && cardLyrics)
       if args["showTransport"] as? Bool == true && !timeline.key.isEmpty {
         playback = LukLyricsActivity.Playback(playing: timeline.playing, position: timeline.position,
@@ -580,7 +587,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func currentContent(at timestamp: Date) -> ActivityContent<LukLyricsActivity.ContentState> {
     let now = ProcessInfo.processInfo.systemUptime
     let row = timeline.activityDisplay(at: now)
-    let deadline = timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) }
+    var deadline = timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) }
     // ActivityKit 动态数据有容量上限；歌词时间轴本身保留全部行。
     func visible(_ text: String) -> String {
       guard text.utf8.count > 380 else { return text }
@@ -597,11 +604,20 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     // 兼容旧组件的两个字段与动画段一起变化，避免每个字都触发实时活动重绘。
     let cursor = motion.map { Int($0.fraction * Double(max(0, line.count - 1))) }
     let step = LukLyricsActivity.ContentState.islandStep
-    let state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
+    var state = LukLyricsActivity.ContentState(title: visible(timeline.title), artist: visible(timeline.artist),
       line: line, detail: visible(row.detail), playing: timeline.speed > 0,
       cardLyrics: cardLyrics, playback: playback,
       islandStart: cursor.map { $0 / step * step } ?? timeline.islandStart(for: row, at: now),
       islandCursor: cursor ?? timeline.islandCursor(for: row, at: now), islandMotion: motion)
+    if #available(iOS 18.0, *), keepLyricsOnLock, state.playing {
+      scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
+      if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
+        let due = timestamp.addingTimeInterval(fallback - now)
+        deadline = min(deadline ?? due, due)
+      }
+    } else {
+      scheduleCache = LukActivityScheduleCache()
+    }
     return ActivityContent(state: state, staleDate: deadline)
   }
 

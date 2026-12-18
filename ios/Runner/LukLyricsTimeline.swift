@@ -287,3 +287,69 @@ extension LukLyricsTimeline {
     return Double(count) * min(1, (time - line.time) / (end - line.time))
   }
 }
+
+extension LukLyricsTimeline {
+  func activitySchedule(at uptime: Double, date: Date) -> LukLyricsSchedule? {
+    guard !lines.isEmpty else { return nil }
+    let time = lyricTime(position)
+    let firstIncluded = max(0, firstIndex(after: time) - 1)
+    let sampleDate = date.addingTimeInterval(observedAt - uptime)
+    return LukLyricsSchedule(anchorDate: sampleDate, anchorPosition: position,
+      speed: speed, offset: offset, duration: duration, initialLine: activityDisplay(at: uptime).line,
+      title: title, artist: artist,
+      lines: lines.dropFirst(firstIncluded).map { .init(time: $0.time, text: $0.text) })
+  }
+
+  // 与实测动画共用本句的字级区间。按段终点安排接续，计时器不能延长旧段。
+  func islandFallbackDeadline(at now: Double) -> Double? {
+    let row = activityDisplay(at: now)
+    guard speed > 0, let motion = islandMotion(for: row, at: now),
+          let index = motion.lineIndex, motion.fraction < 1,
+          LukLyricsActivity.ContentState.islandText(row.line).count > 2 else { return nil }
+    let end = index + 1 < lines.count ? lines[index + 1].time : duration + offset
+    let range = lines[index].scrollRange(until: end)
+    let span = (range.upperBound - range.lowerBound) / speed
+    let hold = min(0.18, span * 0.1)
+    let target = hold + (span - 2 * hold) * motion.fraction
+    // 给下一个 200 毫秒位置样本和系统提交留出余量。
+    return observedAt + (range.lowerBound - lyricTime(position)) / speed + target + 0.45
+  }
+
+  fileprivate func canReuse(_ schedule: LukLyricsSchedule, at sample: Date) -> Bool {
+    guard schedule.speed == speed, schedule.offset == offset, schedule.duration == duration,
+          abs(schedule.mediaPosition(at: sample) - position) <= 0.25 else { return false }
+    guard let end = schedule.truncatedAt else { return true }
+    // 在最后一批歌词用尽之前续排。当前句还没换时，重复压缩得不到更多空间。
+    let time = lyricTime(position)
+    if time >= end { return false }
+    return end - time > 15 * speed || time < (schedule.lines.dropFirst().first?.time ?? end)
+  }
+}
+
+struct LukActivityScheduleCache {
+  private var schedule: LukLyricsSchedule?
+  private var data: Data?
+  private var previous: LukLyricsActivity.ContentState?
+
+  mutating func attach(to state: inout LukLyricsActivity.ContentState, timeline: LukLyricsTimeline,
+                       uptime: Double, date: Date) {
+    let sample = date.addingTimeInterval(timeline.observedAt - uptime)
+    if let schedule, let data, timeline.canReuse(schedule, at: sample),
+       previous == state || LukLyricsSchedule.fits(data, in: state) {
+      previous = state
+      state.lyricSchedule = data
+      return
+    }
+    // 只缓存真正编码成功的范围，长曲可能只放得下前几段。
+    guard let plan = timeline.activitySchedule(at: uptime, date: date),
+          let encoded = plan.compressedData(for: state),
+          let decoded = LukLyricsSchedule.decode(encoded) else {
+      self = Self()
+      return
+    }
+    previous = state
+    schedule = decoded
+    data = encoded
+    state.lyricSchedule = encoded
+  }
+}

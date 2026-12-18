@@ -1,5 +1,6 @@
 import ActivityKit
 import AppIntents
+import Compression
 import Foundation
 import SwiftUI
 import UIKit
@@ -24,6 +25,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var islandStart: Int?
     var islandCursor: Int?
     var islandMotion: IslandMotion?
+    var lyricSchedule: Data? = nil
 
     var lockScreenText: String { line }
 
@@ -102,21 +104,369 @@ struct LukLyricsActivity: ActivityAttributes {
   let session: UUID
 }
 
+struct LukLyricsSchedule: Codable, Hashable {
+  struct Line: Codable, Hashable {
+    let time: Double
+    let text: String
+
+    init(time: Double, text: String) {
+      self.time = time
+      var visible = ""
+      var bytes = 0
+      for character in text {
+        let count = String(character).utf8.count
+        if bytes + count > 370 { break }
+        visible.append(character)
+        bytes += count
+      }
+      self.text = bytes == text.utf8.count ? text : visible + "…"
+    }
+  }
+
+  let anchorDate: Date
+  let anchorPosition: Double
+  let speed: Double
+  let offset: Double
+  let duration: Double
+  let initialLine: String
+  let title: String
+  let artist: String
+  var lines: [Line]
+  var truncatedAt: Double?
+
+  init(anchorDate: Date, anchorPosition: Double, speed: Double, offset: Double,
+       duration: Double, initialLine: String, title: String, artist: String,
+       lines: [Line], truncatedAt: Double? = nil) {
+    func limited(_ value: String, to maximumBytes: Int) -> String {
+      var result = ""
+      var bytes = 0
+      for character in value {
+        let count = String(character).utf8.count
+        if bytes + count > maximumBytes { break }
+        result.append(character)
+        bytes += count
+      }
+      return bytes == value.utf8.count ? value : result + "…"
+    }
+    self.anchorDate = anchorDate
+    self.anchorPosition = anchorPosition
+    self.speed = speed
+    self.offset = offset
+    self.duration = duration
+    self.initialLine = limited(initialLine, to: 370)
+    self.title = limited(title, to: 175)
+    self.artist = limited(artist, to: 175)
+    self.lines = lines
+    self.truncatedAt = truncatedAt
+  }
+
+  private static let header: [UInt8] = [0x4c, 0x4d, 0x4c, 0x31]
+  private static let maximumStateBytes = 3700
+
+  static func fits(_ data: Data, in content: LukLyricsActivity.ContentState) -> Bool {
+    var measured = content
+    measured.lyricSchedule = data
+    guard let encoded = try? JSONEncoder().encode(measured) else { return false }
+    return encoded.count <= maximumStateBytes
+  }
+
+  func compressedData(for content: LukLyricsActivity.ContentState) -> Data? {
+    // 至少保留本句。连本句都放不下时沿用原活动文字。
+    var lower = 1
+    var upper = lines.count
+    var best: Data?
+    while lower <= upper {
+      let count = lower + (upper - lower) / 2
+      var candidate = self
+      candidate.lines = Array(lines.prefix(count))
+      if count < lines.count { candidate.truncatedAt = lines[count].time }
+      if let data = candidate.encode(), Self.fits(data, in: content) {
+        best = data
+        lower = count + 1
+      } else {
+        upper = count - 1
+      }
+    }
+    return best
+  }
+
+  static func decode(_ data: Data?) -> Self? {
+    guard let data, data.count > 8, data.starts(with: header) else { return nil }
+    let rawCount = Int(data[4..<8].reduce(UInt32.zero) { ($0 << 8) | UInt32($1) })
+    guard rawCount > 0, rawCount <= 512 * 1024 else { return nil }
+    let compressed = data.dropFirst(8)
+    var raw = Data(count: rawCount)
+    let decodedCount = compressed.withUnsafeBytes { source in
+      raw.withUnsafeMutableBytes { destination in
+        guard let sourceAddress = source.bindMemory(to: UInt8.self).baseAddress,
+              let destinationAddress = destination.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+        return compression_decode_buffer(destinationAddress, rawCount, sourceAddress, compressed.count,
+                                         nil, COMPRESSION_LZFSE)
+      }
+    }
+    guard decodedCount == rawCount,
+          let schedule = try? PropertyListDecoder().decode(Self.self, from: raw) else { return nil }
+    let ordered = zip(schedule.lines, schedule.lines.dropFirst()).allSatisfy {
+      $0.0.time <= $0.1.time
+    }
+    guard
+          schedule.anchorDate.timeIntervalSince1970.isFinite, schedule.anchorPosition.isFinite,
+          schedule.speed.isFinite, schedule.speed >= 0, schedule.offset.isFinite,
+          schedule.duration.isFinite, schedule.duration >= 0,
+          schedule.truncatedAt?.isFinite != false,
+          schedule.lines.allSatisfy({ $0.time.isFinite && $0.text.utf8.count <= 380 }),
+          ordered else { return nil }
+    return schedule
+  }
+
+  private struct DisplayCursor {
+    let lineIndex: Int
+    let offset: Int
+    let lowerBoundary: Date?
+    let truncated: Bool
+  }
+
+  func line(at date: Date) -> String {
+    let cursor = displayCursor(at: date, columns: nil)
+    if cursor.truncated { return metadata }
+    return cursor.lineIndex >= 0 ? lines[cursor.lineIndex].text : initialLine
+  }
+
+  func mediaPosition(at date: Date) -> Double {
+    let elapsed = max(0, date.timeIntervalSince(anchorDate))
+    let position = anchorPosition + elapsed * speed
+    return duration > 0 ? min(max(0, position), duration) : max(0, position)
+  }
+
+  func islandWindow(at date: Date, columns: Int) -> String {
+    let cursor = displayCursor(at: date, columns: columns)
+    if cursor.truncated { return String(Self.islandText(metadata).prefix(columns)) }
+    let value = cursor.lineIndex >= 0 ? lines[cursor.lineIndex].text : initialLine
+    let text = Self.islandText(value)
+    return String(text.dropFirst(cursor.offset).prefix(columns))
+  }
+
+  func nextUpdate(after date: Date, columns: Int?) -> Date? {
+    let cursor = displayCursor(at: date, columns: columns)
+    guard !cursor.truncated else { return nil }
+    let effectiveDate = max(date, anchorDate)
+
+    var next: Date?
+    if let columns, cursor.lineIndex >= 0,
+       let boundary = scrollBoundary(for: cursor.lineIndex, offset: cursor.offset + 1, columns: columns),
+       boundary > effectiveDate {
+      next = boundary
+    }
+
+    let nextLineIndex = cursor.lineIndex + 1
+    if nextLineIndex < lines.count, let boundary = wallDate(forLyricTime: lines[nextLineIndex].time),
+       boundary > effectiveDate {
+      next = min(next ?? boundary, boundary)
+    }
+    if let truncatedAt, let boundary = wallDate(forLyricTime: truncatedAt), boundary > effectiveDate {
+      next = min(next ?? boundary, boundary)
+    }
+    return next
+  }
+
+  func previousUpdate(before date: Date, columns: Int?) -> Date? {
+    guard speed > 0 else { return nil }
+    let cursor = displayCursor(at: date, columns: columns)
+    guard let boundary = cursor.lowerBoundary else { return nil }
+    return Date(timeIntervalSinceReferenceDate: boundary.timeIntervalSinceReferenceDate.nextDown)
+  }
+
+  private func displayCursor(at date: Date, columns: Int?) -> DisplayCursor {
+    let anchorIndex = lineIndex(atAnchor: anchorDate)
+    let lineIndex = date <= anchorDate ? anchorIndex : lineIndex(after: anchorIndex, at: date)
+    let effectiveDate = max(date, anchorDate)
+    if let truncatedAt,
+       (speed > 0 ? wallDate(forLyricTime: truncatedAt).map { $0 <= effectiveDate } ?? false
+                  : lyricTime(at: anchorDate) >= truncatedAt) {
+      let boundary = speed > 0 ? wallDate(forLyricTime: truncatedAt) : nil
+      return DisplayCursor(lineIndex: lineIndex, offset: 0,
+                           lowerBoundary: boundary.flatMap { $0 > anchorDate ? $0 : nil },
+                           truncated: true)
+    }
+
+    guard speed > 0, lineIndex >= 0 else {
+      return DisplayCursor(lineIndex: lineIndex, offset: 0, lowerBoundary: nil, truncated: false)
+    }
+
+    let offset: Int
+    if let columns {
+      offset = scrollOffset(for: lineIndex, columns: columns, at: effectiveDate)
+    } else {
+      offset = 0
+    }
+    let lowerBoundary: Date?
+    if offset > 0, let columns {
+      lowerBoundary = scrollBoundary(for: lineIndex, offset: offset, columns: columns)
+    } else {
+      lowerBoundary = nil
+    }
+    let lineBoundary = lineIndex > anchorIndex ? wallDate(forLyricTime: lines[lineIndex].time) : nil
+    let visibleBoundary = [lineBoundary, lowerBoundary].compactMap { $0 }.max()
+    return DisplayCursor(lineIndex: lineIndex, offset: offset,
+                         lowerBoundary: date > anchorDate ? visibleBoundary.flatMap { $0 > anchorDate ? $0 : nil } : nil,
+                         truncated: false)
+  }
+
+  private func lineIndex(atAnchor date: Date) -> Int {
+    guard speed > 0 else { return upperBound(for: lyricTime(at: date)) - 1 }
+    return lineIndex(after: -1, at: date)
+  }
+
+  private func lineIndex(after minimum: Int, at date: Date) -> Int {
+    var lower = max(0, minimum + 1)
+    var upper = lines.count
+    while lower < upper {
+      let middle = lower + (upper - lower) / 2
+      if let boundary = wallDate(forLyricTime: lines[middle].time), boundary <= date {
+        lower = middle + 1
+      } else {
+        upper = middle
+      }
+    }
+    return max(minimum, lower - 1)
+  }
+
+  private func scrollOffset(for index: Int, columns: Int, at date: Date) -> Int {
+    let maximumOffset = max(0, Self.islandText(lines[index].text).count - columns)
+    var lower = 1
+    var upper = maximumOffset + 1
+    while lower < upper {
+      let middle = lower + (upper - lower) / 2
+      if let boundary = scrollBoundary(for: index, offset: middle, columns: columns), boundary <= date {
+        lower = middle + 1
+      } else {
+        upper = middle
+      }
+    }
+    return min(maximumOffset, lower - 1)
+  }
+
+  private func scrollBoundary(for index: Int, offset: Int, columns: Int) -> Date? {
+    let maximumOffset = max(0, Self.islandText(lines[index].text).count - columns)
+    guard offset > 0, offset <= maximumOffset, let end = endTime(for: index),
+          end > lines[index].time else { return nil }
+    let fraction = Double(offset) / Double(maximumOffset + 1)
+    return wallDate(forLyricTime: lines[index].time + fraction * (end - lines[index].time))
+  }
+
+  private var metadata: String {
+    if title.isEmpty { return artist.isEmpty ? initialLine : artist }
+    return artist.isEmpty ? title : "\(title) · \(artist)"
+  }
+
+  private func lyricTime(at date: Date) -> Double {
+    max(0, mediaPosition(at: date) + offset)
+  }
+
+  private func wallDate(forLyricTime time: Double) -> Date? {
+    guard speed.isFinite, speed > 0, time.isFinite, offset.isFinite, anchorPosition.isFinite else { return nil }
+    let position = max(0, time - offset)
+    guard duration <= 0 || position <= duration else { return nil }
+    let date = anchorDate.addingTimeInterval((position - anchorPosition) / speed)
+    return date.timeIntervalSinceReferenceDate.isFinite ? date : nil
+  }
+
+  private func endTime(for index: Int) -> Double? {
+    let naturalEnd: Double
+    if index + 1 < lines.count {
+      naturalEnd = lines[index + 1].time
+    } else if let truncatedAt {
+      naturalEnd = truncatedAt
+    } else {
+      guard duration > 0 else { return nil }
+      naturalEnd = duration + offset
+    }
+    return duration > 0 ? min(naturalEnd, duration + offset) : naturalEnd
+  }
+
+  private func upperBound(for time: Double) -> Int {
+    var lower = 0
+    var upper = lines.count
+    while lower < upper {
+      let middle = lower + (upper - lower) / 2
+      if lines[middle].time <= time { lower = middle + 1 } else { upper = middle }
+    }
+    return lower
+  }
+
+  private static func islandText(_ value: String) -> String {
+    value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+  }
+
+  private func encode() -> Data? {
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .binary
+    guard let raw = try? encoder.encode(self), raw.count <= 512 * 1024 else { return nil }
+    var compressed = Data(count: raw.count + max(1024, raw.count / 16))
+    let compressedCapacity = compressed.count
+    let compressedCount = raw.withUnsafeBytes { source in
+      compressed.withUnsafeMutableBytes { destination in
+        guard let sourceAddress = source.bindMemory(to: UInt8.self).baseAddress,
+              let destinationAddress = destination.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+        return compression_encode_buffer(destinationAddress, compressedCapacity, sourceAddress, raw.count,
+                                         nil, COMPRESSION_LZFSE)
+      }
+    }
+    guard compressedCount > 0, let size = UInt32(exactly: raw.count) else { return nil }
+    compressed.count = compressedCount
+    var data = Data(Self.header)
+    withUnsafeBytes(of: size.bigEndian) { data.append(contentsOf: $0) }
+    data.append(compressed)
+    return data
+  }
+}
+
+@available(iOS 18.0, *)
+struct LukLyricsTimeFormatStyle: DiscreteFormatStyle {
+  typealias FormatInput = Date
+  typealias FormatOutput = String
+
+  let schedule: LukLyricsSchedule
+  let columns: Int?
+
+  func format(_ value: Date) -> String {
+    if let columns { return schedule.islandWindow(at: value, columns: columns) }
+    return schedule.line(at: value)
+  }
+
+  func discreteInput(after input: Date) -> Date? {
+    schedule.nextUpdate(after: input, columns: columns)
+  }
+
+  func discreteInput(before input: Date) -> Date? {
+    schedule.previousUpdate(before: input, columns: columns)
+  }
+}
+
 // 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
 struct LukIslandPage: View {
   enum SizeClass {
     case limited, minimal, compact
+
+    var scheduledColumns: Int {
+      switch self {
+      case .limited: return 2
+      case .minimal: return 3
+      case .compact: return 4
+      }
+    }
   }
 
   let state: LukLyricsActivity.ContentState
   let sizeClass: SizeClass
+  var isStale = false
 
   var body: some View {
     let text = state.lyricLabel
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-    let font = UIFont.systemFont(ofSize: 10, weight: .medium)
+    let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
     let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
     let distance = max(0, textWidth - viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
@@ -127,20 +477,31 @@ struct LukIslandPage: View {
     let entry: AnyTransition = duration > 0 && travel > 0
       ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
     let fade = min(0.14, 4 / viewport)
-    Text(verbatim: text)
-      .font(Font(font)).lineLimit(1).fixedSize()
-      .contentTransition(.identity)
-      .offset(x: -distance * CGFloat(fraction))
-      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-      .id("\(state.islandMotion?.lineIndex ?? -1):\(state.line)")
-      .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
-      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
-      .mask(LinearGradient(stops: [
-        .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
-        .init(color: .white, location: fade),
-        .init(color: .white, location: 1 - fade),
-        .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
-      ], startPoint: .leading, endPoint: .trailing))
+    Group {
+      if #available(iOS 18.0, *), isStale, state.playing,
+         let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
+        Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule,
+                                                           columns: sizeClass.scheduledColumns))
+          .font(Font(font)).lineLimit(1)
+          .contentTransition(.interpolate)
+          .frame(width: viewport, height: 13, alignment: .center)
+      } else {
+        Text(verbatim: text)
+          .font(Font(font)).lineLimit(1).fixedSize()
+          .contentTransition(.identity)
+          .offset(x: -distance * CGFloat(fraction))
+          .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+          .id("\(state.islandMotion?.lineIndex ?? -1):\(state.line)")
+          .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
+          .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+          .mask(LinearGradient(stops: [
+            .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
+            .init(color: .white, location: fade),
+            .init(color: .white, location: 1 - fade),
+            .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
+          ], startPoint: .leading, endPoint: .trailing))
+      }
+    }
       .clipped()
       .frame(width: width, height: height)
       .clipShape(Capsule().inset(by: 0.7))

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 import XCTest
@@ -29,6 +30,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)
     XCTAssertNil(content.playback)
+    XCTAssertNil(content.lyricSchedule)
     XCTAssertEqual(content.lockScreenText, "当前句")
     content.cardLyrics = true
     XCTAssertEqual(content.lockScreenText, "当前句")
@@ -727,8 +729,10 @@ final class LukSystemLyricsTests: XCTestCase {
     let colored = picture.desktopText(timed, cursor: 0)
     let current = try XCTUnwrap(colored.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
     let remaining = try XCTUnwrap(colored.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? UIColor)
-    XCTAssertTrue(Self.desktopColor(current, isNear: .white))
-    XCTAssertLessThan(Self.desktopLuminance(remaining), Self.desktopLuminance(current))
+    let darkBackground = UIColor(red: CGFloat(41) / 255, green: CGFloat(28) / 255,
+      blue: CGFloat(36) / 255, alpha: 1)
+    XCTAssertGreaterThan(Self.desktopContrast(current, against: darkBackground), 4.5)
+    XCTAssertGreaterThan(Self.desktopContrast(remaining, against: darkBackground), 4.5)
 
     let darkImage = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
       picture.drawDesktopRow(timed, cursor: 0, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
@@ -750,6 +754,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let brightRemaining = try XCTUnwrap(bright.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? UIColor)
     XCTAssertTrue(Self.desktopColor(brightCurrent, isNear: .black))
     XCTAssertGreaterThan(Self.desktopLuminance(brightRemaining), Self.desktopLuminance(brightCurrent))
+    XCTAssertGreaterThan(Self.desktopContrast(brightRemaining, against: .white), 4.5)
 
     let brightImage = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
       picture.drawDesktopRow(timed, cursor: 0, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
@@ -759,6 +764,21 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(brightPixel.1, 255)
     XCTAssertEqual(brightPixel.2, 255)
     XCTAssertEqual(brightPixel.3, 255)
+
+    // 六种预设色和深浅字色切换两侧的自定义背景。
+    let presets: [UInt32] = [0x291c24, 0x000000, 0x285895, 0x7050ab, 0xad4375, 0x186a59]
+    for rgb in presets + [0x707070, 0x747474, 0x757575, 0x767676, 0x808080, 0x909090] {
+      picture.setDesktopStyle(["backgroundColor": NSNumber(value: 0xff000000 | rgb)])
+      let text = picture.desktopText(timed, cursor: 0)
+      let sung = try XCTUnwrap(text.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+      let pending = try XCTUnwrap(text.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? UIColor)
+      let background = UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+        blue: CGFloat(rgb & 255) / 255, alpha: 1)
+      XCTAssertGreaterThan(Self.desktopContrast(sung, against: background), 4.5, String(rgb, radix: 16))
+      XCTAssertGreaterThan(Self.desktopContrast(pending, against: background), 4.5, String(rgb, radix: 16))
+      let tolerance: CGFloat = presets.contains(rgb) ? 0.6 : 0.1
+      XCTAssertFalse(Self.desktopColor(sung, isNear: pending, tolerance: tolerance), String(rgb, radix: 16))
+    }
   }
 
   @MainActor
@@ -796,6 +816,19 @@ final class LukSystemLyricsTests: XCTestCase {
     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
     guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return 0 }
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+
+  private static func desktopContrast(_ foreground: UIColor, against background: UIColor) -> CGFloat {
+    func luminance(_ color: UIColor) -> CGFloat {
+      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+      guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return 0 }
+      func linear(_ value: CGFloat) -> CGFloat {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+      }
+      return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+    let first = luminance(foreground), second = luminance(background)
+    return (max(first, second) + 0.05) / (min(first, second) + 0.05)
   }
 
   private static func desktopPixel(_ image: UIImage, x: Int, y: Int) throws -> (UInt8, UInt8, UInt8, UInt8) {
@@ -852,5 +885,267 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNotEqual(try image(0), try image(0.5))
     XCTAssertNotEqual(try image(0.5), try image(1))
     XCTAssertNotEqual(try image(15), try image(27))
+  }
+
+  func testScheduledLyricsFollowSongTimeAndFreezeWhenPaused() throws {
+    let anchor = Date(timeIntervalSince1970: 1_000)
+    let schedule = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2, speed: 1,
+      offset: 0, duration: 20, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 2, text: "ABCDEFGHIJ"), .init(time: 8, text: "下一句"),
+      ])
+
+    XCTAssertEqual(schedule.line(at: anchor), "ABCDEFGHIJ")
+    XCTAssertEqual(schedule.line(at: anchor.addingTimeInterval(6)), "下一句")
+    XCTAssertEqual(try XCTUnwrap(schedule.nextUpdate(after: anchor, columns: nil)),
+                   anchor.addingTimeInterval(6))
+    XCTAssertEqual(schedule.islandWindow(at: anchor, columns: 3), "ABC")
+    XCTAssertEqual(schedule.islandWindow(at: anchor.addingTimeInterval(1), columns: 3), "BCD")
+    let firstScroll = try XCTUnwrap(schedule.nextUpdate(after: anchor, columns: 3))
+    XCTAssertEqual(firstScroll.timeIntervalSince(anchor), 6.0 / 8.0, accuracy: 0.000001)
+    let beforeFirstScroll = Self.previousRepresentableDate(before: firstScroll)
+    let afterFirstScroll = Self.nextRepresentableDate(after: firstScroll)
+    XCTAssertEqual(schedule.islandWindow(at: beforeFirstScroll, columns: 3), "ABC")
+    XCTAssertEqual(schedule.islandWindow(at: firstScroll, columns: 3), "BCD")
+    XCTAssertEqual(schedule.islandWindow(at: afterFirstScroll, columns: 3), "BCD")
+    XCTAssertEqual(schedule.nextUpdate(after: beforeFirstScroll, columns: 3), firstScroll)
+    XCTAssertEqual(schedule.previousUpdate(before: firstScroll, columns: 3), beforeFirstScroll)
+    XCTAssertNil(schedule.previousUpdate(before: beforeFirstScroll, columns: 3))
+    let secondScroll = try XCTUnwrap(schedule.nextUpdate(after: firstScroll, columns: 3))
+    XCTAssertGreaterThan(secondScroll, firstScroll)
+    XCTAssertEqual(secondScroll.timeIntervalSince(anchor), 12.0 / 8.0, accuracy: 0.000001)
+    if #available(iOS 18.0, *) {
+      XCTAssertEqual(LukLyricsTimeFormatStyle(schedule: schedule, columns: 3)
+        .format(anchor.addingTimeInterval(1)), "BCD")
+    }
+
+    let paused = LukLyricsSchedule(anchorDate: schedule.anchorDate, anchorPosition: schedule.anchorPosition,
+      speed: 0, offset: schedule.offset, duration: schedule.duration, initialLine: schedule.initialLine,
+      title: schedule.title, artist: schedule.artist, lines: schedule.lines,
+      truncatedAt: schedule.truncatedAt)
+    XCTAssertEqual(paused.line(at: anchor.addingTimeInterval(60)), "ABCDEFGHIJ")
+    XCTAssertNil(paused.nextUpdate(after: anchor, columns: nil))
+    XCTAssertNil(paused.previousUpdate(before: anchor.addingTimeInterval(60), columns: 3))
+  }
+
+  func testScheduledLyricsUseDateBoundariesWithSpeedOffsetAndDuration() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let schedule = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2, speed: 2,
+      offset: 0.5, duration: 12, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 2, text: "ABCDEFGHIJ"), .init(time: 12, text: "下一句"),
+      ])
+
+    let firstScroll = try XCTUnwrap(schedule.nextUpdate(after: anchor, columns: 3))
+    XCTAssertEqual(schedule.islandWindow(at: Self.previousRepresentableDate(before: firstScroll),
+      columns: 3), "ABC")
+    XCTAssertEqual(schedule.islandWindow(at: firstScroll, columns: 3), "BCD")
+    XCTAssertEqual(schedule.line(at: Self.previousRepresentableDate(before: firstScroll)), "ABCDEFGHIJ")
+
+    let secondLine = try XCTUnwrap(schedule.nextUpdate(after: anchor, columns: nil))
+    XCTAssertEqual(secondLine.timeIntervalSince(anchor), 4.75, accuracy: 0.000001)
+    XCTAssertEqual(schedule.line(at: Self.previousRepresentableDate(before: secondLine)), "ABCDEFGHIJ")
+    XCTAssertEqual(schedule.line(at: secondLine), "下一句")
+    XCTAssertEqual(schedule.line(at: Self.nextRepresentableDate(after: secondLine)), "下一句")
+    XCTAssertEqual(schedule.nextUpdate(after: Self.previousRepresentableDate(before: secondLine), columns: nil), secondLine)
+    XCTAssertEqual(schedule.previousUpdate(before: secondLine, columns: nil),
+      Self.previousRepresentableDate(before: secondLine))
+
+    let finalLine = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2, speed: 1,
+      offset: 0, duration: 5, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 2, text: "ABCDEFGHIJ"),
+      ])
+    let durationBoundary = anchor.addingTimeInterval(3)
+    let lastWindow = anchor.addingTimeInterval(3 * 7.0 / 8.0)
+    XCTAssertEqual(finalLine.nextUpdate(after: anchor.addingTimeInterval(2.5), columns: 3), lastWindow)
+    XCTAssertEqual(finalLine.islandWindow(at: lastWindow, columns: 3), "HIJ")
+    XCTAssertEqual(finalLine.islandWindow(at: durationBoundary, columns: 3), "HIJ")
+    XCTAssertNil(finalLine.nextUpdate(after: durationBoundary, columns: 3))
+    XCTAssertEqual(finalLine.previousUpdate(before: durationBoundary, columns: 3),
+      Self.previousRepresentableDate(before: lastWindow))
+  }
+
+  func testScheduledIslandShowsLastCharacterBeforeNextLineOrTruncation() {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let first = LukLyricsSchedule.Line(time: 0, text: "一二三四五")
+    for truncated in [false, true] {
+      let schedule = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1,
+        offset: 0, duration: 60, initialLine: "前奏", title: "歌名", artist: "",
+        lines: truncated ? [first] : [first, .init(time: 4, text: "下一句")],
+        truncatedAt: truncated ? 4 : nil)
+      XCTAssertEqual(schedule.islandWindow(at: anchor, columns: 4), "一二三四")
+      XCTAssertEqual(schedule.nextUpdate(after: anchor, columns: 4), anchor.addingTimeInterval(2))
+      XCTAssertEqual(schedule.islandWindow(at: anchor.addingTimeInterval(3.99), columns: 4), "二三四五")
+      XCTAssertEqual(schedule.line(at: anchor.addingTimeInterval(4)), truncated ? "歌名" : "下一句")
+    }
+  }
+
+  func testScheduledLyricsTruncationUsesTheSameDateBoundary() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let truncation = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2, speed: 1,
+      offset: 0, duration: 20, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 2, text: "当前句"),
+      ], truncatedAt: 8)
+    let boundary = anchor.addingTimeInterval(6)
+
+    XCTAssertEqual(truncation.line(at: Self.previousRepresentableDate(before: boundary)), "当前句")
+    XCTAssertEqual(truncation.line(at: boundary), "歌名 · 歌手")
+    XCTAssertEqual(truncation.islandWindow(at: Self.previousRepresentableDate(before: boundary), columns: 3), "当前句")
+    XCTAssertEqual(truncation.islandWindow(at: boundary, columns: 3), "歌名 ")
+    XCTAssertEqual(truncation.nextUpdate(after: Self.previousRepresentableDate(before: boundary), columns: nil), boundary)
+    XCTAssertEqual(truncation.previousUpdate(before: boundary, columns: nil),
+      Self.previousRepresentableDate(before: boundary))
+    XCTAssertNil(truncation.nextUpdate(after: boundary, columns: nil))
+
+    let alreadyTruncated = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 10, speed: 2,
+      offset: 0, duration: 20, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 2, text: "旧歌词"),
+      ], truncatedAt: 5)
+    let beforeAnchor = anchor.addingTimeInterval(-100)
+    XCTAssertEqual(alreadyTruncated.line(at: anchor), "歌名 · 歌手")
+    XCTAssertEqual(alreadyTruncated.line(at: beforeAnchor), "歌名 · 歌手")
+    XCTAssertEqual(alreadyTruncated.islandWindow(at: beforeAnchor, columns: 3), "歌名 ")
+    XCTAssertNil(alreadyTruncated.previousUpdate(before: anchor, columns: nil))
+    XCTAssertNil(alreadyTruncated.nextUpdate(after: beforeAnchor, columns: nil))
+  }
+
+  private static func previousRepresentableDate(before date: Date) -> Date {
+    Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextDown)
+  }
+
+  private static func nextRepresentableDate(after date: Date) -> Date {
+    Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.nextUp)
+  }
+
+  func testMeasuredTimelineBuildsScheduleFromCurrentLyricAndOffset() throws {
+    var timeline = LukLyricsTimeline()
+    XCTAssertTrue(timeline.update(["revision": 1, "key": "同曲", "position": 8.25,
+      "duration": 30.0, "offset": -0.25, "speed": 1.0, "measuredLyrics": true,
+      "lines": [["time": 2.0, "text": "首句"], ["time": 8.0, "text": "当前句"],
+                ["time": 12.0, "text": "下一句"]]], now: 100))
+
+    let date = Date(timeIntervalSince1970: 2_000)
+    let schedule = try XCTUnwrap(timeline.activitySchedule(at: 100, date: date))
+    XCTAssertEqual(schedule.anchorPosition, 8.25)
+    XCTAssertEqual(schedule.anchorDate, date)
+    XCTAssertEqual(schedule.lines.map(\.text), ["当前句", "下一句"])
+    XCTAssertEqual(schedule.line(at: date), "当前句")
+
+    var packet: [String: Any] = ["revision": 2, "key": "同曲", "position": 8.25,
+      "duration": 30.0, "offset": -0.25, "speed": 0.0, "measuredLyrics": true]
+    XCTAssertTrue(timeline.update(packet, now: 101))
+    let paused = try XCTUnwrap(timeline.activitySchedule(at: 101, date: date.addingTimeInterval(1)))
+    XCTAssertEqual(paused.speed, 0)
+    XCTAssertEqual(paused.line(at: date.addingTimeInterval(61)), "当前句")
+
+    packet["revision"] = 3
+    packet["position"] = 3.0
+    packet["speed"] = 2.0
+    XCTAssertTrue(timeline.update(packet, now: 102))
+    let sought = try XCTUnwrap(timeline.activitySchedule(at: 102, date: date.addingTimeInterval(2)))
+    XCTAssertEqual(sought.anchorPosition, 3)
+    XCTAssertEqual(sought.lines.map(\.text), ["首句", "当前句", "下一句"])
+    XCTAssertEqual(sought.line(at: date.addingTimeInterval(2)), "首句")
+  }
+
+  func testCompressedActivityScheduleFitsEncodedStateLimitAndDecodes() throws {
+    let anchor = Date(timeIntervalSince1970: 1_000)
+    let alphabet = Array("山河远阔风月同天听见熟悉的歌声abcdefgijklmnopqrstuvwxyz0123456789")
+    let lines = (0..<500).map { index in
+      var seed = UInt32(index + 1)
+      let text = String((0..<100).map { _ in
+        seed = seed &* 1_664_525 &+ 1_013_904_223
+        return alphabet[Int(seed % UInt32(alphabet.count))]
+      })
+      return LukLyricsSchedule.Line(time: Double(index * 2), text: "第\(index)行 \(text)")
+    }
+    let schedule = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1,
+      offset: 0, duration: 1_000, initialLine: "前奏", title: "歌名", artist: "歌手", lines: lines)
+    let state = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "第一句",
+      detail: "下一句", playing: true)
+    let data = try XCTUnwrap(schedule.compressedData(for: state))
+    var scheduledState = state
+    scheduledState.lyricSchedule = data
+    XCTAssertLessThanOrEqual(try JSONEncoder().encode(scheduledState).count, 3_700)
+    let decoded = try XCTUnwrap(LukLyricsSchedule.decode(data))
+    XCTAssertEqual(decoded.line(at: anchor), lines[0].text)
+    XCTAssertNotNil(decoded.truncatedAt)
+    var larger = state
+    larger.detail = String(repeating: "漢", count: 120)
+    larger.title = larger.detail
+    larger.artist = larger.detail
+    XCTAssertFalse(LukLyricsSchedule.fits(data, in: larger))
+    let smaller = try XCTUnwrap(schedule.compressedData(for: larger))
+    XCTAssertTrue(LukLyricsSchedule.fits(smaller, in: larger))
+  }
+
+  func testActivityCacheRefreshesTruncatedLyricsAndRealignsToSamples() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let rows = (0..<500).map { ["time": Double($0 * 2), "text": "第\($0)句歌词"] as [String: Any] }
+    var packet: [String: Any] = ["key": "同曲", "duration": 1000.0, "speed": 1.0,
+      "offset": 0.0, "measuredLyrics": true, "lines": rows]
+    var timeline = LukLyricsTimeline()
+    var cache = LukActivityScheduleCache()
+    func sample(_ position: Double) throws -> LukLyricsSchedule {
+      packet["revision"] = timeline.revision + 1
+      packet["position"] = position
+      XCTAssertTrue(timeline.update(packet, now: position))
+      packet.removeValue(forKey: "lines")
+      var content = LukLyricsActivity.ContentState(title: "", artist: "",
+        line: timeline.activityDisplay(at: position).line, detail: "", playing: timeline.speed > 0)
+      cache.attach(to: &content, timeline: timeline, uptime: position, date: anchor.addingTimeInterval(position))
+      return try XCTUnwrap(LukLyricsSchedule.decode(content.lyricSchedule))
+    }
+    let first = try sample(0)
+    XCTAssertEqual(try sample(0.2).anchorDate, anchor)
+    let limit = try XCTUnwrap(first.truncatedAt)
+    let refreshed = try sample(limit - 1)
+    XCTAssertGreaterThan(refreshed.truncatedAt ?? 1000, limit)
+    XCTAssertEqual(refreshed.line(at: anchor.addingTimeInterval(limit)), "第\(Int(limit / 2))句歌词")
+    packet["offset"] = 2.0
+    XCTAssertEqual(try sample(limit).offset, 2)
+    packet["speed"] = 0.0
+    let frozen = try sample(2)
+    XCTAssertEqual(frozen.line(at: anchor.addingTimeInterval(20)), "第2句歌词")
+    packet["speed"] = 1.0
+    XCTAssertEqual(try sample(2).line(at: anchor.addingTimeInterval(20)), "第11句歌词")
+  }
+
+  func testIslandFallsBackAfterLostMotionEvenDuringFinalLine() throws {
+    var timeline = LukLyricsTimeline()
+    var packet: [String: Any] = ["key": "同曲", "revision": 1, "position": 0.0, "speed": 1.0,
+      "duration": 12.0, "measuredLyrics": true, "lines": [["time": 0.0, "text": "最后一句也要继续滚动"]]]
+    XCTAssertTrue(timeline.update(packet, now: 100))
+    let entry = try XCTUnwrap(timeline.islandFallbackDeadline(at: 100))
+    XCTAssertLessThan(entry, 101)
+    packet["revision"] = 2
+    packet["position"] = 0.4
+    XCTAssertTrue(timeline.update(packet, now: 100.4))
+    let first = try XCTUnwrap(timeline.islandFallbackDeadline(at: 100.4))
+    XCTAssertGreaterThan(first, 101.5)
+    XCTAssertLessThan(first, 102.5)
+    XCTAssertEqual(timeline.islandFallbackDeadline(at: 108), first)
+    packet["revision"] = 3
+    packet["position"] = 0.9
+    XCTAssertTrue(timeline.update(packet, now: 100.9))
+    XCTAssertEqual(try XCTUnwrap(timeline.islandFallbackDeadline(at: 101)), first, accuracy: 0.0001)
+    packet["revision"] = 4
+    packet["speed"] = 0.0
+    XCTAssertTrue(timeline.update(packet, now: 101))
+    XCTAssertNil(timeline.islandFallbackDeadline(at: 101))
+  }
+
+  func testScheduledLyricsContinueAcrossLockScreenWithoutNewSamples() throws {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    var timeline = LukLyricsTimeline()
+    let lines = [55, 61, 68, 72].map { ["time": Double($0), "text": "第\($0)秒"] as [String: Any] }
+    XCTAssertTrue(timeline.update(["key": "同曲", "revision": 1, "position": 21.0, "speed": 1.0,
+      "duration": 100.0, "measuredLyrics": true, "lines": lines], now: 0))
+    let schedule = try XCTUnwrap(timeline.activitySchedule(at: 0, date: date))
+    XCTAssertEqual(schedule.line(at: date), "前奏")
+    for second in [55, 61, 68, 72] {
+      let time = date.addingTimeInterval(Double(second - 21))
+      XCTAssertEqual(schedule.line(at: time), "第\(second)秒")
+      XCTAssertEqual(schedule.islandWindow(at: time, columns: 4), "第\(second)秒")
+    }
+    XCTAssertEqual(timeline.activityDisplay(at: 72).line, "前奏")
   }
 }

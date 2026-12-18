@@ -20,7 +20,7 @@ from verify_ios_effects_runtime import SCENARIOS
 
 
 REPOSITORY = 'sun-dove/lukmusic'
-BRANCH = 'codex/ios-personal'
+BRANCH = 'codex/iphone45-lyrics-47'
 WORKFLOW = '.github/workflows/lukmusic-ios.yml'
 ARTIFACT = 'LukMusic-iPhone-effects-diagnostics'
 DEFINES = {'IK_IOS_EFFECTS': True, 'IK_CLEAR_IMPULSE_PREVIEW': True}

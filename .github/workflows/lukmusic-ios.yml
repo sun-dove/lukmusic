@@ -171,6 +171,9 @@ jobs:
           checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/built_in/catalog_panel.dart lib/video_app/built_in/local_lx_source_bridge.dart lib/video_app/built_in/bundled_source_assets.dart lib/video_app/built_in/bundled_source_bridge.dart lib/platform/kugou lib/features/new_songs/presentation/providers/new_songs_provider.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
           dart analyze "${checked[@]}"
           dart format --output=none --set-exit-if-changed "${checked[@]}"
+          # 同步构建机的跨端版本产物，核对提交中的 iOS 版本。
+          pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1
+          git diff --exit-code -- lib/video_app/ik/ik_version.dart
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
@@ -286,7 +289,7 @@ jobs:
       - name: 验证 iPhone 系统歌词时间轴、分享接收与授权文件夹
         if: ${{ inputs.product-only && inputs.offline-sources }}
         run: |
-          xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          xcodebuild test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-System.xcresult" --format json > "$RUNNER_TEMP/LukMusic-System.json"
           python3 - <<'PY'
           import json, os, re
