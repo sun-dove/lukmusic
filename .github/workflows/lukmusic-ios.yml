@@ -71,6 +71,8 @@ concurrency:
 
 env:
   PUB_HOSTED_URL: https://pub.flutter-io.cn
+  IOS_FFMPEG_WHEEL: https://files.pythonhosted.org/packages/da/58/87ef68ac83f4c7690961bce288fd8e382bc5f1513860fc7f90a9c1c1c6bf/imageio_ffmpeg-0.6.0-py3-none-macosx_10_9_intel.macosx_10_9_x86_64.whl
+  IOS_FFMPEG_SHA256: 9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61
   DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
 
 jobs:
@@ -212,7 +214,13 @@ jobs:
         run: |
           if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
             echo "PCM 素材缺失或校验未通过，重新生成全部格式与生命周期素材。"
-            if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+            if ! command -v ffmpeg >/dev/null; then
+              curl -fsSL --retry 3 --max-time 180 "$IOS_FFMPEG_WHEEL" -o "$RUNNER_TEMP/ffmpeg.whl"
+              echo "$IOS_FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.whl" | shasum -a 256 -c -
+              unzip -p "$RUNNER_TEMP/ffmpeg.whl" imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v7.1 > "$RUNNER_TEMP/ffmpeg"
+              chmod +x "$RUNNER_TEMP/ffmpeg"
+              export PATH="$RUNNER_TEMP:$PATH"
+            fi
             python3 scripts/prepare_ios_audio.py --pcm-fixtures-only
           fi
           python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
@@ -528,7 +536,7 @@ jobs:
   effects:
     if: ${{ inputs.effects-only && !inputs.product-effects-run }}
     runs-on: macos-15-intel
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
       - name: 核对独立音效验收范围
@@ -582,7 +590,13 @@ jobs:
         id: configured
         run: |
           if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
-            if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+            if ! command -v ffmpeg >/dev/null; then
+              curl -fsSL --retry 3 --max-time 180 "$IOS_FFMPEG_WHEEL" -o "$RUNNER_TEMP/ffmpeg.whl"
+              echo "$IOS_FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.whl" | shasum -a 256 -c -
+              unzip -p "$RUNNER_TEMP/ffmpeg.whl" imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v7.1 > "$RUNNER_TEMP/ffmpeg"
+              chmod +x "$RUNNER_TEMP/ffmpeg"
+              export PATH="$RUNNER_TEMP:$PATH"
+            fi
             python3 scripts/prepare_ios_audio.py --pcm-fixtures-only
           fi
           python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
