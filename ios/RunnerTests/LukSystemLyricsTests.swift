@@ -913,10 +913,6 @@ final class LukSystemLyricsTests: XCTestCase {
     let secondScroll = try XCTUnwrap(schedule.nextUpdate(after: firstScroll, columns: 3))
     XCTAssertGreaterThan(secondScroll, firstScroll)
     XCTAssertEqual(secondScroll.timeIntervalSince(anchor), 12.0 / 8.0, accuracy: 0.000001)
-    if #available(iOS 18.0, *) {
-      XCTAssertEqual(LukLyricsTimeFormatStyle(schedule: schedule, columns: 3)
-        .format(anchor.addingTimeInterval(1)), "BCD")
-    }
 
     let paused = LukLyricsSchedule(anchorDate: schedule.anchorDate, anchorPosition: schedule.anchorPosition,
       speed: 0, offset: schedule.offset, duration: schedule.duration, initialLine: schedule.initialLine,
@@ -1147,5 +1143,78 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertEqual(schedule.islandWindow(at: time, columns: 4), "第\(second)秒")
     }
     XCTAssertEqual(timeline.activityDisplay(at: 72).line, "前奏")
+  }
+
+  func testActivityDisplaysMultipleTimedLinesFromOneArchivedState() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let lyrics = (1...8).map { "第\($0)句长行滚动验收" }
+    let starts = [28, 32, 39, 43, 46, 51, 57, 60]
+    let rows = zip(starts, lyrics).map { LukLyricsSchedule.Line(time: Double($0.0), text: $0.1) }
+    let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 29, speed: 1, offset: 0,
+      duration: 66, initialLine: lyrics[0], title: "梦底", artist: "", lines: rows)
+    var content = LukLyricsActivity.ContentState(title: "梦底", artist: "", line: lyrics[0],
+      detail: "", playing: true, islandMotion: .init(fraction: 0.5, duration: 1.5))
+    content.lyricSchedule = try XCTUnwrap(plan.compressedData(for: content))
+    let data = try JSONEncoder().encode(content)
+    let state = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: data)
+    for columns in [nil, 2, 3, 4] as [Int?] {
+      let segments = state.displaySegments(at: anchor, columns: columns)
+      XCTAssertNil(segments.first?.start)
+      XCTAssertNil(segments.last?.end)
+      for (before, after) in zip(segments, segments.dropFirst()) {
+        XCTAssertEqual(before.end, after.start)
+      }
+      for i in 0...360 {
+        let date = anchor.addingTimeInterval(Double(i) / 10)
+        let visible = segments.filter { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) }
+        XCTAssertEqual(visible.map(\.text), [plan.line(at: date)])
+      }
+      if columns != nil {
+        XCTAssertNil(segments.first?.fraction)
+        XCTAssertEqual(segments.last?.fraction, 1)
+        XCTAssertTrue(segments.contains { $0.text == lyrics[1] && $0.fraction == 0.5 })
+      }
+    }
+    content.playing = false
+    XCTAssertEqual(content.displaySegments(at: anchor.addingTimeInterval(35)).map(\.text), [lyrics[0]])
+    content.playing = true
+    content.lyricSchedule = Data([0, 1, 2])
+    XCTAssertEqual(content.displaySegments(at: anchor, columns: 3).map(\.text), [lyrics[0]])
+  }
+
+  func testActivityDisplayUsesSampleTimeRateAndTruncation() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2.5, speed: 2, offset: -0.5,
+      duration: 40, initialLine: "前奏", title: "歌名", artist: "歌手", lines: [
+        .init(time: 4, text: "旧句"), .init(time: 4, text: "同刻最后一句"),
+        .init(time: 8, text: "下一句\n第二行"), .init(time: 12, text: "  "),
+      ], truncatedAt: 16)
+    var content = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "前奏", detail: "", playing: true)
+    content.lyricSchedule = try XCTUnwrap(plan.compressedData(for: content))
+    let rows = content.displaySegments(at: anchor)
+    XCTAssertEqual(rows.map(\.text), ["前奏", "同刻最后一句", "下一句 第二行", "歌名", "歌名 · 歌手"])
+    XCTAssertEqual(rows.compactMap(\.start).map { $0.timeIntervalSince(anchor) }, [1, 3, 5, 7])
+    let late = content.displaySegments(at: anchor.addingTimeInterval(3), columns: 2)
+    XCTAssertEqual(late.first?.text, "下一句 第二行")
+    XCTAssertEqual(late.last?.text, "歌名 · 歌手")
+    XCTAssertEqual(content.displaySegments(at: anchor.addingTimeInterval(7)).map(\.text), ["歌名 · 歌手"])
+  }
+
+  func testTimedActivityRebuildsAtCurrentLineWhenWindowRunsOut() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let rows = (0..<100).map { LukLyricsSchedule.Line(time: Double($0 * 3), text: "第\($0)句测试歌词") }
+    let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1, offset: 0,
+      duration: 300, initialLine: rows[0].text, title: "歌名", artist: "", lines: rows)
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: rows[0].text, detail: "", playing: true)
+    state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
+    for columns in [nil, 3] as [Int?] {
+      let pages = state.displaySegments(at: anchor, columns: columns)
+      XCTAssertLessThanOrEqual(pages.count, 49)
+      XCTAssertEqual(pages.last?.text, "歌名")
+      let boundary = try XCTUnwrap(pages.last?.start)
+      XCTAssertGreaterThan(boundary.timeIntervalSince(anchor), 30)
+      let renewed = state.displaySegments(at: boundary, columns: columns)
+      XCTAssertEqual(renewed.first?.text, plan.line(at: boundary))
+    }
   }
 }

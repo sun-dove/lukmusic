@@ -421,25 +421,123 @@ struct LukLyricsSchedule: Codable, Hashable {
   }
 }
 
-@available(iOS 18.0, *)
-struct LukLyricsTimeFormatStyle: DiscreteFormatStyle {
-  typealias FormatInput = Date
-  typealias FormatOutput = String
-
-  let schedule: LukLyricsSchedule
-  let columns: Int?
-
-  func format(_ value: Date) -> String {
-    if let columns { return schedule.islandWindow(at: value, columns: columns) }
-    return schedule.line(at: value)
+extension LukLyricsActivity.ContentState {
+  struct DisplaySegment {
+    let text: String
+    let start: Date?
+    let end: Date?
+    // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
+    let fraction: Double?
   }
 
-  func discreteInput(after input: Date) -> Date? {
-    schedule.nextUpdate(after: input, columns: columns)
+  func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
+    guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
+      return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+    }
+    return schedule.segments(from: date, columns: columns, live: isStale ? nil : self)
   }
+}
 
-  func discreteInput(before input: Date) -> Date? {
-    schedule.previousUpdate(before: input, columns: columns)
+extension LukLyricsSchedule {
+  fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState?)
+    -> [LukLyricsActivity.ContentState.DisplaySegment] {
+    typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
+    let song = Self.islandText(title)
+    let fallback = song.isEmpty ? "暂无歌词" : song
+    var parts: [Segment] = []
+    var current = max(date, anchorDate)
+    var start: Date?
+    // 限制一个系统视图内的定时器数量。每次系统取新视图都从当时的播放位置重新铺排。
+    let limit = 48
+    while parts.count < limit {
+      let cursor = displayCursor(at: current, columns: nil)
+      let value = Self.islandText(line(at: current))
+      let text = value.isEmpty ? fallback : value
+      let end = nextUpdate(after: current, columns: nil)
+      let useMotion = parts.isEmpty && live?.lyricLabel == text
+      var fraction: Double? = useMotion ? nil : 0
+      if let columns, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
+         let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
+         let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
+        // 实时动画未送达时，按句长保留起点、中间和末尾。短句直接接到末尾。
+        let span = until.timeIntervalSince(origin)
+        let stops = span >= 2 && text.count > columns + 1 ? 2 : 1
+        for step in 1...stops {
+          let target = Double(step) / Double(stops)
+          let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
+          if boundary <= current {
+            if !useMotion { fraction = target }
+          } else if target > (fraction ?? live?.islandMotion?.fraction ?? 0), parts.count + 1 < limit {
+            parts.append(Segment(text: text, start: start, end: boundary, fraction: fraction))
+            start = boundary
+            fraction = target
+          }
+        }
+      }
+      parts.append(Segment(text: text, start: start, end: end, fraction: fraction))
+      guard let end else { return parts }
+      current = end
+      start = end
+    }
+    parts.append(Segment(text: fallback, start: start, end: nil, fraction: 0))
+    return parts
+  }
+}
+
+// 实时活动的视图会被系统进程解档。仅交给系统普通文字和内建日期进度，
+// 由相邻两句共用的时间边界切换可见区域，不依赖扩展定时器或自定义日期格式。
+private struct LukLyricBoundary: View {
+  let date: Date?
+  let countsDown: Bool
+
+  var body: some View {
+    if let date {
+      let interval = date.addingTimeInterval(-0.05)...date
+      ProgressView(timerInterval: interval, countsDown: countsDown) {
+        EmptyView()
+      } currentValueLabel: {
+        EmptyView()
+      }
+      .progressViewStyle(.linear)
+      .labelsHidden()
+      .tint(.white)
+      .background(Color.black)
+      .compositingGroup()
+      .brightness(-0.25)
+      .contrast(30)
+      .luminanceToAlpha()
+      .scaleEffect(x: countsDown ? -1.5 : 1.5, y: 40)
+      .id(date)
+      .transition(.identity)
+    } else {
+      Color.white
+    }
+  }
+}
+
+struct LukTimedLyrics<Content: View>: View {
+  let state: LukLyricsActivity.ContentState
+  var columns: Int? = nil
+  var isStale = false
+  @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
+
+  var body: some View {
+    let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)
+    if segments.count == 1, let only = segments.first {
+      content(only)
+    } else {
+      ZStack(alignment: columns == nil ? .leading : .center) {
+        ForEach(segments.indices, id: \.self) { index in
+          let part = segments[index]
+          content(part)
+            .mask { LukLyricBoundary(date: part.start, countsDown: false) }
+            .mask { LukLyricBoundary(date: part.end, countsDown: true) }
+            .transition(.identity)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
+    }
   }
 }
 
@@ -462,50 +560,44 @@ struct LukIslandPage: View {
   var isStale = false
 
   var body: some View {
-    let text = state.lyricLabel
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
+    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
+      scrollingLine(part, viewport: viewport)
+    }
+    .clipped()
+    .frame(width: width, height: height)
+    .clipShape(Capsule().inset(by: 0.7))
+  }
+
+  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
+    let text = part.text
     let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
     let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
     let distance = max(0, textWidth - viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
-    let fraction = min(1, max(0, state.islandMotion?.fraction ?? legacy))
-    let duration = state.playing ? state.islandMotion?.duration ?? 0 : 0
+    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
+    let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0
     // 系统可能合并句首与首段更新。插入新行时从本段起点移入，后续段沿用整行平移。
     let travel = distance * CGFloat(fraction - (state.islandMotion?.startFraction ?? fraction))
     let entry: AnyTransition = duration > 0 && travel > 0
       ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
     let fade = min(0.14, 4 / viewport)
-    Group {
-      if #available(iOS 18.0, *), isStale, state.playing,
-         let schedule = LukLyricsSchedule.decode(state.lyricSchedule) {
-        Text(.currentDate, format: LukLyricsTimeFormatStyle(schedule: schedule,
-                                                           columns: sizeClass.scheduledColumns))
-          .font(Font(font)).lineLimit(1)
-          .contentTransition(.interpolate)
-          .frame(width: viewport, height: 13, alignment: .center)
-      } else {
-        Text(verbatim: text)
-          .font(Font(font)).lineLimit(1).fixedSize()
-          .contentTransition(.identity)
-          .offset(x: -distance * CGFloat(fraction))
-          .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-          .id("\(state.islandMotion?.lineIndex ?? -1):\(state.line)")
-          .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
-          .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
-          .mask(LinearGradient(stops: [
-            .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
-            .init(color: .white, location: fade),
-            .init(color: .white, location: 1 - fade),
-            .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
-          ], startPoint: .leading, endPoint: .trailing))
-      }
-    }
-      .clipped()
-      .frame(width: width, height: height)
-      .clipShape(Capsule().inset(by: 0.7))
-      .accessibilityLabel(Text(verbatim: text))
+    return Text(verbatim: text)
+      .font(Font(font)).lineLimit(1).fixedSize()
+      .contentTransition(.identity)
+      .offset(x: -distance * CGFloat(fraction))
+      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+      .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")
+      .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
+      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+      .mask(LinearGradient(stops: [
+        .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
+        .init(color: .white, location: fade),
+        .init(color: .white, location: 1 - fade),
+        .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
+      ], startPoint: .leading, endPoint: .trailing))
   }
 }
 

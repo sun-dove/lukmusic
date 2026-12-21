@@ -74,6 +74,7 @@ env:
   IOS_FFMPEG_WHEEL: https://files.pythonhosted.org/packages/da/58/87ef68ac83f4c7690961bce288fd8e382bc5f1513860fc7f90a9c1c1c6bf/imageio_ffmpeg-0.6.0-py3-none-macosx_10_9_intel.macosx_10_9_x86_64.whl
   IOS_FFMPEG_SHA256: 9d2baaf867088508d4a3458e61eeb30e945c4ad8016025545f66c4b5aaef0a61
   DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+  FLUTTER_XCODE_OTHER_SWIFT_FLAGS: ${{ github.ref_name == 'codex/iphone45-lyrics-47' && '$(inherited) -D LUK_PERSONAL_LYRICS' || '$(inherited)' }}
 
 jobs:
   ios:
@@ -289,7 +290,7 @@ jobs:
             done
           fi
           set -o pipefail
-          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
           if [ "${{ inputs.product-only }}" != "true" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ] && [ "${{ inputs.pcm-silence-only }}" != "true" ]; then
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
@@ -309,6 +310,43 @@ jobs:
               raise SystemExit('系统歌词、分享和授权文件夹的 XCTest 结果不完整')
           PY
           echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
+
+      - name: 一次投递后在系统灵动岛取样 39 秒
+        if: ${{ inputs.product-only && inputs.offline-sources && github.ref_name == 'codex/iphone45-lyrics-47' }}
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/build/ios/Debug-iphonesimulator/Runner.app"
+          test -d "$app/PlugIns/LukMusicWidgets.appex"
+          xcrun simctl install "$IOS_DEVICE" "$app"
+          python3 - <<'PY'
+          import json, os, subprocess, time
+          from pathlib import Path
+          device = os.environ['IOS_DEVICE']
+          bundle = 'app.videomusic.player'
+          def simctl(action, *args):
+              return subprocess.check_output(['xcrun', 'simctl', action, device, *args], text=True).strip()
+          output = Path(os.environ['RUNNER_TEMP']) / 'LukMusic-Island'
+          output.mkdir(exist_ok=True)
+          tmp = Path(simctl('get_app_container', bundle, 'data')) / 'tmp'
+          report = tmp / 'lukmusic-lyrics-probe.json'
+          report.unlink(missing_ok=True)
+          (tmp / 'lukmusic-lyrics-probe-request').touch()
+          simctl('launch', bundle, '--disable-vm-service-publication')
+          deadline = time.monotonic() + 30
+          while not report.is_file() and time.monotonic() < deadline:
+              time.sleep(0.2)
+          if not report.is_file():
+              raise SystemExit('模拟器歌词验收宿主未就绪')
+          result = json.loads(report.read_text())
+          if result['status'] != 'ready':
+              raise SystemExit(result)
+          simctl('launch', 'com.apple.Preferences')
+          for second in (3, 7, 11, 14, 17, 20, 24, 27, 30, 33, 39):
+              time.sleep(max(0, result['anchorMs'] / 1000 + second - time.time()))
+              print('取样', second, '实际秒数', round(time.time() - result['anchorMs'] / 1000, 2))
+              simctl('io', 'screenshot', '--type=png', str(output / f'island-{second:02}.png'))
+          simctl('uninstall', bundle)
+          PY
 
       - name: 提取原生场景结果
         if: ${{ !cancelled() }}
@@ -414,6 +452,7 @@ jobs:
             ${{ runner.temp }}/LukMusic-XCTest-summary.json
             ${{ runner.temp }}/LukMusic-XCTest-tests.json
             ${{ runner.temp }}/LukMusic-System.json
+            ${{ runner.temp }}/LukMusic-Island
             ${{ runner.temp }}/LukMusic-Runtime.log
             ${{ runner.temp }}/LukMusic-App.log
             ${{ runner.temp }}/LukMusic-Network.log
@@ -514,6 +553,20 @@ jobs:
           flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart \
             --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" \
             --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
+          if [[ "$GITHUB_REF_NAME" == codex/iphone45-lyrics-47 ]]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          app = Path('build/ios/iphoneos/Runner.app')
+          runner = (app / 'Runner').read_bytes()
+          for marker in (b'inlineDesktopLyrics', b'setControlsStyle:', b'LukMusic.LyricsHandoff',
+                         b'com.apple.springboard.lockstate', b'com.apple.springboard.hasBlankedScreen'):
+              if marker not in runner:
+                  raise SystemExit(f'个人歌词配置缺失 {marker!r}')
+          extension = (app / 'PlugIns/LukMusicWidgets.appex/LukMusicWidgets').read_bytes()
+          if b'LukLyricsTimeFormatStyle' in extension:
+              raise SystemExit('实时活动仍包含系统无法解档的自定义日期格式')
+          PY
+          fi
           args=(--profile "$IOS_ACCEPTANCE_PROFILE" --verify-extensions)
           if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then args+=(--effects-dir "$RUNNER_TEMP/lukmusic-product-effects"); fi
           python3 scripts/package_ios.py "${args[@]}"
@@ -611,7 +664,7 @@ jobs:
         id: native
         run: |
           set -o pipefail
-          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Effects.xcresult" -only-testing:RunnerTests/LukMusicEffectsDspTests -only-testing:RunnerTests/LukMusicEffectsLifecycleTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-Effects-XCTest.log"
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Effects.xcresult" -only-testing:RunnerTests/LukMusicEffectsDspTests -only-testing:RunnerTests/LukMusicEffectsLifecycleTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-Effects-XCTest.log"
       - name: 核对完整原生音效结果
         if: ${{ !cancelled() && steps.configured.outcome == 'success' }}
         run: |
