@@ -456,12 +456,15 @@ extension LukLyricsSchedule {
       let end = nextUpdate(after: current, columns: nil)
       let useMotion = parts.isEmpty && live?.lyricLabel == text
       var fraction: Double? = useMotion ? nil : 0
-      if let columns, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
+      if let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
          let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
          let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
-        // 实时动画未送达时，按句长保留起点、中间和末尾。短句直接接到末尾。
+        // 实时动画未送达时，相邻位置最多移动一个可视区，窄岛也能读到长句中间的字。
         let span = until.timeIntervalSince(origin)
-        let stops = span >= 2 && text.count > columns + 1 ? 2 : 1
+        let minimumStops = (text.count - 1) / columns
+        // 长句在首尾之间补足中间位置，每两秒至多再细分两步。
+        let pairs = min((text.count - columns) / 2, Int(min(span, 48) / 2))
+        let stops = max(minimumStops, 2 * pairs)
         for step in 1...stops {
           let target = Double(step) / Double(stops)
           let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))

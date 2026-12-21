@@ -311,7 +311,7 @@ jobs:
           PY
           echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
 
-      - name: 一次投递后在系统灵动岛取样 39 秒
+      - name: 一次播放采样后录制系统灵动岛至第 75 秒
         if: ${{ inputs.product-only && inputs.offline-sources && github.ref_name == 'codex/iphone45-lyrics-47' }}
         run: |
           set -euo pipefail
@@ -319,7 +319,7 @@ jobs:
           test -d "$app/PlugIns/LukMusicWidgets.appex"
           xcrun simctl install "$IOS_DEVICE" "$app"
           python3 - <<'PY'
-          import json, os, subprocess, time
+          import json, os, signal, subprocess, time
           from pathlib import Path
           device = os.environ['IOS_DEVICE']
           bundle = 'app.videomusic.player'
@@ -340,11 +340,25 @@ jobs:
           result = json.loads(report.read_text())
           if result['status'] != 'ready':
               raise SystemExit(result)
-          simctl('launch', 'com.apple.Preferences')
-          for second in (3, 7, 11, 14, 17, 20, 24, 27, 30, 33, 39):
-              time.sleep(max(0, result['anchorMs'] / 1000 + second - time.time()))
-              print('取样', second, '实际秒数', round(time.time() - result['anchorMs'] / 1000, 2))
-              simctl('io', 'screenshot', '--type=png', str(output / f'island-{second:02}.png'))
+          anchor = result['anchorMs'] / 1000
+          video = output / 'island.mp4'
+          recording = subprocess.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)])
+          try:
+              simctl('launch', 'com.apple.Preferences')
+              for second in (8, 17, 24, 30, 35, 40, 46, 50, 54, 58, 62, 67, 74):
+                  time.sleep(max(0, anchor + second - time.time()))
+                  if time.time() - anchor > second + 2:
+                      print('截图延迟，改用录屏核对', second)
+                      continue
+                  start = time.time() - anchor
+                  simctl('io', 'screenshot', '--type=png', str(output / f'island-{second:02}.png'))
+                  print('取样', second, '实际秒数', round(start, 2), round(time.time() - anchor, 2))
+              time.sleep(max(0, anchor + 75 - time.time()))
+          finally:
+              recording.send_signal(signal.SIGINT)
+              recording.wait(timeout=45)
+          if not video.is_file() or video.stat().st_size == 0:
+              raise SystemExit('模拟器灵动岛录屏缺失')
           simctl('uninstall', bundle)
           PY
 

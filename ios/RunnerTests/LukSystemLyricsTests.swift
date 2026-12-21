@@ -1182,6 +1182,31 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(content.displaySegments(at: anchor, columns: 3).map(\.text), [lyrics[0]])
   }
 
+  func testScheduledIslandCoversEveryCharacterInNarrowAndCompactViews() throws {
+    let anchor = Date(timeIntervalSince1970: 1_800_000_000)
+    let texts = ["一二三四五六七八九十", "风吹过山川和海洋我们再相见"]
+    let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1, offset: 0,
+      duration: 18, initialLine: "前奏", title: "歌名", artist: "", lines: [
+        .init(time: 2, text: texts[0]), .init(time: 10, text: texts[1]),
+      ])
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: "前奏", detail: "", playing: true)
+    state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
+    for columns in [2, 3, 4] {
+      let segments = state.displaySegments(at: anchor, columns: columns)
+      for text in texts {
+        let positions = segments.filter { $0.text == text }.compactMap(\.fraction)
+        XCTAssertEqual(positions.first, 0)
+        XCTAssertEqual(positions.last, 1)
+        XCTAssertGreaterThanOrEqual(positions.count, 7, "八秒长句应有连续的中间位置")
+        for (previous, next) in zip(positions, positions.dropFirst()) {
+          XCTAssertGreaterThan(next, previous)
+          XCTAssertLessThanOrEqual((next - previous) * Double(text.count - columns), Double(columns) + 1e-6,
+                                   "\(columns) 字窗口跳过了部分歌词：\(text)")
+        }
+      }
+    }
+  }
+
   func testActivityDisplayUsesSampleTimeRateAndTruncation() throws {
     let anchor = Date(timeIntervalSince1970: 1_800_000_000)
     let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 2.5, speed: 2, offset: -0.5,

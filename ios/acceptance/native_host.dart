@@ -54,17 +54,22 @@ Future<void> _probeLyrics() async {
       'title': '模拟器歌词验收',
       'position': 0.0,
       'speed': 1.0,
-      'duration': 44.0,
+      'duration': 244.0,
       'playing': true,
       'measuredLyrics': true,
       'cardLyrics': true,
-      'lines': const [
+      'lines': [
         {'time': 5.0, 'text': '星光'},
-        {'time': 10.0, 'text': '一二三四五六七八九十'},
-        {'time': 18.0, 'text': '山海'},
-        {'time': 23.0, 'text': '春风吹过远方的山和海'},
-        {'time': 31.0, 'text': '归途'},
-        {'time': 36.0, 'text': '终章'},
+        {'time': 14.0, 'text': '山海'},
+        {'time': 22.0, 'text': '一二三四五六七八九十'},
+        {'time': 32.0, 'text': '归途'},
+        {'time': 38.0, 'text': '春风吹过远方的山和海'},
+        {'time': 48.0, 'text': '星辰'},
+        {'time': 52.0, 'text': '风吹过山川和海洋我们再相见'},
+        {'time': 64.0, 'text': '远航'},
+        {'time': 70.0, 'text': '终章'},
+        // 歌词行数超过一轮显示容量，验证整批视图归档后的表现。
+        for (var i = 0; i < 55; i++) {'time': 78.0 + i * 3, 'text': '第$i句后续歌词'},
       ],
     });
     if (accepted != true) throw StateError('歌词时间表未被接收');
