@@ -419,7 +419,7 @@ jobs:
           import json, os, signal, subprocess as sp, time, shutil
           from pathlib import Path
 
-          def sim(*args, timeout=70, check=True):
+          def sim(*args, timeout=300, check=True):
               return sp.run(['xcrun','simctl',*args], capture_output=True, text=True, timeout=timeout,check=check).stdout.strip()
 
           out = Path('recordings')
