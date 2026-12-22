@@ -1,4 +1,4 @@
-name: LukMusic iPhone 26.2 灵动岛专项验收
+name: LukMusic iOS 26.2 灵动岛稳定横移验证
 
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
   island:
     if: github.ref_name == 'codex/iphone49-sim26'
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
@@ -267,51 +267,10 @@ jobs:
 
           shared = Path('ios/Shared/LukLyricsActivity.swift')
           source = shared.read_text()
-          old = """  let countsDown: Bool
-
-            var body: some View {"""
-          new = """  let countsDown: Bool
-            var horizontalScale: CGFloat = 1.5
-
-            var body: some View {"""
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          old = ".scaleEffect(x: countsDown ? -1.5 : 1.5, y: 40)"
-          new = ".scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)"
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          old = """    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
-                scrollingLine(part, viewport: viewport)
-              }"""
-          new = r"""    let parts = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
-              ZStack {
-                if let first = parts.first {
-                  scrollingLine(first, viewport: viewport)
-                    .mask { LukLyricBoundary(date: first.end, countsDown: true, horizontalScale: 120) }
-                }
-                ForEach(parts.indices.dropFirst(), id: \.self) { index in
-                  let part = parts[index]
-                  scrollingLine(part, viewport: viewport)
-                    .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
-                    .mask { LukLyricBoundary(date: part.end, countsDown: true, horizontalScale: 120) }
-                    .transition(.identity)
-                }
-              }
-              .accessibilityElement(children: .ignore)
-              .accessibilityLabel(Text(verbatim: parts.first?.text ?? state.lyricLabel))"""
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          old = r"""      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-                .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")"""
-          new = r"""      .id("\(state.islandMotion?.lineIndex ?? -1):\(text):\(fraction)")"""
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          head = source.index('      .mask(LinearGradient(stops:')
-          suffix = '], startPoint: .leading, endPoint: .trailing))'
-          tail = source.index(suffix, head) + len(suffix)
-          source = source[:head] + '      .clipped()' + source[tail:]
-          source = source.replace('    let fade = min(0.14, 4 / viewport)\n', '')
-          shared.write_text(source)
+          start = source.index('private struct LukLyricBoundary: View {')
+          end = source.index('struct LukWidgetSnapshot:', start)
+          replacement = 'private struct LukLyricBoundary: View {\n  let date: Date?\n  let countsDown: Bool\n  var horizontalScale: CGFloat = 1.5\n\n  var body: some View {\n    if let date {\n      let interval = date.addingTimeInterval(-0.05)...date\n      ProgressView(timerInterval: interval, countsDown: countsDown) {\n        EmptyView()\n      } currentValueLabel: {\n        EmptyView()\n      }\n      .progressViewStyle(.linear)\n      .labelsHidden()\n      .tint(.white)\n      .background(Color.black)\n      .compositingGroup()\n      .brightness(-0.25)\n      .contrast(30)\n      .luminanceToAlpha()\n      .scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)\n      .id(date)\n      .transition(.identity)\n    } else {\n      Color.white\n    }\n  }\n}\n\nstruct LukTimedLyrics<Content: View>: View {\n  let state: LukLyricsActivity.ContentState\n  var columns: Int? = nil\n  var isStale = false\n  @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content\n\n  var body: some View {\n    let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)\n    if segments.count == 1, let only = segments.first {\n      content(only)\n    } else {\n      ZStack(alignment: columns == nil ? .leading : .center) {\n        ForEach(segments.indices, id: \\.self) { index in\n          let part = segments[index]\n          content(part)\n            .mask { LukLyricBoundary(date: part.start, countsDown: false) }\n            .mask { LukLyricBoundary(date: part.end, countsDown: true) }\n            .transition(.identity)\n        }\n      }\n      .accessibilityElement(children: .ignore)\n      .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))\n    }\n  }\n}\n\n// 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。\nstruct LukIslandPage: View {\n  enum SizeClass {\n    case limited, minimal, compact\n\n    var scheduledColumns: Int {\n      switch self {\n      case .limited: return 2\n      case .minimal: return 3\n      case .compact: return 4\n      }\n    }\n  }\n\n  let state: LukLyricsActivity.ContentState\n  let sizeClass: SizeClass\n  var isStale = false\n\n  private let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)\n\n  var body: some View {\n    let height: CGFloat = sizeClass == .limited ? 28 : 36\n    let width: CGFloat = sizeClass == .compact ? 46 : height\n    let viewport = width - 4\n    let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)\n    ZStack {\n      if let current = segments.first {\n        currentLine(current, viewport: viewport)\n      }\n      ZStack {\n        ForEach(segments.dropFirst(), id: \\.start) { part in\n          scheduledLine(part, viewport: viewport)\n            .background(Color.black)\n            .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }\n            .transition(.identity)\n        }\n      }\n      .transition(.identity)\n    }\n    .clipped()\n    .frame(width: width, height: height)\n    .clipShape(Capsule().inset(by: 0.7))\n    .accessibilityElement(children: .ignore)\n    .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))\n  }\n\n  private func currentLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {\n    let text = part.text\n    let distance = overflow(text, viewport: viewport)\n    let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))\n    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))\n    let motion = state.playing && !isStale && part.fraction == nil ? state.islandMotion : nil\n    let duration = motion?.duration ?? 0\n    let travel = distance * CGFloat(fraction - (motion?.startFraction ?? fraction))\n    let entry: AnyTransition = duration > 0 && travel > 0\n      ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity\n    // 正常样本复用排程锚点。暂停及拖动会更换锚点，重入时从新位置继续平移。\n    let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSinceReferenceDate ?? 0\n    let track = state.playback?.trackID ?? "\\(state.title):\\(state.artist)"\n    let row = state.islandMotion?.lineIndex ?? -1\n    return lyricText(text)\n      .offset(x: -distance * CGFloat(fraction))\n      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)\n      .id("\\(track):\\(row):\\(text):\\(anchor):\\(state.playing):\\(isStale)")\n      .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))\n      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)\n  }\n\n  private func scheduledLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {\n    let distance = overflow(part.text, viewport: viewport)\n    let fraction = min(1, max(0, part.fraction ?? 0))\n    return lyricText(part.text)\n      .offset(x: -distance * CGFloat(fraction))\n      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)\n  }\n\n  private func overflow(_ text: String, viewport: CGFloat) -> CGFloat {\n    max(0, ceil((text as NSString).size(withAttributes: [.font: font]).width) - viewport)\n  }\n\n  private func lyricText(_ text: String) -> some View {\n    Text(verbatim: text)\n      .font(Font(font)).lineLimit(1).fixedSize()\n      .contentTransition(.identity)\n  }\n}\n\n'
+          shared.write_text(source[:start] + replacement + source[end:])
           PY
           ruby - <<'RUBY'
           require 'xcodeproj'
@@ -360,6 +319,7 @@ jobs:
           xcodebuild -quiet -project Probe.xcodeproj -target Runner -target CaptureClock -sdk iphonesimulator -configuration Release \
             SYMROOT="$PWD/products" OBJROOT="$PWD/obj" ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+          xcrun --sdk macosx swiftc -O CapturePTS.swift -o capture-pts
       - name: 连续采样及停止投递对照
         run: |
           python3 - <<'PY'
@@ -419,7 +379,7 @@ jobs:
                       '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', str(path)],
                       text=True, timeout=150)
                   return sorted(float(frame['best_effort_timestamp_time']) for frame in json.loads(raw)['frames'])
-              raw = sp.check_output(['xcrun', '--sdk', 'macosx', 'swift', 'CapturePTS.swift', str(path)],
+              raw = sp.check_output(['./capture-pts', str(path)],
                   text=True, timeout=150)
               return sorted(float(line) for line in raw.splitlines())
 
@@ -521,7 +481,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: LukMusic-Island-26-insertion
+          name: LukMusic-Island-26-stable
           path: recordings/
           if-no-files-found: warn
           retention-days: 1
