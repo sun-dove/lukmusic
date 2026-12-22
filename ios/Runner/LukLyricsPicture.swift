@@ -288,9 +288,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     if CMTimebaseGetRate(timebase) != timeline.speed {
       CMTimebaseSetRate(timebase, rate: timeline.speed)
     }
-    let row = desktopLyrics ? timeline.activityDisplay(at: now) : timeline.display(at: now)
+    let row = desktopLyrics ? timeline.desktopDisplay(at: now) : timeline.display(at: now)
     var progress = desktopLyrics ? timeline.desktopProgress(for: row, at: now) : nil
-    if let target = progress, timeline.measuredLyrics, timeline.speed > 0, !force,
+    if timeline.desktopRenderMode == nil, let target = progress, timeline.measuredLyrics, timeline.speed > 0, !force,
        let previous = lastImage, previous.row.line == row.line, let prior = previous.desktopProgress,
        target > prior {
       // 只在两次已收到的实测位置之间补帧，回拖、停播或换句立即落到新位置。

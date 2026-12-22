@@ -11,7 +11,9 @@ import '../../features/player/presentation/providers/lyrics_provider.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
 import '../../lyrics/lyrics_progress.dart';
 import '../../lyrics/models/lyrics_line.dart';
+import '../ik/ik_estimated_word_preview.dart';
 import '../ik/ik_impulse_runtime.dart';
+import '../ik/ik_lyrics_render_mode.dart';
 import '../ik/ik_playback_clock.dart';
 import '../ik/ik_player_lyrics_style.dart';
 import '../ik/ik_windows_preview.dart';
@@ -78,7 +80,9 @@ class IosSystemLyrics extends ChangeNotifier {
           previous.isTransitioning != next.isTransitioning ||
           previous.playbackSpeed != next.playbackSpeed ||
           previous.error != next.error;
-      if (changed || (_listening && _clock == null)) {
+      final durationChanged =
+          _sentTiming?.duration != null && previous?.duration != next.duration;
+      if (changed || durationChanged || (_listening && _clock == null)) {
         unawaited(_sync(force: changed));
       }
     }, fireImmediately: true);
@@ -117,6 +121,7 @@ class IosSystemLyrics extends ChangeNotifier {
   int _revision = 0;
   String? _sentKey;
   LyricsDocument? _sentDocument;
+  ({IkLyricsRenderMode mode, Duration? duration})? _sentTiming;
   String? _sentStatus;
   IkPlaybackClockSource? _clock;
   StreamSubscription<IkPlaybackClockSnapshot>? _clockSubscription;
@@ -279,6 +284,7 @@ class IosSystemLyrics extends ChangeNotifier {
       _clock = null;
       _sentKey = null;
       _sentDocument = null;
+      _sentTiming = null;
       _sentStatus = null;
       unawaited(_appearanceChanges?.cancel());
       _appearanceChanges = null;
@@ -292,6 +298,14 @@ class IosSystemLyrics extends ChangeNotifier {
     _listeners.add(
       ref.listen(lyricsOffsetProvider, (_, _) => unawaited(_sync(force: true))),
     );
+    if (_card != null && ikWordLyricsPreview) {
+      _listeners.add(
+        ref.listen(
+          ikLyricsRenderModeProvider,
+          (_, _) => unawaited(_sync(force: true)),
+        ),
+      );
+    }
     if (ikClearImpulsePreviewEnabled) {
       _listeners.add(
         ref.listen(
@@ -433,11 +447,22 @@ class IosSystemLyrics extends ChangeNotifier {
         : raw?.hasError == true
         ? '歌词暂不可用'
         : '暂无歌词';
+    final mode = _listening && _card != null && ikWordLyricsPreview
+        ? ref.read(ikLyricsRenderModeProvider)
+        : null;
+    final estimate =
+        mode == IkLyricsRenderMode.estimated &&
+        doc != null &&
+        doc.format != LyricsFormat.unknown;
+    final timing = mode == null
+        ? null
+        : (mode: mode, duration: estimate ? player.duration : null);
     final includeLines =
         _listening &&
         (resend ||
             key != _sentKey ||
             !identical(doc, _sentDocument) ||
+            timing != _sentTiming ||
             _sentStatus != status);
     final clock = _clock;
     final tick = clock?.snapshot;
@@ -455,10 +480,11 @@ class IosSystemLyrics extends ChangeNotifier {
             tick.status == IkPlaybackClockStatus.unavailable);
     // 系统歌词等播放器报出新位置再换句。锁屏时旧样本的外推可能跨过句首。
     final measured = _card != null && matching;
+    final sampleTime = measured ? clock!.elapsed : Duration.zero;
     final expired =
         measured &&
         tick.status == IkPlaybackClockStatus.sampled &&
-        clock!.elapsed - tick.observedAt >=
+        sampleTime - tick.observedAt >=
             IkPlaybackClockSnapshot.extrapolationLimit;
     if (expired) _lastTick = null;
     final position = matching
@@ -509,6 +535,34 @@ class IosSystemLyrics extends ChangeNotifier {
     }
     if (!_connected || (cardOnly && !lineChanged)) return;
     double seconds(Duration duration) => duration.inMicroseconds / 1000000;
+    Map<String, Object> encodeLine(int index) {
+      final original = timeline[index];
+      final value = estimate
+          ? ikEstimatedWordTimingLine(
+              original,
+              nextTimestamp: index + 1 < timeline.length
+                  ? timeline[index + 1].timestamp
+                  : null,
+              trackDuration: player.duration,
+            )
+          : original;
+      return {
+        'time': seconds(value.timestamp),
+        'text': value.text,
+        'translation': value.translation ?? '',
+        if (!identical(value, original)) 'estimated': true,
+        if (value.hasWordTiming)
+          'words': [
+            for (final word in value.words!)
+              {
+                'word': word.word,
+                'start': seconds(word.start),
+                'duration': seconds(word.duration),
+              },
+          ],
+      };
+    }
+
     final revision = ++_revision;
     final appearance = _appearance;
     final mixing =
@@ -520,6 +574,8 @@ class IosSystemLyrics extends ChangeNotifier {
       'title': song?.name ?? '',
       'artist': song?.artistNames ?? '',
       'position': seconds(position),
+      if (mode != null && measured && (running || expired) && player.isPlaying)
+        'desktopPosition': seconds(tick.positionAt(sampleTime)),
       'playing':
           player.isPlaying &&
           !player.isTransitioning &&
@@ -545,24 +601,10 @@ class IosSystemLyrics extends ChangeNotifier {
       if (appearance != null &&
           (resend || !identical(appearance, _sentAppearance)))
         'style': appearance,
-      if (includeLines)
-        'lines': [
-          for (final line in timeline)
-            {
-              'time': seconds(line.timestamp),
-              'text': line.text,
-              'translation': line.translation ?? '',
-              if (line.hasWordTiming)
-                'words': [
-                  for (final word in line.words!)
-                    {
-                      'word': word.word,
-                      'start': seconds(word.start),
-                      'duration': seconds(word.duration),
-                    },
-                ],
-            },
-        ],
+      if (includeLines) ...{
+        if (mode != null) 'desktopRenderMode': mode.name,
+        'lines': List.generate(timeline.length, encodeLine, growable: false),
+      },
     };
     try {
       final accepted = await channel.invokeMethod<bool>('sync', packet);
@@ -577,6 +619,7 @@ class IosSystemLyrics extends ChangeNotifier {
       if (includeLines) {
         _sentKey = key;
         _sentDocument = doc;
+        _sentTiming = timing;
         _sentStatus = status;
       }
       final lifecycle = WidgetsBinding.instance.lifecycleState;

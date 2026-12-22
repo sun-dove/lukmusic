@@ -2,6 +2,6 @@
 abstract final class IkVersion {
   static const name = 'LukMusic';
   static const version = '0.6.7';
-  static const build = 48;
+  static const build = 49;
   static const label = 'LukMusic · 0.6.7';
 }

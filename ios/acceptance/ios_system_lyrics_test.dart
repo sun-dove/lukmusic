@@ -11,6 +11,8 @@ import 'package:mconnect/features/player/presentation/providers/player_provider.
 import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/video_app/ik/ik_estimated_word_preview.dart';
+import 'package:mconnect/video_app/ik/ik_lyrics_render_mode.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
 import 'package:mconnect/video_app/ios/ios_playback_mix.dart';
@@ -56,6 +58,8 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
 
   void switchTo(Song song) =>
       state = PlayerState(currentSong: song, isPlaying: true);
+  void setDuration(Duration duration) =>
+      state = state.copyWith(duration: duration);
   void restore(Song song, Duration position) =>
       state = PlayerState(currentSong: song, position: position);
   void clear() => state = const PlayerState();
@@ -341,6 +345,89 @@ void main() {
     expect(service.pipActive, isTrue);
     await checkPosition(600);
   });
+
+  if (ikWordLyricsPreview) {
+    test('桌面横条复用播放页估算，按曲长更新尾句，切换模式保留真实字时', () async {
+      await Hive.openBox('settings', bytes: Uint8List(0));
+      container.dispose();
+      player = _Player()..switchTo(_song);
+      clock.sample(2, song: _song, notify: false);
+      container = makeContainer(withCard: true);
+      const plain = LyricsLine(timestamp: Duration.zero, text: '长句后的间奏');
+      const tail = LyricsLine(timestamp: Duration(seconds: 13), text: '最后一行');
+      const document = LyricsDocument(
+        format: LyricsFormat.lrc,
+        lines: [
+          plain,
+          LyricsLine(
+            timestamp: Duration(seconds: 12),
+            text: '真实',
+            words: [
+              WordTiming(
+                word: '真实',
+                start: Duration(milliseconds: 12100),
+                duration: Duration(milliseconds: 650),
+              ),
+            ],
+          ),
+          tail,
+        ],
+      );
+      final service = container.read(iosSystemLyricsProvider);
+      oldLyrics.complete(document);
+      await container.read(lyricsProvider.future);
+      await service.refresh();
+      List rows() => packets.last['lines'] as List;
+      void checkTiming(int index, LyricsLine expected) {
+        expect(rows()[index]['words'], [
+          for (final word in expected.words!)
+            {
+              'word': word.word,
+              'start': word.start.inMicroseconds / 1000000,
+              'duration': word.duration.inMicroseconds / 1000000,
+            },
+        ]);
+      }
+
+      checkTiming(
+        0,
+        ikEstimatedWordTimingLine(
+          plain,
+          nextTimestamp: const Duration(seconds: 12),
+        ),
+      );
+      checkTiming(1, document.lines[1]);
+      checkTiming(2, ikEstimatedWordTimingLine(tail));
+      expect(rows().first['estimated'], isTrue);
+      expect(rows()[1]['estimated'], isNull);
+      expect(plain.words, isNull);
+      for (final age in [180, 400]) {
+        clock.elapsed = clock.snapshot.observedAt + Duration(milliseconds: age);
+        await service.refresh();
+        expect(packets.last['position'], 2.0);
+        expect(packets.last['desktopPosition'], age == 180 ? 2.18 : 2.25);
+        expect(packets.last['speed'], age == 180 ? 1.0 : 0.0);
+      }
+      packets.clear();
+      const length = Duration(milliseconds: 13600);
+      player.setDuration(length);
+      await Future<void>.delayed(Duration.zero);
+      checkTiming(2, ikEstimatedWordTimingLine(tail, trackDuration: length));
+      final mode = container.read(ikLyricsRenderModeProvider.notifier);
+      for (final value in [IkLyricsRenderMode.timed, IkLyricsRenderMode.line]) {
+        packets.clear();
+        await mode.setMode(value);
+        await Future<void>.delayed(Duration.zero);
+        expect(packets.single['desktopRenderMode'], value.name);
+        expect(rows().first['words'], isNull);
+        checkTiming(1, document.lines[1]);
+      }
+      await mode.setMode(IkLyricsRenderMode.estimated);
+      await Future<void>.delayed(Duration.zero);
+      checkTiming(2, ikEstimatedWordTimingLine(tail, trackDuration: length));
+      expect(lyricsLoads, 1);
+    });
+  }
 
   test('同时播放时显示带控制的歌词卡，切换系统混音立即同步并保留播放卡数据', () async {
     var system = true;

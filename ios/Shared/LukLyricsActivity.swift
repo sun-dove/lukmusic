@@ -133,6 +133,8 @@ struct LukLyricsSchedule: Codable, Hashable {
   let artist: String
   var lines: [Line]
   var truncatedAt: Double?
+  // 时间表可能从歌曲中段截取，重复的歌词仍需按原行号区分。
+  var firstLineIndex: Int?
 
   init(anchorDate: Date, anchorPosition: Double, speed: Double, offset: Double,
        duration: Double, initialLine: String, title: String, artist: String,
@@ -213,6 +215,7 @@ struct LukLyricsSchedule: Codable, Hashable {
           schedule.anchorDate.timeIntervalSince1970.isFinite, schedule.anchorPosition.isFinite,
           schedule.speed.isFinite, schedule.speed >= 0, schedule.offset.isFinite,
           schedule.duration.isFinite, schedule.duration >= 0,
+          (0...(Int.max - schedule.lines.count)).contains(schedule.firstLineIndex ?? 0),
           schedule.truncatedAt?.isFinite != false,
           schedule.lines.allSatisfy({ $0.time.isFinite && $0.text.utf8.count <= 380 }),
           ordered else { return nil }
@@ -434,29 +437,34 @@ extension LukLyricsActivity.ContentState {
     guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
       return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
     }
-    return schedule.segments(from: date, columns: columns, live: isStale ? nil : self)
+    return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
   }
 }
 
 extension LukLyricsSchedule {
-  fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState?)
+  fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)
     -> [LukLyricsActivity.ContentState.DisplaySegment] {
     typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
     let song = Self.islandText(title)
     let fallback = song.isEmpty ? "暂无歌词" : song
+    let trackEnd = duration > 0 ? anchorDate.addingTimeInterval((duration - anchorPosition) / speed) : nil
     var parts: [Segment] = []
     var current = max(date, anchorDate)
     var start: Date?
     // 限制一个系统视图内的定时器数量。每次系统取新视图都从当时的播放位置重新铺排。
     let limit = 48
     while parts.count < limit {
+      if let trackEnd, current >= trackEnd { break }
       let cursor = displayCursor(at: current, columns: nil)
       let value = Self.islandText(line(at: current))
       let text = value.isEmpty ? fallback : value
-      let end = nextUpdate(after: current, columns: nil)
-      let useMotion = parts.isEmpty && live?.lyricLabel == text
-      var fraction: Double? = useMotion ? nil : 0
-      if let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
+      let end = nextUpdate(after: current, columns: nil) ?? (cursor.truncated ? nil : trackEnd)
+      let matchesIndex = firstLineIndex.map { live.islandMotion?.lineIndex == $0 + cursor.lineIndex } ?? true
+      let motion = parts.isEmpty && matchesIndex && live.lyricLabel == text ? live.islandMotion : nil
+      // 当前整行由 SwiftUI 平移。系统标记过期后才从已送达的位置接续，避免倒退或抢切。
+      let useMotion = !isStale && (motion?.duration ?? 0) > 0
+      var fraction: Double? = useMotion ? nil : motion?.fraction ?? 0
+      if !useMotion, let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
          let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
          let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
         // 实时动画未送达时，相邻位置最多移动一个可视区，窄岛也能读到长句中间的字。
@@ -469,8 +477,8 @@ extension LukLyricsSchedule {
           let target = Double(step) / Double(stops)
           let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
           if boundary <= current {
-            if !useMotion { fraction = target }
-          } else if target > (fraction ?? live?.islandMotion?.fraction ?? 0), parts.count + 1 < limit {
+            fraction = max(fraction ?? 0, target)
+          } else if target > (fraction ?? 0), parts.count + 1 < limit {
             parts.append(Segment(text: text, start: start, end: boundary, fraction: fraction))
             start = boundary
             fraction = target

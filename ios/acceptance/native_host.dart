@@ -36,7 +36,7 @@ Future<void> _probeLyrics() async {
       }
     }
 
-    // 仅送一次实测位置。后续取样和刷新都不补发，用于检查系统独立换句。
+    // 前十二秒连续采样，随后停止投递，分别观察整行平移和系统独立换句。
     channel.setMethodCallHandler((call) async => call.method == 'state');
     final owner = 'lyrics-probe-${DateTime.now().microsecondsSinceEpoch}';
     final initial = await channel.invokeMapMethod<String, dynamic>('ready', {
@@ -47,19 +47,25 @@ Future<void> _probeLyrics() async {
       await channel.invokeMethod<void>('stopLock');
     }
     result['anchorMs'] = DateTime.now().millisecondsSinceEpoch;
-    final accepted = await channel.invokeMethod<bool>('sync', {
+    final elapsed = Stopwatch()..start();
+    final playback = {
       'owner': owner,
       'key': 'local:lyrics-probe',
-      'revision': 1,
       'title': '模拟器歌词验收',
-      'position': 0.0,
       'speed': 1.0,
       'duration': 244.0,
       'playing': true,
       'measuredLyrics': true,
       'cardLyrics': true,
+    };
+    final accepted = await channel.invokeMethod<bool>('sync', {
+      ...playback,
+      'revision': 1,
+      'position': 0.0,
       'lines': [
-        {'time': 5.0, 'text': '星光'},
+        {'time': 2.0, 'text': '一二三四五六七八九十'},
+        {'time': 6.0, 'text': '春风吹过远方的山和海'},
+        {'time': 10.0, 'text': '春风吹过远方的山和海'},
         {'time': 14.0, 'text': '山海'},
         {'time': 22.0, 'text': '一二三四五六七八九十'},
         {'time': 32.0, 'text': '归途'},
@@ -75,6 +81,19 @@ Future<void> _probeLyrics() async {
     if (accepted != true) throw StateError('歌词时间表未被接收');
     final state = await channel.invokeMapMethod<String, dynamic>('startLock');
     if (state?['lockActive'] != true) throw StateError('歌词实时活动未启动');
+    var revision = 1;
+    Timer.periodic(const Duration(milliseconds: 200), (timer) async {
+      final position = elapsed.elapsedMicroseconds / 1000000;
+      if (position >= 12) {
+        timer.cancel();
+        return;
+      }
+      await channel.invokeMethod<bool>('sync', {
+        ...playback,
+        'revision': ++revision,
+        'position': position,
+      });
+    });
     result['status'] = 'ready';
   } catch (error) {
     result['status'] = 'error';

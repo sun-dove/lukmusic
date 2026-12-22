@@ -30,6 +30,7 @@ private struct LukLyricLine {
   let time: Double
   let text: String
   let translation: String
+  let estimated: Bool
   private let cues: [(start: Double, end: Int, duration: Double)]
 
   init?(values: [String: Any]) {
@@ -38,6 +39,7 @@ private struct LukLyricLine {
     self.time = time
     self.text = text
     self.translation = values["translation"] as? String ?? ""
+    self.estimated = values["estimated"] as? Bool ?? false
     let string = text as NSString
     var cursor = 0
     var highlights: [(start: Double, end: Int, duration: Double)] = []
@@ -72,6 +74,8 @@ private struct LukLyricLine {
 }
 
 struct LukLyricsTimeline {
+  enum DesktopRenderMode: String { case line, timed, estimated }
+  private(set) var desktopRenderMode: DesktopRenderMode?
   private(set) var revision = -1
   private(set) var key = ""
   private(set) var title = ""
@@ -82,6 +86,8 @@ struct LukLyricsTimeline {
   private(set) var measuredLyrics = false
   private(set) var style = LukLyricsStyle()
   private(set) var position = 0.0
+  private var desktopPosition = 0.0
+  private var islandEntryPosition = 0.0
   private(set) var observedAt = 0.0
   private var sampleRequested = false
   private var offset = 0.0
@@ -91,9 +97,12 @@ struct LukLyricsTimeline {
   mutating func update(_ values: [String: Any], now: Double) -> Bool {
     guard let next = values["revision"] as? Int, next > revision,
           let song = values["key"] as? String else { return false }
+    let resetMotion = revision < 0 || song != key || values["discontinuity"] as? Bool == true
+      || now - observedAt > 0.45
     revision = next
-    if song != key { lines.removeAll(); key = song }
+    if song != key { lines.removeAll(); desktopRenderMode = nil; key = song }
     if let input = values["lines"] as? [[String: Any]] {
+      desktopRenderMode = (values["desktopRenderMode"] as? String).flatMap(DesktopRenderMode.init(rawValue:))
       lines = input.enumerated().compactMap { index, item -> (Int, LukLyricLine)? in
         guard let line = LukLyricLine(values: item) else { return nil }
         return (index, line)
@@ -103,6 +112,8 @@ struct LukLyricsTimeline {
     artist = values["artist"] as? String ?? ""
     statusText = values["statusText"] as? String ?? "暂无歌词"
     position = max(0, values["position"] as? Double ?? 0)
+    if resetMotion { islandEntryPosition = position }
+    desktopPosition = values["desktopPosition"] as? Double ?? position
     duration = max(0, values["duration"] as? Double ?? 0)
     speed = max(0, values["speed"] as? Double ?? 0)
     playing = values["playing"] as? Bool ?? (speed > 0)
@@ -173,7 +184,7 @@ struct LukLyricsTimeline {
     let line = lines[low - 1]
     return LukLyricsDisplay(line: line.text,
       detail: !line.translation.isEmpty ? line.translation : (low < lines.count ? lines[low].text : ""),
-      highlightedLength: line.highlightedLength(at: time))
+      highlightedLength: line.estimated ? nil : line.highlightedLength(at: time))
   }
 }
 
@@ -209,6 +220,13 @@ extension LukLyricsTimeline {
     let target = min(steps, floor(progress / interval) + 1)
     // 留出下一次实测样本的送达时间，末段在句尾前停稳。
     let duration = target < steps ? min(1.9, interval + min(0.15, interval * 0.15)) : interval
+    // 定位或断更恢复可能落在一段的中间。固定这次进入的位置，同段后续采样沿用它。
+    let entry = (lyricTime(islandEntryPosition) - range.lowerBound) / speed - hold
+    let missed = entry - (target - 1) * interval
+    if missed > 0.25, entry <= progress, missed <= interval {
+      return .init(fraction: target / steps, duration: max(0, duration - missed),
+                   startFraction: entry / moving, lineIndex: index)
+    }
     return .init(fraction: target / steps, duration: duration,
                  startFraction: (target - 1) / steps, lineIndex: index)
   }
@@ -257,7 +275,7 @@ extension LukLyricsTimeline {
 private extension LukLyricLine {
   func scrollRange(until end: Double) -> ClosedRange<Double> {
     // 尾字后有间奏时让句尾停留。无逐字时间的行使用原句区间。
-    guard let first = cues.first, let last = cues.last, first.start >= time,
+    guard !estimated, let first = cues.first, let last = cues.last, first.start >= time,
           last.start > first.start, last.start < end else { return time...end }
     return first.start...last.start
   }
@@ -272,12 +290,28 @@ private extension LukLyricLine {
 }
 
 extension LukLyricsTimeline {
+  func desktopDisplay(at now: Double) -> LukLyricsDisplay {
+    let row = activityDisplay(at: now)
+    guard desktopRenderMode == .line else { return row }
+    return LukLyricsDisplay(line: row.line, detail: row.detail, highlightedLength: nil)
+  }
+
   // 返回折叠空白后的完整字符数和当前字内进度，仅供桌面横条绘制。
   func desktopProgress(for row: LukLyricsDisplay, at now: Double) -> Double? {
     let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
     let next = firstIndex(after: time)
     guard next > 0, lines[next - 1].text == row.line else { return nil }
     let line = lines[next - 1]
+    if let mode = desktopRenderMode {
+      guard mode != .line else { return nil }
+      // 与 IkPlaybackClockSnapshot 一样最多补 250 毫秒，只在当前实测句内寻找字时。
+      let frame = desktopPosition + max(0, now - observedAt) * speed
+      let limit = max(desktopPosition, seconds(at: observedAt + 0.25))
+      let frameTime = measuredLyrics ? lyricTime(min(frame, limit)) : time
+      let wordTime = next < lines.count ? min(frameTime, lines[next].time) : frameTime
+      guard let end = line.highlightedLength(at: wordTime) else { return nil }
+      return line.desktopWordProgress(at: wordTime, through: end)
+    }
     if let end = row.highlightedLength { return line.desktopWordProgress(at: time, through: end) }
     // 无时间戳的文档由播放器以单行零秒传入。
     guard lines.count > 1 || line.time > 0 else { return nil }
@@ -294,10 +328,12 @@ extension LukLyricsTimeline {
     let time = lyricTime(position)
     let firstIncluded = max(0, firstIndex(after: time) - 1)
     let sampleDate = date.addingTimeInterval(observedAt - uptime)
-    return LukLyricsSchedule(anchorDate: sampleDate, anchorPosition: position,
+    var schedule = LukLyricsSchedule(anchorDate: sampleDate, anchorPosition: position,
       speed: speed, offset: offset, duration: duration, initialLine: activityDisplay(at: uptime).line,
       title: title, artist: artist,
       lines: lines.dropFirst(firstIncluded).map { .init(time: $0.time, text: $0.text) })
+    schedule.firstLineIndex = firstIncluded
+    return schedule
   }
 
   // 与实测动画共用本句的字级区间。按段终点安排接续，计时器不能延长旧段。

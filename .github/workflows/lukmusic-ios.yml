@@ -311,7 +311,7 @@ jobs:
           PY
           echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
 
-      - name: 一次播放采样后录制系统灵动岛至第 75 秒
+      - name: 录制灵动岛实时平移和断更接续至第 75 秒
         if: ${{ inputs.product-only && inputs.offline-sources && github.ref_name == 'codex/iphone45-lyrics-47' }}
         run: |
           set -euo pipefail
