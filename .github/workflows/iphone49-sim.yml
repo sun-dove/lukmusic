@@ -1,4 +1,4 @@
-name: LukMusic iPhone 26.2 灵动岛预验证
+name: LukMusic iPhone 26.2 灵动岛专项验收
 
 on:
   push:
@@ -12,19 +12,18 @@ jobs:
   island:
     if: github.ref_name == 'codex/iphone49-sim26'
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 10
+          fetch-depth: 0
           persist-credentials: false
       - name: 核验产品源码并准备独立的模拟器宿主
         run: |
           set -euo pipefail
           xcodebuild -version
-          git fetch --no-tags origin refs/heads/codex/iphone45-lyrics-47:refs/remotes/origin/codex/iphone45-lyrics-47
           git diff --exit-code 4630207c7960d78cf7cf64565136f0382a57cd55 HEAD -- ios/ assets/ lib/
           if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
             gem install --user-install xcodeproj --no-document
@@ -83,7 +82,8 @@ jobs:
                 try session.setActive(true)
                 let url = Bundle.main.url(forResource: "tone", withExtension: "wav")!
                 let player = try AVAudioPlayer(contentsOf: url)
-                player.prepareToPlay()
+                player.numberOfLoops = -1
+                  player.prepareToPlay()
                 if player.play() { audio = player }
               } catch {
                 log("音频启动错误 \(error)")
@@ -135,6 +135,28 @@ jobs:
               if send("sync", packet) as? Bool != true { log("拒绝 \(revision)") }
             }
 
+            private var captureStarted = false
+            private var backgroundLogged = false
+
+            private func captureTick() {
+              if captureStarted {
+                sample()
+                return
+              }
+              guard UIApplication.shared.applicationState == .background else { return }
+              if !backgroundLogged {
+                backgroundLogged = true
+                log("后台 \(Date().timeIntervalSince1970)")
+              }
+              let marker = file.deletingLastPathComponent().appendingPathComponent("start-capture")
+              guard FileManager.default.fileExists(atPath: marker.path), let audio, audio.isPlaying else { return }
+              audio.currentTime = 0
+              base = Date()
+              captureStarted = true
+              log("开始 \(base.timeIntervalSince1970) 播放位置 \(audio.currentTime)")
+              sample()
+            }
+
             func start() async {
               guard !running else { return }
               running = true
@@ -145,11 +167,15 @@ jobs:
               _ = send("ready", ["owner": "tester", "keepLyricsOnLock": true])
               stopAt = short ? 19 : 31
               play()
+              guard audio?.isPlaying == true else { log("音频未启动"); return }
               base = Date()
-              sample()
+              _ = send("sync", ["owner": "tester", "key": "local:sample", "title": "验收", "revision": 0,
+                "playing": false, "speed": 0.0, "measuredLyrics": true, "cardLyrics": true,
+                "duration": 244.0, "position": 0.0, "lines": [["time": 0.0, "text": "待测"]]])
               let response = send("startLock", [:])
-              log("开始 \(base.timeIntervalSince1970) \(String(describing: response))")
+              log("就绪 \(Date().timeIntervalSince1970) \(String(describing: response))")
               guard let created = Activity<LukLyricsActivity>.activities.first else { log("未取得活动"); return }
+              log("活动已创建 \(created.activityState)")
               Task { @MainActor in
                 for await state in created.activityStateUpdates { self.log("活动 \(state)") }
               }
@@ -160,7 +186,7 @@ jobs:
                 }
               }
               let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sample() }
+                MainActor.assumeIsolated { self?.captureTick() }
               }
               pulse = timer
               RunLoop.main.add(timer, forMode: .common)
@@ -180,6 +206,43 @@ jobs:
             }
           }
           SWIFT
+          cat > CaptureClock.swift <<'SWIFT'
+          import Foundation
+          import SwiftUI
+
+          @main struct CaptureClockApp: App {
+            var body: some Scene {
+              WindowGroup {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { context in
+                  VStack(spacing: 14) {
+                    Text("灵动岛验收前台")
+                    Text(verbatim: String(format: "%.3f", context.date.timeIntervalSince1970))
+                      .monospacedDigit()
+                  }
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .background(Color.white)
+                  .foregroundStyle(Color.black)
+                }
+              }
+            }
+          }
+          SWIFT
+          cat > CapturePTS.swift <<'SWIFT'
+          import AVFoundation
+          import CoreMedia
+          import Foundation
+
+          let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let track = asset.tracks(withMediaType: .video).first else { exit(1) }
+          let reader = try AVAssetReader(asset: asset)
+          let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+          reader.add(output)
+          guard reader.startReading() else { exit(1) }
+          while let sample = output.copyNextSampleBuffer() {
+            print(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)))
+          }
+          guard reader.status == .completed else { exit(1) }
+          SWIFT
           python3 - <<'PY'
           import pathlib, plistlib
           from pathlib import Path
@@ -198,183 +261,56 @@ jobs:
               tone.setnchannels(1)
               tone.setsampwidth(2)
               tone.setframerate(44100)
-              for sec in range(65):
+              for sec in range(75):
                   freq = (262,330,392,523)[sec%4]
                   tone.writeframes(b''.join(struct.pack('<h',round(1300*math.sin(2*math.pi*freq*n/44100))) for n in range(44100)))
 
           shared = Path('ios/Shared/LukLyricsActivity.swift')
           source = shared.read_text()
-          old = '''  struct DisplaySegment {
-              let text: String
-              let start: Date?
-              let end: Date?
-              // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
-              let fraction: Double?
-            }
-          
-            func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
-              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
-                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
-              }
-              return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
-            }'''
-          new = '''  struct DisplaySegment {
-              let text: String
-              let start: Date?
-              let end: Date?
-              // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
-              let fraction: Double?
-              let motionRange: ClosedRange<Date>?
-          
-              init(text: String, start: Date?, end: Date?, fraction: Double?, motionRange: ClosedRange<Date>? = nil) {
-                self.text = text
-                self.start = start
-                self.end = end
-                self.fraction = fraction
-                self.motionRange = motionRange
-              }
-            }
-          
-            func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
-              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
-                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
-              }
-              return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
-            }
-          
-            func islandSegments(at date: Date, isStale: Bool = false) -> [DisplaySegment] {
-              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
-                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
-              }
-              return schedule.segments(from: date, columns: nil, live: self, isStale: isStale, limit: 12)
-            }'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)'''
-          new='''fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool,
-                                      limit: Int = 48)'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          assert source.count('    while parts.count < limit {')==1
-          source=source.replace('    while parts.count < 48 {','    while parts.count < limit {')
-          old='''      parts.append(Segment(text: text, start: start, end: end, fraction: fraction))'''
-          new='''      let motionRange: ClosedRange<Date>?
-                if columns == nil, !cursor.truncated, cursor.lineIndex >= 0,
-                   let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
-                   let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
-                  let span = until.timeIntervalSince(origin)
-                  let hold = min(0.18, span * 0.1)
-                  let first = origin.addingTimeInterval(hold)
-                  let last = until.addingTimeInterval(-hold)
-                  motionRange = last > first ? first...last : nil
-                } else {
-                  motionRange = nil
-                }
-                parts.append(Segment(text: text, start: start, end: end, fraction: fraction, motionRange: motionRange))'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''// 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
-          struct LukIslandPage: View {'''
-          new='''// 灵动岛整句横移只归档实际歌词换句，逐字偏移由系统的时间进度连续计算。
-          private struct LukIslandTimedLyrics<Content: View>: View {
-            let state: LukLyricsActivity.ContentState
-            var isStale = false
-            @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
-          
-            var body: some View {
-              let segments = state.islandSegments(at: .now, isStale: isStale)
-              if segments.count == 1, let only = segments.first {
-                content(only)
-              } else {
-                ZStack(alignment: .center) {
-                  ForEach(segments.indices, id: \\.self) { index in
-                    let part = segments[index]
-                    content(part)
-                      .mask { LukLyricBoundary(date: part.start, countsDown: false) }
-                      .mask { LukLyricBoundary(date: part.end, countsDown: true) }
-                      .transition(.identity)
-                  }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
-              }
-            }
-          }
-          
-          // 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
-          struct LukIslandPage: View {'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
+          old = """  let countsDown: Bool
+
+            var body: some View {"""
+          new = """  let countsDown: Bool
+            var horizontalScale: CGFloat = 1.5
+
+            var body: some View {"""
+          assert source.count(old) == 1
+          source = source.replace(old, new)
+          old = ".scaleEffect(x: countsDown ? -1.5 : 1.5, y: 40)"
+          new = ".scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)"
+          assert source.count(old) == 1
+          source = source.replace(old, new)
+          old = """    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
                 scrollingLine(part, viewport: viewport)
-              }'''
-          new='''    LukIslandTimedLyrics(state: state, isStale: isStale) { part in
-                scrollingLine(part, viewport: viewport)
-              }'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {'''
-          new='''  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> AnyView {'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''    let entry: AnyTransition = duration > 0 && travel > 0
-                ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
-              let fade = min(0.14, 4 / viewport)
-              return Text(verbatim: text)'''
-          new='''    let entry: AnyTransition = duration > 0 && travel > 0
-                ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
-              let fade = min(0.14, 4 / viewport)
-              if distance > 0, let range = part.motionRange {
-                return AnyView(LukIslandMotionText(text: text, viewport: viewport, range: range))
+              }"""
+          new = r"""    let parts = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+              ZStack {
+                if let first = parts.first {
+                  scrollingLine(first, viewport: viewport)
+                    .mask { LukLyricBoundary(date: first.end, countsDown: true, horizontalScale: 120) }
+                }
+                ForEach(parts.indices.dropFirst(), id: \.self) { index in
+                  let part = parts[index]
+                  scrollingLine(part, viewport: viewport)
+                    .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
+                    .mask { LukLyricBoundary(date: part.end, countsDown: true, horizontalScale: 120) }
+                    .transition(.identity)
+                }
               }
-              return AnyView(Text(verbatim: text)'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
-          old='''], startPoint: .leading, endPoint: .trailing))
-            }
-          }
-          
-          struct LukWidgetSnapshot'''
-          new='''], startPoint: .leading, endPoint: .trailing)))
-            }
-          }
-          
-          private struct LukIslandMotionText: View {
-            let text: String
-            let viewport: CGFloat
-            let range: ClosedRange<Date>
-          
-            var body: some View {
-              ProgressView(timerInterval: range, countsDown: false) {
-                EmptyView()
-              } currentValueLabel: {
-                EmptyView()
-              }
-              .progressViewStyle(LukIslandMotionStyle(text: text, viewport: viewport))
-              .frame(width: viewport, height: 13)
-            }
-          }
-          
-          private struct LukIslandMotionStyle: ProgressViewStyle {
-            let text: String
-            let viewport: CGFloat
-          
-            func makeBody(configuration: Configuration) -> some View {
-              let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
-              let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-              let distance = max(0, textWidth - viewport)
-              let fraction = CGFloat(min(1, max(0, configuration.fractionCompleted ?? 0)))
-              return Text(verbatim: text)
-                .font(Font(font)).lineLimit(1).fixedSize()
-                .offset(x: -distance * fraction)
-                .frame(width: viewport, height: 13, alignment: .leading)
-                .clipped()
-            }
-          }
-          
-          struct LukWidgetSnapshot'''
-          assert source.count(old)==1
-          source=source.replace(old,new)
+              .accessibilityElement(children: .ignore)
+              .accessibilityLabel(Text(verbatim: parts.first?.text ?? state.lyricLabel))"""
+          assert source.count(old) == 1
+          source = source.replace(old, new)
+          old = r"""      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+                .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")"""
+          new = r"""      .id("\(state.islandMotion?.lineIndex ?? -1):\(text):\(fraction)")"""
+          assert source.count(old) == 1
+          source = source.replace(old, new)
+          head = source.index('      .mask(LinearGradient(stops:')
+          suffix = '], startPoint: .leading, endPoint: .trailing))'
+          tail = source.index(suffix, head) + len(suffix)
+          source = source[:head] + '      .clipped()' + source[tail:]
+          source = source.replace('    let fade = min(0.14, 4 / viewport)\n', '')
           shared.write_text(source)
           PY
           ruby - <<'RUBY'
@@ -405,12 +341,23 @@ jobs:
           app.add_file_references(%w[Probe.swift Native.swift ios/Runner/LukLyricsTimeline.swift ios/Runner/LukLyricsPicture.swift].map { |name| proj.main_group.new_file(name) })
           ext.add_file_references([proj.main_group.new_file('ios/LukMusicWidgets/LukMusicWidgets.swift')])
           app.resources_build_phase.add_file_reference(proj.main_group.new_file('tone.wav'))
+          clock = proj.new_target(:application, 'CaptureClock', :ios, '17.0')
+          clock.add_file_references([proj.main_group.new_file('CaptureClock.swift')])
+          clock.build_configurations.each do |cfg|
+            settings = cfg.build_settings
+            settings['SWIFT_VERSION'] = '5.0'
+            settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.videomusic.captureclock'
+            settings['TARGETED_DEVICE_FAMILY'] = '1'
+            settings['GENERATE_INFOPLIST_FILE'] = 'YES'
+            settings['INFOPLIST_KEY_UIApplicationSceneManifest_Generation'] = 'YES'
+            settings['INFOPLIST_KEY_UILaunchScreen_Generation'] = 'YES'
+          end
           proj.save
           RUBY
       - name: 用 Xcode 26.2 编译原生插件和歌词组件
         run: |
           set -euo pipefail
-          xcodebuild -quiet -project Probe.xcodeproj -target Runner -sdk iphonesimulator -configuration Release \
+          xcodebuild -quiet -project Probe.xcodeproj -target Runner -target CaptureClock -sdk iphonesimulator -configuration Release \
             SYMROOT="$PWD/products" OBJROOT="$PWD/obj" ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
       - name: 连续采样及停止投递对照
@@ -440,55 +387,142 @@ jobs:
           time.sleep(5)
           sim('install',device,app)
           time.sleep(3)
-          sim('io',device,'screenshot','--type=png',str(out/'baseline.png'))
+          clock_bundle = 'app.videomusic.captureclock'
+          clock_app = 'products/Release-iphonesimulator/CaptureClock.app'
+          assert Path(clock_app, 'CaptureClock').is_file(), '验收前台未编译'
+          sim('install', device, clock_app)
+          sim('launch', device, clock_bundle)
+          time.sleep(2)
+          sim('io', device, 'screenshot', '--type=png', str(out / 'baseline.png'))
 
-          def capture(name,seconds,*args):
-              temp = Path(sim('get_app_container',device,bundle,'data'))/'tmp'
-              events = temp/'probe.log'
+
+          def wait_line(path, marker, timeout, *, process=None):
+              deadline = time.monotonic() + timeout
+              while time.monotonic() < deadline:
+                  if path.is_file():
+                      for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+                          if marker in line:
+                              return line
+                  if process is not None and process.poll() is not None:
+                      raise RuntimeError(f'录屏过早退出 {process.returncode}: {path}')
+                  time.sleep(0.1)
+              raise RuntimeError(f'等待 {marker.strip()} 超时: {path}')
+
+
+          def sleep_until(epoch):
+              time.sleep(max(0, epoch - time.time()))
+
+
+          def pts(path):
+              if shutil.which('ffprobe'):
+                  raw = sp.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                      '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', str(path)],
+                      text=True, timeout=150)
+                  return sorted(float(frame['best_effort_timestamp_time']) for frame in json.loads(raw)['frames'])
+              raw = sp.check_output(['xcrun', '--sdk', 'macosx', 'swift', 'CapturePTS.swift', str(path)],
+                  text=True, timeout=150)
+              return sorted(float(line) for line in raw.splitlines())
+
+
+          def capture(name, finish, *args):
+              temp = Path(sim('get_app_container', device, bundle, 'data')) / 'tmp'
+              events = temp / 'probe.log'
+              marker = temp / 'start-capture'
               events.unlink(missing_ok=True)
-              sim('launch',device,bundle,*args)
-              deadline = time.monotonic()+25
-              while (not events.is_file() or ' 开始 ' not in events.read_text()) and time.monotonic() < deadline:
-                  time.sleep(.1)
-              if not events.is_file(): raise RuntimeError('验收宿主未启动')
-              print(name, events.read_text()[:450],flush=True)
-              start = float(next(row.split()[2] for row in events.read_text().splitlines() if ' 开始 ' in row))
-              recorder = sp.Popen(['xcrun','simctl','io',device,'recordVideo','--codec=h264',str(out/(name+'.mp4'))])
+              marker.unlink(missing_ok=True)
+              video = out / (name + '.mp4')
+              record_log = out / (name + '-recorder.log')
+              recorder = None
               try:
-                  for sec in seconds:
-                      time.sleep(max(0, start + sec - time.time()))
-                      if time.time()-start>sec+2:
-                          print(name, '错过',sec,flush=True)
-                          continue
-                      one = time.time()-start
-                      print('录制中',name,sec,flush=True)
-                      print(name, sec, round(one,2), round(time.time()-start,2),flush=True)
-              finally:
-                  if recorder.poll() is None:
+                  sim('launch', device, bundle, *args)
+                  wait_line(events, ' 活动已创建 ', 60)
+                  sim('launch', device, clock_bundle)
+                  background = float(wait_line(events, ' 后台 ', 60).split()[2])
+                  if name == 'full':
+                      sim('io', device, 'screenshot', '--type=png', str(out / 'full-ready.png'), timeout=30)
+                  with record_log.open('wb') as output:
+                      recorder = sp.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)],
+                          stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
+                      wait_line(record_log, 'Recording started', 120, process=recorder)
+                      recorder_at = time.time()
+                      marker.write_text('start\n', encoding='utf-8')
+                      begin = wait_line(events, ' 开始 ', 30, process=recorder).split()
+                      start, start_position = float(begin[2]), float(begin[4])
+                      if not (background <= start and recorder_at - 0.5 <= start <= time.time() + 0.5):
+                          raise RuntimeError(f'系统录屏与媒体时钟不一致 {background} {recorder_at} {start}')
+                      if not 0 <= start_position <= 0.5:
+                          raise RuntimeError(f'音频未从起点开始 {start_position}')
+                      sleep_until(start + finish)
+                      if recorder.poll() is not None:
+                          raise RuntimeError(f'{name} 录屏过早结束 {recorder.returncode}')
+                      end = time.time()
                       recorder.send_signal(signal.SIGINT)
                       recorder.wait(timeout=45)
+                  if name == 'full':
+                      sim('io', device, 'screenshot', '--type=png', str(out / 'full-after-stop.png'), timeout=30)
+
+                  stop = wait_line(events, ' 停送 ', 3).split()
+                  stopped, stop_position = float(stop[0]), float(stop[4])
+                  if abs(stopped - stop_position) > 1:
+                      raise RuntimeError(f'停止送样时音频时钟偏离 {stopped} {stop_position}')
+                  times = pts(video)
+                  if not times:
+                      raise RuntimeError(f'{name} 无视频时间戳')
+                  span = times[-1] - times[0]
+                  gaps = sorted(b - a for a, b in zip(times, times[1:]))
+                  gap95 = gaps[int(len(gaps) * 0.95)] if gaps else None
+                  report = {'backgroundEpoch': background, 'recorderEpoch': recorder_at,
+                      'mediaEpoch': start, 'startPosition': start_position, 'endEpoch': end,
+                      'stopAt': stopped, 'stopPosition': stop_position, 'wallAfterStop': end - start - stopped,
+                      'recordedFrames': len(times), 'videoSeconds': span, 'gap95': gap95, 'maxGap': max(gaps, default=None)}
+                  (out / (name + '-capture.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+                  print(name, report, flush=True)
+                  if span < finish - 1.5 or len(times) < finish * 5 or gap95 > 0.35 or gaps[-1] > 1.25:
+                      raise RuntimeError(f'{name} 录屏缺少足够的实拍帧')
+                  if name == 'full' and min(end - start - stopped, span - stopped) < 31:
+                      raise RuntimeError('录屏未覆盖停送后的 31 秒')
+              finally:
+                  if recorder is not None and recorder.poll() is None:
+                      recorder.send_signal(signal.SIGINT)
+                      try:
+                          recorder.wait(timeout=45)
+                      except sp.TimeoutExpired:
+                          recorder.kill()
+                          recorder.wait()
                   if events.exists():
-                      shutil.copyfile(events, out/(name+'.log'))
-                      print(name, events.read_text()[-650:], flush=True)
-              sim('terminate',device,bundle,check=False)
-              time.sleep(2)
+                      shutil.copyfile(events, out / (name + '.log'))
+                  sim('terminate', device, bundle, check=False, timeout=30)
+                  time.sleep(2)
+
 
           try:
-              capture('warm',[15],'--short')
-              capture('short',[23],'--short')
-              capture('full',[48])
+              failures = []
+              for sample, finish, arguments in (('short', 24, ('--short',)), ('full', 66, ())):
+                  try:
+                      capture(sample, finish, *arguments)
+                  except Exception as error:
+                      failures.append(f'{sample}: {error}')
+                      print(failures[-1], flush=True)
+              if failures:
+                  raise RuntimeError('，'.join(failures))
           finally:
               predicate = 'process == "LukMusicWidgets" OR process == "liveactivitiesd" OR (process IN {"SpringBoard", "chronod", "runningboardd"} AND (eventMessage CONTAINS[c] "videomusic.player" OR eventMessage CONTAINS[c] "LukMusicWidgets" OR eventMessage CONTAINS[c] "archiv"))'
-              logs = sim('spawn',device,'log','show','--last','5m','--style','compact','--info','--predicate',predicate,check=False,timeout=90)
-              matches=[line[:900] for line in logs.splitlines() if any(key in line.lower() for key in ['videomusic.player','lukmusic','widgetrenderer','fail','error','denied','declin','budget','forbidden','permit','threshold','limit','crash','archive','exceed'])]
-              (out/'events.log').write_text('\n'.join(matches))
-              print('相关系统日志行',len(matches))
-              sim('uninstall',device,bundle,check=False)
+              try:
+                  logs = sim('spawn', device, 'log', 'show', '--last', '6m', '--style', 'compact',
+                      '--info', '--predicate', predicate, check=False, timeout=120)
+                  matches = [line[:900] for line in logs.splitlines() if any(key in line.lower() for key in
+                      ('videomusic.player', 'lukmusic', 'widgetrenderer', 'fail', 'error', 'denied', 'budget', 'archiv', 'watchdog'))]
+                  (out / 'events.log').write_text('\n'.join(matches), encoding='utf-8')
+                  print('相关系统日志行', len(matches), flush=True)
+              finally:
+                  sim('uninstall', device, bundle, check=False, timeout=30)
+                  sim('uninstall', device, clock_bundle, check=False, timeout=30)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: LukMusic-Island-26-precheck
+          name: LukMusic-Island-26-insertion
           path: recordings/
           if-no-files-found: warn
           retention-days: 1
+
