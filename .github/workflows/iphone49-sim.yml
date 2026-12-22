@@ -202,118 +202,178 @@ jobs:
                   tone.writeframes(b''.join(struct.pack('<h',round(1300*math.sin(2*math.pi*freq*n/44100))) for n in range(44100)))
 
           shared = Path('ios/Shared/LukLyricsActivity.swift')
-          source=shared.read_text()
-          source=source.replace('countsDown ? -1.5 : 1.5', 'countsDown ? -120 : 120')
-          old=r'''      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-                .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")
-                .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
-          new=r'''      .id("\(state.islandMotion?.lineIndex ?? -1):\(text):\(fraction)")
-                .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
+          source = shared.read_text()
+          old = '''  struct DisplaySegment {
+              let text: String
+              let start: Date?
+              let end: Date?
+              // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
+              let fraction: Double?
+            }
+          
+            func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
+              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
+                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+              }
+              return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
+            }'''
+          new = '''  struct DisplaySegment {
+              let text: String
+              let start: Date?
+              let end: Date?
+              // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
+              let fraction: Double?
+              let motionRange: ClosedRange<Date>?
+          
+              init(text: String, start: Date?, end: Date?, fraction: Double?, motionRange: ClosedRange<Date>? = nil) {
+                self.text = text
+                self.start = start
+                self.end = end
+                self.fraction = fraction
+                self.motionRange = motionRange
+              }
+            }
+          
+            func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
+              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
+                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+              }
+              return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
+            }
+          
+            func islandSegments(at date: Date, isStale: Bool = false) -> [DisplaySegment] {
+              guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
+                return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+              }
+              return schedule.segments(from: date, columns: nil, live: self, isStale: isStale, limit: 12)
+            }'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          old=r'''          content(part)
+          old='''fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)'''
+          new='''fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool,
+                                      limit: Int = 48)'''
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          assert source.count('    while parts.count < limit {')==1
+          source=source.replace('    while parts.count < 48 {','    while parts.count < limit {')
+          old='''      parts.append(Segment(text: text, start: start, end: end, fraction: fraction))'''
+          new='''      let motionRange: ClosedRange<Date>?
+                if columns == nil, !cursor.truncated, cursor.lineIndex >= 0,
+                   let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
+                   let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
+                  let span = until.timeIntervalSince(origin)
+                  let hold = min(0.18, span * 0.1)
+                  let first = origin.addingTimeInterval(hold)
+                  let last = until.addingTimeInterval(-hold)
+                  motionRange = last > first ? first...last : nil
+                } else {
+                  motionRange = nil
+                }
+                parts.append(Segment(text: text, start: start, end: end, fraction: fraction, motionRange: motionRange))'''
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          old='''// 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
+          struct LukIslandPage: View {'''
+          new='''// 灵动岛整句横移只归档实际歌词换句，逐字偏移由系统的时间进度连续计算。
+          private struct LukIslandTimedLyrics<Content: View>: View {
+            let state: LukLyricsActivity.ContentState
+            var isStale = false
+            @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
+          
+            var body: some View {
+              let segments = state.islandSegments(at: .now, isStale: isStale)
+              if segments.count == 1, let only = segments.first {
+                content(only)
+              } else {
+                ZStack(alignment: .center) {
+                  ForEach(segments.indices, id: \\.self) { index in
+                    let part = segments[index]
+                    content(part)
                       .mask { LukLyricBoundary(date: part.start, countsDown: false) }
                       .mask { LukLyricBoundary(date: part.end, countsDown: true) }
-                      .transition(.identity)'''
-          new=r'''          content(part)
-                      .background(Color.black)
-                      .mask { LukLyricBoundary(date: part.start, countsDown: false) }
-                      .transition(.identity)'''
+                      .transition(.identity)
+                  }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
+              }
+            }
+          }
+          
+          // 以实际字宽移动整行，避免英文、标点和组合字符在逐格替换时跳动。
+          struct LukIslandPage: View {'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          # Preserve the product's existing line-motion and mask code for this bounded render experiment.
-          source=source.replace('''          content(part)
-            .background(Color.black)
-            .mask { LukLyricBoundary(date: part.start, countsDown: false) }''','''          content(part)
-            .mask { LukLyricBoundary(date: part.start, countsDown: false) }''')
-          timed = '''private struct LukIslandTimedLyrics<Content: View>: View {
-  let state: LukLyricsActivity.ContentState
-  var isStale = false
-  @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
-
-  var body: some View {
-    let segments = Array(state.displaySegments(at: .now, isStale: isStale).prefix(2))
-    if segments.count == 1, let only = segments.first {
-      content(only)
-    } else {
-      ZStack(alignment: .center) {
-        ForEach(segments.indices, id: \\.self) { index in
-          let part = segments[index]
-          content(part)
-            .mask { LukLyricBoundary(date: part.start, countsDown: false) }
-            .mask { LukLyricBoundary(date: part.end, countsDown: true) }
-            .transition(.identity)
-        }
-      }
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
-    }
-  }
-}
-
-'''
-          old = '''    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
-      scrollingLine(part, viewport: viewport)
-    }'''
-          new = '''    LukIslandTimedLyrics(state: state, isStale: isStale) { part in
-      scrollingLine(part, viewport: viewport)
-    }'''
+          old='''    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
+                scrollingLine(part, viewport: viewport)
+              }'''
+          new='''    LukIslandTimedLyrics(state: state, isStale: isStale) { part in
+                scrollingLine(part, viewport: viewport)
+              }'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          assert source.count('struct LukIslandPage: View {')==1
-          source=source.replace('struct LukIslandPage: View {',timed+'struct LukIslandPage: View {')
-          old='''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
-    let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0'''
-          new='''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
-    let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0
-    if distance > 0, let end = part.end {
-      let start = part.start ?? Date.now
-      if start < end {
-        let initial = part.start == nil ? fraction : 0
-        return AnyView(LukIslandMotionText(text: text, viewport: viewport,
-          range: start...end, initialFraction: initial))
-      }
-    }'''
+          old='''  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {'''
+          new='''  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> AnyView {'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          views='''private struct LukIslandMotionText: View {
-  let text: String
-  let viewport: CGFloat
-  let range: ClosedRange<Date>
-  let initialFraction: Double
-
-  var body: some View {
-    ProgressView(timerInterval: range, countsDown: false) {
-      EmptyView()
-    } currentValueLabel: {
-      EmptyView()
-    }
-    .progressViewStyle(LukIslandMotionStyle(text: text, viewport: viewport, initialFraction: initialFraction))
-    .frame(width: viewport, height: 13)
-  }
-}
-
-private struct LukIslandMotionStyle: ProgressViewStyle {
-  let text: String
-  let viewport: CGFloat
-  let initialFraction: Double
-
-  func makeBody(configuration: Configuration) -> some View {
-    let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
-    let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-    let distance = max(0, textWidth - viewport)
-    let progress = configuration.fractionCompleted ?? 0
-    let fraction = CGFloat(min(1, max(0, initialFraction + (1 - initialFraction) * progress)))
-    return Text(verbatim: text)
-      .font(Font(font)).lineLimit(1).fixedSize()
-      .offset(x: -distance * fraction)
-      .frame(width: viewport, height: 13, alignment: .leading)
-      .clipped()
-  }
-}
-
-'''
-          source=source.replace('struct LukWidgetSnapshot: Codable, Equatable {',views+'struct LukWidgetSnapshot: Codable, Equatable {')
+          old='''    let entry: AnyTransition = duration > 0 && travel > 0
+                ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
+              let fade = min(0.14, 4 / viewport)
+              return Text(verbatim: text)'''
+          new='''    let entry: AnyTransition = duration > 0 && travel > 0
+                ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
+              let fade = min(0.14, 4 / viewport)
+              if distance > 0, let range = part.motionRange {
+                return AnyView(LukIslandMotionText(text: text, viewport: viewport, range: range))
+              }
+              return AnyView(Text(verbatim: text)'''
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          old='''], startPoint: .leading, endPoint: .trailing))
+            }
+          }
+          
+          struct LukWidgetSnapshot'''
+          new='''], startPoint: .leading, endPoint: .trailing)))
+            }
+          }
+          
+          private struct LukIslandMotionText: View {
+            let text: String
+            let viewport: CGFloat
+            let range: ClosedRange<Date>
+          
+            var body: some View {
+              ProgressView(timerInterval: range, countsDown: false) {
+                EmptyView()
+              } currentValueLabel: {
+                EmptyView()
+              }
+              .progressViewStyle(LukIslandMotionStyle(text: text, viewport: viewport))
+              .frame(width: viewport, height: 13)
+            }
+          }
+          
+          private struct LukIslandMotionStyle: ProgressViewStyle {
+            let text: String
+            let viewport: CGFloat
+          
+            func makeBody(configuration: Configuration) -> some View {
+              let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+              let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+              let distance = max(0, textWidth - viewport)
+              let fraction = CGFloat(min(1, max(0, configuration.fractionCompleted ?? 0)))
+              return Text(verbatim: text)
+                .font(Font(font)).lineLimit(1).fixedSize()
+                .offset(x: -distance * fraction)
+                .frame(width: viewport, height: 13, alignment: .leading)
+                .clipped()
+            }
+          }
+          
+          struct LukWidgetSnapshot'''
+          assert source.count(old)==1
+          source=source.replace(old,new)
           shared.write_text(source)
           PY
           ruby - <<'RUBY'
