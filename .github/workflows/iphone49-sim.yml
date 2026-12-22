@@ -200,6 +200,22 @@ jobs:
               for sec in range(65):
                   freq = (262,330,392,523)[sec%4]
                   tone.writeframes(b''.join(struct.pack('<h',round(1300*math.sin(2*math.pi*freq*n/44100))) for n in range(44100)))
+
+          shared = Path('ios/Shared/LukLyricsActivity.swift')
+          source=shared.read_text()
+          old='''    if segments.count == 1, let only = segments.first {'''
+          new='''    if !isStale {
+                content(.init(text: state.lyricLabel, start: nil, end: nil, fraction: nil))
+              } else if segments.count == 1, let only = segments.first {'''
+          assert source.count(old)==1
+          source=source.replace(old,new).replace('countsDown ? -1.5 : 1.5', 'countsDown ? -150 : 150')
+          source=source.replace('    .clipped()\n    .frame(width: width, height: height)', '''    .clipped()
+              .overlay(alignment: .topTrailing) { Rectangle().fill(isStale ? .red : .green).frame(width: 2, height: 3) }
+              .frame(width: width, height: height)''')
+          shared.write_text(source)
+          widget=Path('ios/LukMusicWidgets/LukMusicWidgets.swift')
+          source=widget.read_text().replace('_ state: LukLyricsActivity.ContentState) -> some View {','_ state: LukLyricsActivity.ContentState, isStale: Bool) -> some View {').replace('LukTimedLyrics(state: state)', 'LukTimedLyrics(state: state, isStale: isStale)').replace('activityLyricsText(context.state)','activityLyricsText(context.state, isStale: context.isStale)')
+          widget.write_text(source)
           PY
           ruby - <<'RUBY'
           require 'xcodeproj'
