@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 10
           persist-credentials: false
       - name: 核验产品源码并准备独立的模拟器宿主
         run: |
@@ -47,7 +47,7 @@ jobs:
             let details: Any?
           }
           final class FlutterMethodChannel {
-            init(_ name: String, binaryMessenger: Int) {}
+            init(name: String, binaryMessenger: Int) {}
             func invokeMethod(_ name: String, arguments: Any?, result: FlutterResult? = nil) {
               result?(false)
             }
