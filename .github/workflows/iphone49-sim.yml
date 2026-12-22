@@ -203,19 +203,26 @@ jobs:
 
           shared = Path('ios/Shared/LukLyricsActivity.swift')
           source=shared.read_text()
-          old='''    if segments.count == 1, let only = segments.first {'''
-          new='''    if !isStale {
-                content(.init(text: state.lyricLabel, start: nil, end: nil, fraction: nil))
-              } else if segments.count == 1, let only = segments.first {'''
+          source=source.replace('countsDown ? -1.5 : 1.5', 'countsDown ? -120 : 120')
+          source=source.replace('let limit = 48', 'let limit = 12')
+          old=r'''      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+                .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")
+                .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
+          new=r'''      .id("\(state.islandMotion?.lineIndex ?? -1):\(text):\(fraction)")
+                .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
           assert source.count(old)==1
-          source=source.replace(old,new).replace('countsDown ? -1.5 : 1.5', 'countsDown ? -150 : 150')
-          source=source.replace('    .clipped()\n    .frame(width: width, height: height)', '''    .clipped()
-              .overlay(alignment: .topTrailing) { Rectangle().fill(isStale ? .red : .green).frame(width: 2, height: 3) }
-              .frame(width: width, height: height)''')
+          source=source.replace(old,new)
+          old=r'''        ForEach(segments.indices, id: \.self) { index in'''
+          new=r'''        if let first = segments.first {
+                    content(first)
+                      .mask { LukLyricBoundary(date: first.end, countsDown: true) }
+                  }
+                  ForEach(segments.indices.dropFirst(), id: \.self) { index in'''
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          source=source[:source.index('      .mask(LinearGradient(stops:')]+'''      .clipped()'''+source[source.index('], startPoint: .leading, endPoint: .trailing))')+len('], startPoint: .leading, endPoint: .trailing))'):]
+          source=source.replace('    let fade = min(0.14, 4 / viewport)\n','')
           shared.write_text(source)
-          widget=Path('ios/LukMusicWidgets/LukMusicWidgets.swift')
-          source=widget.read_text().replace('_ state: LukLyricsActivity.ContentState) -> some View {','_ state: LukLyricsActivity.ContentState, isStale: Bool) -> some View {').replace('LukTimedLyrics(state: state)', 'LukTimedLyrics(state: state, isStale: isStale)').replace('activityLyricsText(context.state)','activityLyricsText(context.state, isStale: context.isStale)')
-          widget.write_text(source)
           PY
           ruby - <<'RUBY'
           require 'xcodeproj'
@@ -315,8 +322,8 @@ jobs:
               time.sleep(2)
 
           try:
-              capture('warm',[21],'--short')
-              capture('short',[27],'--short')
+              capture('warm',[15],'--short')
+              capture('short',[23],'--short')
               capture('full',[48])
           finally:
               predicate = 'process == "LukMusicWidgets" OR process == "liveactivitiesd" OR (process IN {"SpringBoard", "chronod", "runningboardd"} AND (eventMessage CONTAINS[c] "videomusic.player" OR eventMessage CONTAINS[c] "LukMusicWidgets" OR eventMessage CONTAINS[c] "archiv"))'
