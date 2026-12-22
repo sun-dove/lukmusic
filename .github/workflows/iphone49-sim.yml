@@ -455,7 +455,6 @@ jobs:
               start = float(next(row.split()[2] for row in events.read_text().splitlines() if ' 开始 ' in row))
               recorder = sp.Popen(['xcrun','simctl','io',device,'recordVideo','--codec=h264',str(out/(name+'.mp4'))])
               try:
-                  sim('launch',device,'com.apple.Preferences')
                   for sec in seconds:
                       time.sleep(max(0, start + sec - time.time()))
                       if time.time()-start>sec+2:
