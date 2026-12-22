@@ -32,6 +32,7 @@ jobs:
           import SwiftUI
           import ActivityKit
           import UIKit
+          import AVFAudio
 
           // 只替代验收宿主的通道，原生插件与扩展按本次提交构建。
           typealias FlutterResult = (Any?) -> Void
@@ -69,6 +70,24 @@ jobs:
             var revision = 0
             var short = false
             var running = false
+            var audio: AVAudioPlayer?
+            var pulse: Timer?
+            var stopAt = 0.0
+            var previousTick = 0.0
+
+            func play() {
+              do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback)
+                try session.setActive(true)
+                let url = Bundle.main.url(forResource: "tone", withExtension: "wav")!
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.prepareToPlay()
+                if player.play() { audio = player }
+              } catch {
+                log("音频启动错误 \(error)")
+              }
+            }
 
             func log(_ text: String) {
               events.append(String(format: "%.3f ", Date().timeIntervalSince(base)) + text)
@@ -83,13 +102,23 @@ jobs:
 
             func sample() {
               let elapsed = Date().timeIntervalSince(base)
-              if elapsed >= 21 { return }
+              if elapsed >= stopAt {
+                pulse?.invalidate()
+                pulse = nil
+                log("停送 \(revision) 播放位置 \(audio?.currentTime ?? -1)")
+                return
+              }
+              let position = audio?.currentTime ?? elapsed
+              if elapsed - previousTick > 0.55 || revision % 5 == 0 {
+                log("采样 \(revision) 播放位置 \(position) 播放 \(audio?.isPlaying ?? false) 间隔 \(elapsed-previousTick)")
+              }
+              previousTick = elapsed
               revision += 1
               var packet: [String: Any] = ["owner": "tester", "key": "local:sample", "title": "验收", "revision": revision,
-                "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": elapsed]
+                "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": position]
               if revision == 1 {
-                let words = ["起航", "一二三四五六七八九十", "春风吹过远方的山和海", "春风吹过远方的山和海", "月光",
-                  "穿过山川湖海追逐星光", "远航", "清风", "归途", "星辰", "海角", "天涯", "相见", "终章"]
+                let words = ["星光", "一二三四五六七八九十", "春风吹过远方的山和海", "春风吹过远方的山和海", "月光",
+                  "穿过山川湖海追逐星光", "穿过山川湖海追逐星光", "清风", "归途", "星辰", "海角", "天涯", "相见", "终章"]
                 var lines = [[String: Any]]()
                 if short {
                   lines = [["time": 0.0, "text": "晴天"], ["time": 6.0, "text": words[1]], ["time": 11.0, "text": words[2]], ["time": 16.0, "text": "归途"]]
@@ -113,6 +142,8 @@ jobs:
               for item in Activity<LukLyricsActivity>.activities { await item.end(nil, dismissalPolicy: .immediate) }
               try? await Task.sleep(nanoseconds: 800_000_000)
               _ = send("ready", ["owner": "tester", "keepLyricsOnLock": true])
+              stopAt = short ? 19 : 31
+              play()
               base = Date()
               sample()
               let response = send("startLock", [:])
@@ -127,11 +158,11 @@ jobs:
                   self.log("回执 \(sample.line) \(String(describing: sample.islandMotion)) 排程 \(sample.lyricSchedule?.count ?? 0)")
                 }
               }
-              while Date().timeIntervalSince(base) < 21 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                sample()
+              let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sample() }
               }
-              log("停送 \(revision)")
+              pulse = timer
+              RunLoop.main.add(timer, forMode: .common)
             }
           }
 
@@ -161,6 +192,14 @@ jobs:
           info['UILaunchScreen'] = {}
           info['UIApplicationSceneManifest'] = {'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}}
           Path('Probe.plist').write_bytes(plistlib.dumps(info))
+          import wave,math,struct
+          with wave.open('tone.wav','wb') as tone:
+              tone.setnchannels(1)
+              tone.setsampwidth(2)
+              tone.setframerate(44100)
+              for sec in range(65):
+                  freq = (262,330,392,523)[sec%4]
+                  tone.writeframes(b''.join(struct.pack('<h',round(1300*math.sin(2*math.pi*freq*n/44100))) for n in range(44100)))
           PY
           ruby - <<'RUBY'
           require 'xcodeproj'
@@ -189,6 +228,7 @@ jobs:
           end
           app.add_file_references(%w[Probe.swift Native.swift ios/Runner/LukLyricsTimeline.swift ios/Runner/LukLyricsPicture.swift].map { |name| proj.main_group.new_file(name) })
           ext.add_file_references([proj.main_group.new_file('ios/LukMusicWidgets/LukMusicWidgets.swift')])
+          app.resources_build_phase.add_file_reference(proj.main_group.new_file('tone.wav'))
           proj.save
           RUBY
       - name: 用 Xcode 27.2 编译原生插件和歌词组件
@@ -232,11 +272,11 @@ jobs:
               events.unlink(missing_ok=True)
               sim('launch',device,bundle,*args)
               deadline = time.monotonic()+25
-              while not events.is_file() and time.monotonic() < deadline:
+              while (not events.is_file() or ' 开始 ' not in events.read_text()) and time.monotonic() < deadline:
                   time.sleep(.1)
               if not events.is_file(): raise RuntimeError('验收宿主未启动')
               print(name, events.read_text()[:450],flush=True)
-              start = float(events.read_text().split()[2])
+              start = float(next(row.split()[2] for row in events.read_text().splitlines() if ' 开始 ' in row))
               recorder = sp.Popen(['xcrun','simctl','io',device,'recordVideo','--codec=h264',str(out/(name+'.mp4'))])
               try:
                   sim('launch',device,'com.apple.Preferences')
@@ -246,7 +286,7 @@ jobs:
                           print(name, '错过',sec,flush=True)
                           continue
                       one = time.time()-start
-                      sim('io',device,'screenshot','--type=png',str(out/f'{name}-{sec:02}.png'))
+                      print('录制中',name,sec,flush=True)
                       print(name, sec, round(one,2), round(time.time()-start,2),flush=True)
               finally:
                   if recorder.poll() is None:
@@ -259,8 +299,9 @@ jobs:
               time.sleep(2)
 
           try:
-              capture('full',[3,7,11,15,19,23,29,37,46,55,64,72])
-              capture('short',[3,7,9,12,15,18,23,29],'--short')
+              capture('warm',[21],'--short')
+              capture('short',[27],'--short')
+              capture('full',[48])
           finally:
               predicate = 'process == "LukMusicWidgets" OR process == "liveactivitiesd" OR (process IN {"SpringBoard", "chronod", "runningboardd"} AND (eventMessage CONTAINS[c] "videomusic.player" OR eventMessage CONTAINS[c] "LukMusicWidgets" OR eventMessage CONTAINS[c] "archiv"))'
               logs = sim('spawn',device,'log','show','--last','5m','--style','compact','--info','--predicate',predicate,check=False,timeout=90)
