@@ -221,47 +221,50 @@ jobs:
                       .transition(.identity)'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          source=source[:source.index('      .mask(LinearGradient(stops:')]+'''      .clipped()'''+source[source.index('], startPoint: .leading, endPoint: .trailing))')+len('], startPoint: .leading, endPoint: .trailing))'):]
-          source=source.replace('    let fade = min(0.14, 4 / viewport)\n','')
-          island_timed = '''private struct LukIslandTimedLyrics<Content: View>: View {
-            let state: LukLyricsActivity.ContentState
-            var isStale = false
-            @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
+          # Preserve the product's existing line-motion and mask code for this bounded render experiment.
+          source=source.replace('''          content(part)
+            .background(Color.black)
+            .mask { LukLyricBoundary(date: part.start, countsDown: false) }''','''          content(part)
+            .mask { LukLyricBoundary(date: part.start, countsDown: false) }''')
+          timed = '''private struct LukIslandTimedLyrics<Content: View>: View {
+  let state: LukLyricsActivity.ContentState
+  var isStale = false
+  @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
-            var body: some View {
-              let segments = Array(state.displaySegments(at: .now, isStale: isStale).prefix(2))
-              if segments.count == 1, let only = segments.first {
-                content(only)
-              } else {
-                ZStack(alignment: .center) {
-                  ForEach(segments.indices, id: \\.self) { index in
-                    let part = segments[index]
-                    content(part)
-                      .mask { LukLyricBoundary(date: part.start, countsDown: false) }
-                      .mask { LukLyricBoundary(date: part.end, countsDown: true) }
-                      .transition(.identity)
-                  }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
-              }
-            }
-          }
+  var body: some View {
+    let segments = Array(state.displaySegments(at: .now, isStale: isStale).prefix(2))
+    if segments.count == 1, let only = segments.first {
+      content(only)
+    } else {
+      ZStack(alignment: .center) {
+        ForEach(segments.indices, id: \\.self) { index in
+          let part = segments[index]
+          content(part)
+            .mask { LukLyricBoundary(date: part.start, countsDown: false) }
+            .mask { LukLyricBoundary(date: part.end, countsDown: true) }
+            .transition(.identity)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
+    }
+  }
+}
 
-          '''
+'''
           old = '''    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
       scrollingLine(part, viewport: viewport)
     }'''
           new = '''    LukIslandTimedLyrics(state: state, isStale: isStale) { part in
       scrollingLine(part, viewport: viewport)
     }'''
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          assert source.count('struct LukIslandPage: View {') == 1
-          source = source.replace('struct LukIslandPage: View {', island_timed + 'struct LukIslandPage: View {')
-          old = '''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          assert source.count('struct LukIslandPage: View {')==1
+          source=source.replace('struct LukIslandPage: View {',timed+'struct LukIslandPage: View {')
+          old='''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
     let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0'''
-          new = '''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
+          new='''    let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
     let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0
     if distance > 0, let end = part.end {
       let start = part.start ?? Date.now
@@ -271,10 +274,9 @@ jobs:
           range: start...end, initialFraction: initial))
       }
     }'''
-          assert source.count(old) == 1
-          source = source.replace(old, new)
-          assert source.count('struct LukWidgetSnapshot: Codable, Equatable {') == 1
-          new_views = '''private struct LukIslandMotionText: View {
+          assert source.count(old)==1
+          source=source.replace(old,new)
+          views='''private struct LukIslandMotionText: View {
   let text: String
   let viewport: CGFloat
   let range: ClosedRange<Date>
@@ -286,8 +288,7 @@ jobs:
     } currentValueLabel: {
       EmptyView()
     }
-    .progressViewStyle(LukIslandMotionStyle(text: text, viewport: viewport,
-                                           initialFraction: initialFraction))
+    .progressViewStyle(LukIslandMotionStyle(text: text, viewport: viewport, initialFraction: initialFraction))
     .frame(width: viewport, height: 13)
   }
 }
@@ -312,7 +313,7 @@ private struct LukIslandMotionStyle: ProgressViewStyle {
 }
 
 '''
-          source = source.replace('struct LukWidgetSnapshot: Codable, Equatable {', new_views + 'struct LukWidgetSnapshot: Codable, Equatable {')
+          source=source.replace('struct LukWidgetSnapshot: Codable, Equatable {',views+'struct LukWidgetSnapshot: Codable, Equatable {')
           shared.write_text(source)
           PY
           ruby - <<'RUBY'
