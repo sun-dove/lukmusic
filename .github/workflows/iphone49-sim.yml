@@ -204,7 +204,6 @@ jobs:
           shared = Path('ios/Shared/LukLyricsActivity.swift')
           source=shared.read_text()
           source=source.replace('countsDown ? -1.5 : 1.5', 'countsDown ? -120 : 120')
-          source=source.replace('let limit = 48', 'let limit = 12')
           old=r'''      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
                 .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")
                 .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
@@ -212,12 +211,14 @@ jobs:
                 .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))'''
           assert source.count(old)==1
           source=source.replace(old,new)
-          old=r'''        ForEach(segments.indices, id: \.self) { index in'''
-          new=r'''        if let first = segments.first {
-                    content(first)
-                      .mask { LukLyricBoundary(date: first.end, countsDown: true) }
-                  }
-                  ForEach(segments.indices.dropFirst(), id: \.self) { index in'''
+          old=r'''          content(part)
+                      .mask { LukLyricBoundary(date: part.start, countsDown: false) }
+                      .mask { LukLyricBoundary(date: part.end, countsDown: true) }
+                      .transition(.identity)'''
+          new=r'''          content(part)
+                      .background(Color.black)
+                      .mask { LukLyricBoundary(date: part.start, countsDown: false) }
+                      .transition(.identity)'''
           assert source.count(old)==1
           source=source.replace(old,new)
           source=source[:source.index('      .mask(LinearGradient(stops:')]+'''      .clipped()'''+source[source.index('], startPoint: .leading, endPoint: .trailing))')+len('], startPoint: .leading, endPoint: .trailing))'):]
