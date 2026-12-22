@@ -1,0 +1,421 @@
+name: LukMusic iOS 27.2 WidgetKit 横移动画对照
+
+on:
+  push:
+    branches: [codex/iphone49-clock]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  island:
+    if: github.ref_name == 'codex/iphone49-clock'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 核验产品源码并准备独立的模拟器宿主
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          git diff --exit-code 4630207c7960d78cf7cf64565136f0382a57cd55 HEAD -- ios/ assets/ lib/
+          if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
+            gem install --user-install xcodeproj --no-document
+          fi
+          cat > Probe.swift <<'SWIFT'
+          import ActivityKit
+          import AVFAudio
+          import SwiftUI
+          import UIKit
+
+          @MainActor final class Probe {
+            static let shared = Probe()
+            private let directory = FileManager.default.temporaryDirectory
+            private var audio: AVAudioPlayer?
+            private var events: [String] = []
+            private var started = false
+
+            private func log(_ text: String) {
+              let now = String(format: "%.3f", Date().timeIntervalSince1970)
+              events.append("\(now) \(text)")
+              try? events.joined(separator: "\n").write(to: directory.appendingPathComponent("probe.log"),
+                                                                atomically: true, encoding: .utf8)
+            }
+
+            private func sleep(until date: Date) async throws {
+              let delay = max(0, date.timeIntervalSinceNow)
+              try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+
+            func run() async {
+              guard !started else { return }
+              started = true
+              do {
+                while UIApplication.shared.applicationState != .active {
+                  try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback)
+                try session.setActive(true)
+                let url = Bundle.main.url(forResource: "tone", withExtension: "wav")!
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.numberOfLoops = -1
+                guard player.play() else { log("error audio"); return }
+                audio = player
+
+                let initial = ClockActivity.ContentState(offset: 0, duration: 0, revision: 0)
+                let activity = try Activity<ClockActivity>.request(attributes: ClockActivity(clockStart: .now),
+                  content: ActivityContent(state: initial, staleDate: nil), pushType: nil)
+                let keepAlive = UIApplication.shared.beginBackgroundTask(withName: "WidgetKit clock probe")
+                defer { UIApplication.shared.endBackgroundTask(keepAlive) }
+                let feedback = Task { @MainActor in
+                  for await content in activity.contentUpdates { log("received \(content.state.revision)") }
+                }
+                defer { feedback.cancel() }
+                log("created \(activity.id)")
+                while UIApplication.shared.applicationState != .background {
+                  try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                log("background")
+                let marker = directory.appendingPathComponent("start-capture")
+                while !FileManager.default.fileExists(atPath: marker.path) {
+                  try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                let origin = Date()
+                log("start")
+                for (time, update) in [(4.0, ClockActivity.ContentState(offset: -60, duration: 1.7, revision: 1)),
+                                       (10.0, ClockActivity.ContentState(offset: 0, duration: 0.3, revision: 2))] {
+                  try await sleep(until: origin.addingTimeInterval(time))
+                  let background = UIApplication.shared.applicationState == .background
+                  log("send \(update.revision) \(update.offset) \(update.duration) \(background)")
+                  guard background else { return }
+                  await activity.update(ActivityContent(state: update, staleDate: nil))
+                  log("returned \(update.revision) \(activity.content.state.revision)")
+                }
+                try await sleep(until: origin.addingTimeInterval(15))
+                log("hold")
+              } catch {
+                log("error \(error)")
+              }
+            }
+          }
+
+          @main struct ProbeApp: App {
+            var body: some Scene {
+              WindowGroup {
+                Text("WidgetKit 横移验收宿主").task { await Probe.shared.run() }
+              }
+            }
+          }
+          SWIFT
+          cat > ClockActivity.swift <<'SWIFT'
+          import ActivityKit
+          import Foundation
+
+          struct ClockActivity: ActivityAttributes {
+            struct ContentState: Codable, Hashable {
+              let offset: Double
+              let duration: Double
+              let revision: Int
+            }
+            let clockStart: Date
+          }
+          SWIFT
+          cat > ClockProbeWidget.swift <<'SWIFT'
+          import ActivityKit
+          import SwiftUI
+          import WidgetKit
+
+          @main struct ClockProbeWidget: Widget {
+            var body: some WidgetConfiguration {
+              ActivityConfiguration(for: ClockActivity.self) { context in
+                VStack {
+                  line(context.state)
+                  control(context)
+                }
+              } dynamicIsland: { context in
+                DynamicIsland {
+                  DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                      line(context.state)
+                      control(context)
+                    }
+                  }
+                } compactLeading: {
+                  line(context.state)
+                } compactTrailing: {
+                  control(context)
+                } minimal: {
+                  line(context.state)
+                }
+                .contentMargins(.all, 0, for: .minimal)
+                .contentMargins(.horizontal, 0, for: .compactLeading)
+                .contentMargins(.horizontal, 0, for: .compactTrailing)
+              }
+            }
+
+            private func line(_ state: ClockActivity.ContentState) -> some View {
+              Text(verbatim: "A0 B1 C2 D3 E4 F5 G6")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .fixedSize()
+                .contentTransition(.identity)
+                .offset(x: CGFloat(state.offset))
+                .animation(.linear(duration: state.duration), value: state.offset)
+                .frame(width: 42, height: 14, alignment: .leading)
+                .clipped()
+            }
+
+            private func control(_ context: ActivityViewContext<ClockActivity>) -> some View {
+              VStack(spacing: 1) {
+                Text(context.state.revision.formatted())
+                  .font(.system(size: 10, design: .monospaced))
+                  .contentTransition(.numericText())
+                  .animation(.linear(duration: context.state.duration), value: context.state.revision)
+                let start = context.attributes.clockStart
+                ProgressView(timerInterval: start...start.addingTimeInterval(75), countsDown: false) {
+                  EmptyView()
+                } currentValueLabel: {
+                  EmptyView()
+                }
+                .progressViewStyle(.linear)
+                .labelsHidden()
+                .tint(.green)
+                .frame(width: 29)
+              }
+              .foregroundStyle(.white)
+            }
+          }
+          SWIFT
+          cat > CaptureClock.swift <<'SWIFT'
+          import Foundation
+          import SwiftUI
+
+          @main struct CaptureClockApp: App {
+            var body: some Scene {
+              WindowGroup {
+                TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { context in
+                  VStack(spacing: 14) {
+                    Text("灵动岛验收前台")
+                    Text(verbatim: String(format: "%.3f", context.date.timeIntervalSince1970))
+                      .monospacedDigit()
+                  }
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .background(Color.white)
+                  .foregroundStyle(Color.black)
+                }
+              }
+            }
+          }
+          SWIFT
+          cat > CapturePTS.swift <<'SWIFT'
+          import AVFoundation
+          import CoreMedia
+          import Foundation
+
+          let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let track = asset.tracks(withMediaType: .video).first else { exit(1) }
+          let reader = try AVAssetReader(asset: asset)
+          let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+          reader.add(output)
+          guard reader.startReading() else { exit(1) }
+          while let sample = output.copyNextSampleBuffer() {
+            print(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)))
+          }
+          guard reader.status == .completed else { exit(1) }
+          SWIFT
+          python3 - <<'PY'
+          import pathlib, plistlib
+          from pathlib import Path
+          info = plistlib.loads(Path('ios/Runner/Info.plist').read_bytes())
+          for k in ['UIMainStoryboardFile', 'UILaunchStoryboardName', 'UIApplicationSceneManifest']:
+              info.pop(k)
+          info['UILaunchScreen'] = {}
+          info['UIApplicationSceneManifest'] = {'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}}
+          Path('Probe.plist').write_bytes(plistlib.dumps(info))
+          import wave,math,struct
+          with wave.open('tone.wav','wb') as tone:
+              tone.setnchannels(1)
+              tone.setsampwidth(2)
+              tone.setframerate(44100)
+              for sec in range(75):
+                  freq = (262,330,392,523)[sec%4]
+                  tone.writeframes(b''.join(struct.pack('<h',round(1300*math.sin(2*math.pi*freq*n/44100))) for n in range(44100)))
+
+          PY
+          ruby - <<'RUBY'
+          require 'xcodeproj'
+          proj = Xcodeproj::Project.new('Probe.xcodeproj')
+          app = proj.new_target(:application, 'Runner', :ios, '17.0')
+          ext = proj.new_target(:app_extension, 'LukMusicWidgets', :ios, '17.0')
+          app.add_dependency(ext)
+          phase = app.new_copy_files_build_phase('嵌入歌词组件')
+          phase.dst_subfolder_spec = '13'
+          phase.add_file_reference(ext.product_reference)
+          common = proj.main_group.new_file('ClockActivity.swift')
+          [app, ext].each do |target|
+            target.add_file_references([common])
+            target.build_configurations.each do |cfg|
+              settings = cfg.build_settings
+              settings['SWIFT_VERSION'] = '5.0'
+              settings['PRODUCT_BUNDLE_IDENTIFIER'] = target == app ? 'app.videomusic.clockprobe' : 'app.videomusic.clockprobe.widgets'
+              settings['TARGETED_DEVICE_FAMILY'] = '1'
+              settings['FLUTTER_BUILD_NAME'] = '0.6.7'
+              settings['FLUTTER_BUILD_NUMBER'] = '49'
+              settings['INFOPLIST_FILE'] = target == app ? 'Probe.plist' : 'ios/LukMusicWidgets/Info.plist'
+              settings['APPLICATION_EXTENSION_API_ONLY'] = 'YES' if target == ext
+            end
+          end
+          app.add_file_references(%w[Probe.swift].map { |name| proj.main_group.new_file(name) })
+          ext.add_file_references([proj.main_group.new_file('ClockProbeWidget.swift')])
+          app.resources_build_phase.add_file_reference(proj.main_group.new_file('tone.wav'))
+          clock = proj.new_target(:application, 'CaptureClock', :ios, '17.0')
+          clock.add_file_references([proj.main_group.new_file('CaptureClock.swift')])
+          clock.build_configurations.each do |cfg|
+            settings = cfg.build_settings
+            settings['SWIFT_VERSION'] = '5.0'
+            settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.videomusic.captureclock'
+            settings['TARGETED_DEVICE_FAMILY'] = '1'
+            settings['GENERATE_INFOPLIST_FILE'] = 'YES'
+            settings['INFOPLIST_KEY_UIApplicationSceneManifest_Generation'] = 'YES'
+            settings['INFOPLIST_KEY_UILaunchScreen_Generation'] = 'YES'
+          end
+          proj.save
+          RUBY
+      - name: 编译独立宿主、小组件和帧时间解析器
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project Probe.xcodeproj -target Runner -target CaptureClock -sdk iphonesimulator -configuration Release \
+            SYMROOT="$PWD/products" OBJROOT="$PWD/obj" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+          xcrun --sdk macosx swiftc -O CapturePTS.swift -o capture-pts
+      - name: 录制同一文字的两次横向位移
+        run: |
+          python3 - <<'PY'
+          import json, re, shutil, signal, subprocess as sp, time
+          from pathlib import Path
+
+          OUT = Path('recordings')
+          OUT.mkdir()
+          BUNDLE = 'app.videomusic.clockprobe'
+          CLOCK = 'app.videomusic.captureclock'
+          FINISH = 17
+
+
+          def sim(*args, timeout=120):
+              return sp.run(['xcrun', 'simctl', *args], capture_output=True, text=True, check=True,
+                            timeout=timeout).stdout.strip()
+
+
+          def wait_line(path, marker, timeout, process=None):
+              end = time.monotonic() + timeout
+              while time.monotonic() < end:
+                  if path.exists():
+                      lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+                      for line in lines:
+                          if marker in line:
+                              return line
+                      errors = [line for line in lines if ' error ' in line]
+                      if errors:
+                          raise RuntimeError(errors[-1])
+                  if process is not None and process.poll() is not None:
+                      raise RuntimeError(f'录屏启动前退出：{process.returncode}')
+                  time.sleep(0.1)
+              raise RuntimeError(f'{path} 等待 {marker} 超时')
+
+
+          devices = json.loads(sim('list', 'devices', 'available', '--json'))['devices']
+          names = ['iPhone 15', 'iPhone 17', 'iPhone 18 Pro', 'iPhone 18 Pro Max']
+          options = [item for runtime, items in devices.items() if runtime.endswith('iOS-27-2')
+                     for item in items if item['isAvailable'] and item['name'] in names]
+          chosen = min(options, key=lambda item: names.index(item['name']))
+          device = chosen['udid']
+          print(chosen['name'], 'iOS 27.2', flush=True)
+          if chosen['state'] != 'Booted':
+              sim('boot', device)
+          sim('bootstatus', device, '-b', timeout=600)
+          sim('install', device, 'products/Release-iphonesimulator/Runner.app')
+          sim('install', device, 'products/Release-iphonesimulator/CaptureClock.app')
+          sim('launch', device, CLOCK)
+          time.sleep(2)
+          sim('io', device, 'screenshot', '--type=png', str(OUT / 'baseline.png'))
+
+          tmp = Path(sim('get_app_container', device, BUNDLE, 'data')) / 'tmp'
+          events = tmp / 'probe.log'
+          marker = tmp / 'start-capture'
+          record_log = OUT / 'recorder.log'
+          video = OUT / 'clock.mp4'
+          recorder = None
+          try:
+              sim('launch', device, BUNDLE)
+              wait_line(events, ' created ', 60)
+              sim('launch', device, CLOCK)
+              background = float(wait_line(events, ' background', 60).split()[0])
+              with record_log.open('wb') as output:
+                  recorder = sp.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)],
+                                      stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
+                  wait_line(record_log, 'Recording started', 120, recorder)
+                  recorder_at = time.time()
+                  marker.write_text('start\n', encoding='utf-8')
+                  start = float(wait_line(events, ' start', 30, recorder).split()[0])
+                  time.sleep(max(0, start + FINISH - time.time()))
+                  if recorder.poll() is not None:
+                      raise RuntimeError(f'录屏提前退出：{recorder.returncode}')
+                  recorder.send_signal(signal.SIGINT)
+                  recorder.wait(timeout=45)
+              raw = sp.check_output(['./capture-pts', str(video)], text=True, timeout=150)
+              times = sorted(float(line) for line in raw.splitlines())
+              gaps = sorted(b - a for a, b in zip(times, times[1:]))
+              assert gaps, '没有足够视频时间戳'
+              report = {'backgroundEpoch': background, 'recorderEpoch': recorder_at, 'startEpoch': start,
+                        'frames': len(times), 'span': times[-1] - times[0], 'gap95': gaps[int(len(gaps) * 0.95)],
+                        'maxGap': gaps[-1]}
+              text = events.read_text(encoding='utf-8')
+              sends = re.findall(r'^(\S+) send (\d+) (\S+) (\S+) (true|false)$', text, re.M)
+              report['sendSeconds'] = [round(float(epoch) - start, 3) for epoch, *_ in sends]
+              report['sendState'] = [list(state) for _, *state in sends]
+              (OUT / 'capture.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+              print(report, flush=True)
+              assert background <= start and recorder_at - 0.5 <= start, '录屏与起点未对齐'
+              assert report['span'] >= FINISH - 1 and len(times) >= 100 and report['gap95'] <= 0.35, '录屏帧不足'
+              assert report['sendState'] == [['1', '-60.0', '1.7', 'true'], ['2', '0.0', '0.3', 'true']], '后台写入次数或参数不符'
+              assert all(abs(actual - target) <= 0.4 for actual, target in zip(report['sendSeconds'], [4, 10])), '后台写入时刻偏差'
+          finally:
+              if recorder is not None and recorder.poll() is None:
+                  recorder.send_signal(signal.SIGINT)
+                  try:
+                      recorder.wait(timeout=45)
+                  except sp.TimeoutExpired:
+                      recorder.kill()
+                      recorder.wait()
+              if events.exists():
+                  shutil.copyfile(events, OUT / 'clock.log')
+              predicate = ('process IN {"LukMusicWidgets", "liveactivitiesd"} OR '
+                           '(process IN {"SpringBoard", "chronod", "runningboardd"} '
+                           'AND eventMessage CONTAINS[c] "app.videomusic.clockprobe")')
+              try:
+                  messages = sim('spawn', device, 'log', 'show', '--last', '4m', '--style', 'compact',
+                                 '--info', '--predicate', predicate)
+                  (OUT / 'system.log').write_text(messages, encoding='utf-8')
+              finally:
+                  for bundle in [BUNDLE, CLOCK]:
+                      try:
+                          sim('uninstall', device, bundle, timeout=30)
+                      except (sp.CalledProcessError, sp.TimeoutExpired):
+                          pass
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LukMusic-Island-27-clock
+          path: recordings/
+          if-no-files-found: warn
+          retention-days: 1
+
