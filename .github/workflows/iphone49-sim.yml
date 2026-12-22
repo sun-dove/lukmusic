@@ -24,6 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           xcodebuild -version
+          git fetch --no-tags origin refs/heads/codex/iphone45-lyrics-47:refs/remotes/origin/codex/iphone45-lyrics-47
           git diff --exit-code 4630207c7960d78cf7cf64565136f0382a57cd55 HEAD -- ios/ assets/ lib/
           if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
             gem install --user-install xcodeproj --no-document
@@ -406,7 +407,7 @@ jobs:
           app.resources_build_phase.add_file_reference(proj.main_group.new_file('tone.wav'))
           proj.save
           RUBY
-      - name: 用 Xcode 27.2 编译原生插件和歌词组件
+      - name: 用 Xcode 26.2 编译原生插件和歌词组件
         run: |
           set -euo pipefail
           xcodebuild -quiet -project Probe.xcodeproj -target Runner -sdk iphonesimulator -configuration Release \
