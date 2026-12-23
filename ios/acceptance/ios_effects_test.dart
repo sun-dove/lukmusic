@@ -732,6 +732,65 @@ void main() {
     });
   }
 
+  testWidgets('安卓悬浮歌词滚动后反复展开色板，字号值和标题同行', (tester) async {
+    await _openSettings(
+      tester,
+      box,
+      platform: AppPlatform.android,
+      section: 'lyrics',
+      refinedLyrics: true,
+      size: const Size(351, 780),
+    );
+    final header = find.text('歌词颜色');
+    final page = find.byKey(
+      const PageStorageKey('ik-mobile-settings-scroll-lyrics'),
+    );
+    await tester.drag(page, const Offset(0, -150));
+    await tester.pumpAndSettle();
+    for (final expanded in [true, false, true]) {
+      await tester.ensureVisible(header);
+      await tester.pumpAndSettle();
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text(IkWorkspaceStrings.lyricsColor),
+        expanded ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text(IkWorkspaceStrings.lyricsHighlight),
+        expanded ? findsOneWidget : findsNothing,
+      );
+      if (expanded) {
+        final palette = find.descendant(
+          of: find.byKey(const ValueKey('ik-lyrics-colors')),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is SingleChildScrollView &&
+                w.scrollDirection == Axis.horizontal,
+          ),
+        );
+        expect(palette, findsNWidgets(3));
+        await tester.ensureVisible(palette.first);
+        await tester.pumpAndSettle();
+        final black = find.descendant(
+          of: palette.first,
+          matching: find.byTooltip('#000000'),
+        );
+        await _tap(tester, black);
+        expect(box.get('floating_lyrics_settings')['textColor'], 0xff000000);
+        await tester.drag(palette.first, const Offset(-160, 0));
+        await tester.pumpAndSettle();
+      }
+    }
+    final title = tester.getRect(find.text(IkWorkspaceStrings.lyricsFontSize));
+    final value = tester.getRect(find.text('31 px'));
+    expect(value.left, greaterThan(title.right));
+    expect(value.center.dy, inInclusiveRange(title.top, title.bottom));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('iOS 旧构造缺省不显示无回调的播放按钮', (tester) async {
     await _openSettings(tester, box, section: 'lyrics');
     expect(find.text('画中画歌词'), findsNothing);
@@ -974,6 +1033,7 @@ Future<_SettingsRuntime> _openSettings(
   double textScale = 1,
   VoidCallback? onOpenPlayer,
   bool failQualitySave = false,
+  bool refinedLyrics = false,
   IosPlaybackMix? mix,
   SpatialAudioCapable? spatialBackend,
 }) async {
@@ -1063,6 +1123,7 @@ Future<_SettingsRuntime> _openSettings(
               preferences: preferences,
               unified: unified,
               initialSection: section,
+              refinedLyrics: refinedLyrics,
               onThemeChanged: () {},
               onAccount: (_) {},
               onSync: (_) {},

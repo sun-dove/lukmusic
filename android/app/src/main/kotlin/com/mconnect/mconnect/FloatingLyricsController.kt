@@ -71,6 +71,8 @@ class FloatingLyricsController(
     private var overlayView: FrameLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var lockedControlView: View? = null
+    private var overlayVisibility = View.VISIBLE
+    private var unlockMenu: PopupMenu? = null
     private var lockedControlParams: WindowManager.LayoutParams? = null
     private var lyricText: TextView? = null
     private var nextText: TextView? = null
@@ -245,6 +247,18 @@ class FloatingLyricsController(
         } catch (e: Exception) {
             result.error("FLOATING_LYRICS_UPDATE_FAILED", e.message, null)
         }
+    }
+
+    // 进入播放器只隐藏窗口，继续接收当前歌词、进度和外观更新。
+    internal fun setPlayerVisible(visible: Boolean) {
+        overlayVisibility = if (visible) View.GONE else View.VISIBLE
+        if (visible) unlockMenu?.dismiss()
+        overlayView?.visibility = overlayVisibility
+        lockedControlView?.visibility = overlayVisibility
+        if (overlayView == null) return
+        applyMarqueeState()
+        updateFrameLoop()
+        if (!visible) updateLockedControlPosition()
     }
 
     fun hide(result: MethodChannel.Result) {
@@ -434,6 +448,7 @@ class FloatingLyricsController(
             updateLockedControlPosition()
         }
 
+        root.visibility = overlayVisibility
         windowManager.addView(root, params)
         overlayView = root
         layoutParams = params
@@ -1303,6 +1318,7 @@ class FloatingLyricsController(
             alpha = 1f
         }
         try {
+            root.visibility = overlayVisibility
             windowManager.addView(root, params)
             lockedControlView = root
             lockedControlParams = params
@@ -1315,6 +1331,8 @@ class FloatingLyricsController(
 
     private fun showUnlockMenu(anchor: View) {
         PopupMenu(activity, anchor).apply {
+            unlockMenu = this
+            setOnDismissListener { unlockMenu = null }
             menu.add("解锁桌面歌词").setOnMenuItemClickListener {
                 toggleLock()
                 true
@@ -1460,6 +1478,7 @@ class FloatingLyricsController(
     }
 
     private fun removeOverlay() {
+        unlockMenu?.dismiss()
         stopFrameLoop()
         lockedControlView?.let {
             try {

@@ -2071,7 +2071,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         ),
         description: '${state.fontSize.round()} px',
         key: 'lyric-style',
-        mobileFullWidth: true,
+        sliderValue: true,
       ),
       if (!collapseColors) ...colorControls,
     ];

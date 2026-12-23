@@ -298,6 +298,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       keepLyricsOnLock = args["keepLyricsOnLock"] as? Bool ?? false
 #if LUK_PERSONAL_LYRICS
       inlineDesktop = args["inlineDesktopLyrics"] as? Bool == true
+      picture.hideDesktopInPlayer = inlineDesktop && args["hideDesktopInPlayer"] as? Bool == true
       if !keepLyricsOnLock || timeline.key.isEmpty { finishHandoff() }
       if screenToken == nil { screenToken = observeScreen("com.apple.springboard.lockstate") }
       if blankToken == nil { blankToken = observeScreen("com.apple.springboard.hasBlankedScreen") }

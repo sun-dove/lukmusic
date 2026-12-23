@@ -18,6 +18,7 @@ import 'package:mconnect/video_app/ik/ik_impulse_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_playback_bar.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_playback_progress.dart';
+import 'package:mconnect/video_app/ik/ik_song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_timed_lyric_text.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
@@ -264,6 +265,7 @@ void main() {
 
   testWidgets('Windows 常驻控制栏显示当前媒体子秒位置', (tester) async {
     final clock = _Clock()..publish(10950);
+    Song? commented;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -277,7 +279,11 @@ void main() {
         ],
         child: MaterialApp(
           home: Scaffold(
-            body: IkPlaybackBar(onOpen: () {}, onAudio: () {}),
+            body: IkPlaybackBar(
+              onOpen: () {},
+              onAudio: () {},
+              onComments: (song) => commented = song,
+            ),
           ),
         ),
       ),
@@ -287,6 +293,13 @@ void main() {
       tester.widget<Slider>(find.byKey(const ValueKey('ik-bar-seek'))).value,
       10950,
     );
+    final comment = find.descendant(
+      of: find.byKey(const ValueKey('ik-bar-comments')),
+      matching: find.byType(IkSongCommentIcon),
+    );
+    expect(comment, findsOneWidget);
+    await tester.tap(comment);
+    expect(commented, _song);
     await tester.pumpWidget(const SizedBox());
     await clock.close();
   });

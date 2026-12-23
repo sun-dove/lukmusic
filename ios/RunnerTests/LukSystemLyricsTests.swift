@@ -212,6 +212,38 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   @MainActor
+  func testHiddenDesktopKeepsItsVideoLayerBelowThePlayer() {
+    let window = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let player = UIView(frame: window.bounds)
+    window.addSubview(player)
+    let canvas = UIView(frame: CGRect(x: 12, y: 750, width: 366, height: 42))
+    for hidden in [true, false, true] {
+      LukLyricsPicture.placeDesktopCanvas(canvas, in: window, behindPlayer: hidden)
+      XCTAssertTrue(window.subviews.last === (hidden ? player : canvas))
+      XCTAssertTrue(canvas.superview === window)
+      XCTAssertFalse(canvas.isHidden)
+      XCTAssertEqual(canvas.alpha, 1)
+      XCTAssertEqual(canvas.bounds.height, 42)
+      XCTAssertEqual(window.subviews.count, 2)
+    }
+  }
+
+  @MainActor
+  func testDesktopReturnPreservesSessionExceptForExplicitClose() {
+    typealias Picture = LukLyricsPicture
+    for state in [UIScene.ActivationState.foregroundInactive, .foregroundActive, .background] {
+      XCTAssertEqual(Picture.shouldRestoreInline(hidden: true, state: state,
+        restoring: false, closeRequested: false), state != .background)
+      XCTAssertTrue(Picture.shouldRestoreInline(hidden: true, state: state,
+        restoring: true, closeRequested: false))
+      XCTAssertFalse(Picture.shouldRestoreInline(hidden: true, state: state,
+        restoring: true, closeRequested: true))
+      XCTAssertFalse(Picture.shouldRestoreInline(hidden: false, state: state,
+        restoring: false, closeRequested: false))
+    }
+  }
+
+  @MainActor
   func testDesktopCloseHandlesMissingCallbackAndRestoration() {
     typealias Picture = LukLyricsPicture
     XCTAssertEqual(Picture.closeAction(restore: true, active: true, retried: false), .retry)

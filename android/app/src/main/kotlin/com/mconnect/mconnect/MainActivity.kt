@@ -35,6 +35,7 @@ class MainActivity : AudioServiceActivity() {
     private val localMusicRequestCode = 4108
     private val backgroundImageRequestCode = 4110
     private var floatingLyricsController: FloatingLyricsController? = null
+    private var playerVisible = false
     private var playbackKeepAliveController: PlaybackKeepAliveController? = null
     private var pendingLocalMusicResult: MethodChannel.Result? = null
     private var pendingBackgroundImageResult: MethodChannel.Result? = null
@@ -172,13 +173,15 @@ class MainActivity : AudioServiceActivity() {
 
         val floatingLyricsMethodChannel =
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, floatingLyricsChannel)
-        floatingLyricsController = FloatingLyricsController(this, floatingLyricsMethodChannel)
+        fun createLyricsController() =
+            FloatingLyricsController(this, floatingLyricsMethodChannel).also {
+                it.setPlayerVisible(playerVisible)
+                floatingLyricsController = it
+            }
+        createLyricsController()
         floatingLyricsMethodChannel
             .setMethodCallHandler { call, result ->
-                val controller = floatingLyricsController
-                    ?: FloatingLyricsController(this, floatingLyricsMethodChannel).also {
-                        floatingLyricsController = it
-                    }
+                val controller = floatingLyricsController ?: createLyricsController()
                 when (call.method) {
                     "canDrawOverlays" -> result.success(controller.canDrawOverlays())
                     "openOverlaySettings" -> controller.openOverlaySettings(result)
@@ -188,6 +191,23 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // 下拉通知栏、弹出权限窗口只会暂停交互，播放器仍可能可见。
+    override fun onStart() {
+        super.onStart()
+        if (packageName == "app.videomusic.player") {
+            playerVisible = true
+            floatingLyricsController?.setPlayerVisible(true)
+        }
+    }
+
+    override fun onStop() {
+        if (playerVisible) {
+            playerVisible = false
+            floatingLyricsController?.setPlayerVisible(false)
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {

@@ -18,6 +18,7 @@ import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/video_app/ik/ik_artwork_backdrop.dart';
+import 'package:mconnect/video_app/ik/ik_song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
@@ -244,7 +245,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('ik-mobile-player-comments')),
-          matching: find.byIcon(Icons.forum_outlined),
+          matching: find.byType(IkSongCommentIcon),
         ),
         findsOneWidget,
       );

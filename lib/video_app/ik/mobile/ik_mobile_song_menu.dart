@@ -95,7 +95,9 @@ Future<SongActionResult?> showIkMobileSongMenu(
                 ),
               for (var index = 0; index < extraActions.length; index++)
                 ListTile(
-                  leading: Icon(extraActions[index].icon),
+                  leading:
+                      extraActions[index].iconWidget ??
+                      Icon(extraActions[index].icon),
                   title: Text(extraActions[index].label),
                   enabled: extraActions[index].enabled,
                   onTap: () => Navigator.pop(sheet, index),

@@ -1356,10 +1356,13 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                       key: const ValueKey('ik-mobile-player-shortcuts'),
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
-                        _icon(
+                        IconButton(
                           key: const ValueKey('ik-mobile-player-comments'),
-                          label: IkSongCommentStrings.title,
-                          icon: Icons.forum_outlined,
+                          tooltip: IkSongCommentStrings.title,
+                          icon: const IkSongCommentIcon(),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                          ),
                           onPressed: () => _withDiscCovered(
                             () =>
                                 showIkSongComments(context, song, mobile: true),

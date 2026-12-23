@@ -15,6 +15,64 @@ import '../../models/song.dart';
 import '../data/song_comments.dart';
 import '../data/video_catalog.dart';
 
+class IkSongCommentIcon extends StatelessWidget {
+  const IkSongCommentIcon({super.key, this.size = 24});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    final color = theme.color ?? Theme.of(context).colorScheme.onSurface;
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _CommentBubble(
+        color.withValues(alpha: color.a * (theme.opacity ?? 1)),
+      ),
+    );
+  }
+}
+
+class _CommentBubble extends CustomPainter {
+  const _CommentBubble(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(size.width / 24, size.height / 24);
+    final bubble = Path()
+      ..moveTo(4, 2.5)
+      ..lineTo(20, 2.5)
+      ..quadraticBezierTo(22, 2.5, 22, 4.5)
+      ..lineTo(22, 16)
+      ..quadraticBezierTo(22, 18, 20, 18)
+      ..lineTo(15.5, 18)
+      ..lineTo(12, 21.5)
+      ..lineTo(8.5, 18)
+      ..lineTo(4, 18)
+      ..quadraticBezierTo(2, 18, 2, 16)
+      ..lineTo(2, 4.5)
+      ..quadraticBezierTo(2, 2.5, 4, 2.5)
+      ..close();
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 1.35;
+    canvas.drawPath(bubble, paint);
+    paint.style = PaintingStyle.fill;
+    for (final x in [7.5, 12.0, 16.5]) {
+      canvas.drawCircle(Offset(x, 10.5), 1.05, paint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_CommentBubble oldDelegate) => color != oldDelegate.color;
+}
+
 Future<void> showIkSongComments(
   BuildContext context,
   Song song, {

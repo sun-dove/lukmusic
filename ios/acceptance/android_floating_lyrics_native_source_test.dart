@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  final activity = File(
+    'android/app/src/main/kotlin/com/mconnect/mconnect/MainActivity.kt',
+  ).readAsStringSync();
   final controller = File(
     'android/app/src/main/kotlin/com/mconnect/mconnect/FloatingLyricsController.kt',
   ).readAsStringSync();
@@ -21,6 +24,35 @@ void main() {
   final applyTexts = _method(controller, 'private fun applyTexts');
   final configurationChange = _method(controller, 'fun onConfigurationChanged');
   final removeWindows = _method(controller, 'private fun removeOverlay');
+
+  test('进入播放器同时隐藏歌词和解锁窗，退出恢复，保留原生窗口和用户开关', () {
+    expect(
+      _method(activity, 'override fun onStart()'),
+      contains('setPlayerVisible(true)'),
+    );
+    expect(
+      _method(activity, 'override fun onStop()'),
+      contains('setPlayerVisible(false)'),
+    );
+    final transition = _method(controller, 'fun setPlayerVisible');
+    expect(transition, contains('overlayView?.visibility ='));
+    expect(transition, contains('lockedControlView?.visibility ='));
+    expect(transition, contains('View.GONE'));
+    expect(transition, contains('View.VISIBLE'));
+    expect(transition, isNot(contains('removeOverlay(')));
+    expect(transition, isNot(contains('hiddenByUser =')));
+    expect(transition, contains('updateFrameLoop()'));
+    for (final method in [
+      _method(controller, 'private fun createOverlay'),
+      lockWindows,
+    ]) {
+      expect(method, contains('root.visibility ='));
+      expect(
+        method.indexOf('root.visibility ='),
+        lessThan(method.indexOf('windowManager.addView(')),
+      );
+    }
+  });
 
   test('锁定歌词窗点击穿透，独立锁控窗可以接收点击', () {
     expect(controller, contains('import android.hardware.input.InputManager'));

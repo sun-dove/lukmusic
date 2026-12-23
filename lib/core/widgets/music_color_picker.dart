@@ -11,12 +11,16 @@ class LyricsColorSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     type: MaterialType.transparency,
-    child: ExpansionTile(
-      leading: const Icon(Icons.palette_outlined),
-      title: const Text(IkLyricsStyleStrings.colors),
-      shape: const Border(),
-      tilePadding: EdgeInsets.zero,
-      children: children,
+    // 色板只在本次展开期间保留位置，避免展开状态和滚动距离共用设置页的存储键。
+    child: PageStorage(
+      bucket: PageStorageBucket(),
+      child: ExpansionTile(
+        leading: const Icon(Icons.palette_outlined),
+        title: const Text(IkLyricsStyleStrings.colors),
+        shape: const Border(),
+        tilePadding: EdgeInsets.zero,
+        children: children,
+      ),
     ),
   );
 }

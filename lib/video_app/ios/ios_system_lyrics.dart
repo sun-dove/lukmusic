@@ -143,6 +143,7 @@ class IosSystemLyrics extends ChangeNotifier {
         'owner': _owner,
         if (_card != null) 'keepLyricsOnLock': true,
         if (_card != null) 'inlineDesktopLyrics': true,
+        if (_card != null) 'hideDesktopInPlayer': true,
       });
       if (_closed || result == null) return;
       _connected = true;

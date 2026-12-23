@@ -29,7 +29,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   var timeline: (() -> LukLyricsTimeline)?
   private(set) var active = false
   private(set) var desktopLyrics = false
-  var inlineHeight: CGFloat { inlineDesktop && !active ? canvas.bounds.height : 0 }
+  var hideDesktopInPlayer = false
+  private var hiddenInline: Bool { inlineDesktop && hideDesktopInPlayer }
+  var inlineHeight: CGFloat { inlineDesktop && !hiddenInline && !active ? canvas.bounds.height : 0 }
   var prepared: Bool { controller != nil }
   var possible: Bool { controller?.isPictureInPicturePossible == true }
   var phase: String {
@@ -37,7 +39,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     if stopping { return "stopping" }
     if active { return "active" }
     if starting { return "starting" }
-    if inlineDesktop && possible { return "inline" }
+    if inlineDesktop && (possible || (hiddenInline && startTimeout == nil)) { return "inline" }
     if prepared { return possible ? "ready" : "preparing" }
     return "idle"
   }
@@ -78,6 +80,12 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     prepareDesktop(from: parent, inline: true)
   }
 
+  static func placeDesktopCanvas(_ canvas: UIView, in container: UIView, behindPlayer: Bool) {
+    // 保留 AVKit 的有尺寸、在窗内的视频源，切出播放器时系统可以继续自动弹出。
+    if behindPlayer { container.insertSubview(canvas, at: 0) }
+    else { container.addSubview(canvas) }
+  }
+
   private func prepareDesktop(from parent: UIViewController, inline: Bool) -> Bool {
     guard let window = parent.viewIfLoaded?.window, let picture = prepare() else { return false }
     desktopLyrics = true
@@ -104,7 +112,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       canvas.clipsToBounds = true
     }
     canvas.isUserInteractionEnabled = false
-    window.addSubview(canvas)
+    Self.placeDesktopCanvas(canvas, in: window, behindPlayer: hiddenInline)
     refresh(force: true)
     observation = picture.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] picture, _ in
       // 首帧入队时 AVKit 可能连续报告可用、不可用、可用。等状态稳定后再请求。
@@ -146,8 +154,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   func returnToInline(in scene: UIWindowScene) {
     guard inlineDesktop, canvas.window?.windowScene === scene, scene.activationState == .foregroundActive,
           let picture = controller, !closeRequested else { return }
+    if hiddenInline { canvas.superview?.sendSubviewToBack(canvas) }
     guard active || starting || stopping || picture.isPictureInPictureActive else {
-      watchStart(picture)
+      if !hiddenInline { watchStart(picture) }
       return
     }
     restoringInline = true
@@ -220,6 +229,17 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
 
   enum CloseAction: Equatable { case retry, release, resumeInline }
 
+  static func shouldRestoreInline(hidden: Bool, state: UIScene.ActivationState?,
+                                  restoring: Bool, closeRequested: Bool) -> Bool {
+    // 系统可能先通知收窗，再发送场景激活通知。在桌面点关闭仍按主动结束处理。
+    !closeRequested && (restoring || (hidden && (state == .foregroundInactive || state == .foregroundActive)))
+  }
+
+  private var shouldResumeInline: Bool {
+    Self.shouldRestoreInline(hidden: hiddenInline, state: canvas.window?.windowScene?.activationState,
+                             restoring: restoringInline, closeRequested: closeRequested)
+  }
+
   static func closeAction(restore: Bool, active: Bool, retried: Bool) -> CloseAction {
     if active { return retried ? .release : .retry }
     return restore ? .resumeInline : .release
@@ -227,6 +247,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
 
   private func watchStop(_ picture: AVPictureInPictureController, retried: Bool = false) {
     guard stopTimeout == nil else { return }
+    restoringInline = shouldResumeInline
     stopping = true
     pendingPause?.cancel()
     startTimeout?.cancel(); startTimeout = nil
@@ -241,21 +262,31 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
 
   private func finishStop(_ picture: AVPictureInPictureController, stillActive: Bool, retried: Bool) {
     stopTimeout?.cancel(); stopTimeout = nil
-    switch Self.closeAction(restore: restoringInline && !closeRequested, active: stillActive, retried: retried) {
+    let restore = shouldResumeInline
+    switch Self.closeAction(restore: restore, active: stillActive, retried: retried) {
     case .retry:
       // 系统有时在前台切换期间忽略首次收窗请求，最多再试一次。
       watchStop(picture, retried: true)
       if inlineDesktop { picture.canStartPictureInPictureAutomaticallyFromInline = false }
       picture.stopPictureInPicture()
     case .release:
+      if hiddenInline && restore && stillActive {
+        // 收窗回调迟到时保留系统会话，等待真正的 didStop，避免误关开关。
+        picture.canStartPictureInPictureAutomaticallyFromInline = true
+        active = true; stopping = false; starting = false
+        changed?(nil)
+        return
+      }
       releasePreview()
     case .resumeInline:
       restoringInline = false
       active = false; stopping = false; starting = false
       picture.canStartPictureInPictureAutomaticallyFromInline = true
-      canvas.superview?.bringSubviewToFront(canvas)
+      if let window = canvas.superview {
+        Self.placeDesktopCanvas(canvas, in: window, behindPlayer: hiddenInline)
+      }
       refresh(force: true)
-      watchStart(picture)
+      if !hiddenInline { watchStart(picture) }
       changed?(nil)
     }
   }
@@ -589,7 +620,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
   }
   func pictureInPictureController(_ picture: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
     guard controller === picture else { return }
-    if desktopLyrics {
+    if hiddenInline && restoringInline && !closeRequested {
+      finishStop(picture, stillActive: false, retried: false)
+    } else if desktopLyrics {
       releasePreview(stopping ? nil : error.localizedDescription)
     } else {
       releasePreview(); changed?(error.localizedDescription)

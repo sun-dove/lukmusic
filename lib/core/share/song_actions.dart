@@ -202,9 +202,11 @@ class SongMenuExtraAction {
     required this.icon,
     required this.onSelected,
     this.enabled = true,
+    this.iconWidget,
   });
   final String label;
   final IconData icon;
+  final Widget? iconWidget;
   final Future<SongActionResult> Function() onSelected;
   final bool enabled;
 }
@@ -280,7 +282,11 @@ Future<SongActionResult?> _showSongActionsMenuAt(
               SizedBox(
                 width: 22,
                 height: 22,
-                child: Icon(extraActions[index].icon, size: 18),
+                child: Center(
+                  child:
+                      extraActions[index].iconWidget ??
+                      Icon(extraActions[index].icon, size: 18),
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(child: Text(extraActions[index].label)),

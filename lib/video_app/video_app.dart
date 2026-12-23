@@ -2545,9 +2545,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                     (ikAndroidPagePreviewEnabled || ikIosUiEnabled))))
           SongMenuExtraAction(
             label: IkSongCommentStrings.title,
-            icon: widget.mobileExperience
-                ? Icons.forum_outlined
-                : Icons.chat_bubble_outline_rounded,
+            icon: Icons.sms_outlined,
+            iconWidget: IkSongCommentIcon(
+              size: widget.mobileExperience ? 24 : 18,
+            ),
             onSelected: () async {
               await showIkSongComments(
                 menuContext,

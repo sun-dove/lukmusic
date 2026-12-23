@@ -20,6 +20,7 @@ import '../multi_source/multi_source_player.dart';
 import 'ik_floating_lyrics.dart';
 import 'ik_lyrics_action.dart';
 import 'ik_like_action.dart';
+import 'ik_song_comments.dart';
 import 'ik_playback_lyrics.dart';
 import 'ik_lyrics_frame.dart';
 import 'ik_playback_clock.dart';
@@ -315,7 +316,7 @@ class IkPlaybackBar extends ConsumerWidget {
             key: const ValueKey('ik-bar-comments'),
             tooltip: IkSongCommentStrings.title,
             onPressed: () => onComments!(song),
-            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+            icon: const IkSongCommentIcon(size: 19),
           );
     final title = Row(
       children: [

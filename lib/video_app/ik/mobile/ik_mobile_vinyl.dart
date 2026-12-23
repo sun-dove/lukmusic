@@ -525,7 +525,12 @@ class _MobileVinylArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.brightnessOf(context) == Brightness.dark;
     final accent = IkArtworkBackdrop.accentColor(context);
+    final base = dark ? const Color(0xff31353d) : const Color(0xff848e99);
+    final vinyl = accent == null
+        ? base
+        : Color.lerp(base, accent, dark ? .28 : .6)!;
     return ExcludeSemantics(
       key: const ValueKey('ik-mobile-player-cover'),
       child: SizedBox(
@@ -543,9 +548,9 @@ class _MobileVinylArtwork extends StatelessWidget {
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: .25),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
+                      color: vinyl.withValues(alpha: .22),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
                     ),
                   ],
                 ),
@@ -554,7 +559,7 @@ class _MobileVinylArtwork extends StatelessWidget {
                   turns: rotation,
                   child: RepaintBoundary(
                     child: CustomPaint(
-                      painter: _TopViewRecord(accent),
+                      painter: _TopViewRecord(vinyl),
                       child: Center(
                         child: VideoCover(
                           key: const ValueKey('ik-mobile-vinyl-cover'),
@@ -588,9 +593,9 @@ class _MobileVinylArtwork extends StatelessWidget {
 }
 
 class _TopViewRecord extends CustomPainter {
-  const _TopViewRecord(this.accent);
+  const _TopViewRecord(this.vinyl);
 
-  final Color? accent;
+  final Color vinyl;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -599,41 +604,36 @@ class _TopViewRecord extends CustomPainter {
     canvas.scale(d / 264);
     const center = Offset(132, 132);
     const rim = Rect.fromLTWH(0, 0, 264, 264);
-    const finish = SweepGradient(
-      transform: GradientRotation(-.75),
-      colors: [
-        Color(0xff101211),
-        Color(0xff373b39),
-        Color(0xff141715),
-        Color(0xff262925),
-        Color(0xff111412),
-        Color(0xff333734),
-        Color(0xff101211),
-      ],
+    final satin = Color.lerp(vinyl, Colors.white, .16)!;
+    final light = Color.lerp(vinyl, Colors.white, .41)!;
+    final finish = SweepGradient(
+      transform: const GradientRotation(-.75),
+      colors: [vinyl, satin, light, satin, vinyl, satin, light, satin, vinyl],
+      stops: const [0, .15, .24, .33, .50, .65, .74, .83, 1],
     );
-    canvas.drawCircle(center, 132, _solid(0xff101914));
-    canvas.drawCircle(center, 130, Paint()..shader = finish.createShader(rim));
-    for (var r = 86.0; r < 129; r += 2.1) {
-      canvas.drawCircle(center, r, _stroke(0x34666960, .7));
+    const edge = RadialGradient(
+      colors: [
+        Color(0x30151b26),
+        Color(0x00151b26),
+        Color(0x00ffffff),
+        Color(0x36ffffff),
+      ],
+      stops: [.63, .72, .93, 1],
+    );
+    canvas.drawCircle(center, 132, Paint()..shader = finish.createShader(rim));
+    canvas.drawCircle(center, 132, Paint()..shader = edge.createShader(rim));
+    for (var r = 86.0; r < 130; r += 2.1) {
+      canvas.drawCircle(center, r, _stroke(0x2bffffff, .55));
     }
-    for (final radius in [85.0, 98.0, 115.0, 129.5]) {
-      canvas.drawCircle(center, radius, _stroke(0xb50b0f0d, 1.1));
+    for (final radius in [85.0, 98.0, 115.0, 129.0]) {
+      canvas.drawCircle(center, radius, _stroke(0x26151b26, .8));
     }
-    if (accent case final tint?) {
-      canvas.drawCircle(
-        center,
-        130,
-        Paint()..color = tint.withValues(alpha: .28),
-      );
-      canvas.drawCircle(center, 129, _stroke(tint.toARGB32(), 2));
-    }
-    canvas.drawCircle(center, 131, _stroke(0x8c73827a, 1));
+    canvas.drawCircle(center, 131.5, _stroke(0x55ffffff, 1));
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_TopViewRecord oldDelegate) =>
-      oldDelegate.accent != accent;
+  bool shouldRepaint(_TopViewRecord oldDelegate) => oldDelegate.vinyl != vinyl;
 }
 
 class _TopViewTonearm extends CustomPainter {

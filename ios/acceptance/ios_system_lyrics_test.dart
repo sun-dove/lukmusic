@@ -156,6 +156,10 @@ void main() {
             (call.arguments as Map)['inlineDesktopLyrics'] == true,
             keepLyricsOnLock,
           );
+          expect(
+            (call.arguments as Map)['hideDesktopInPlayer'] == true,
+            keepLyricsOnLock,
+          );
         case 'startDesktopLyrics':
           desktopStyles.add(call.arguments);
           if (decline) {
@@ -620,7 +624,10 @@ void main() {
               textScaler: TextScaler.linear(compact ? 1.8 : 1),
             ),
             child: const Scaffold(
-              body: SingleChildScrollView(child: IosSystemLyricsControls()),
+              body: SingleChildScrollView(
+                key: PageStorageKey('ik-mobile-settings-scroll-lyrics'),
+                child: IosSystemLyricsControls(),
+              ),
             ),
           ),
         ),
@@ -732,6 +739,7 @@ void main() {
     expect(black, findsNothing);
     await tester.tap(find.text('歌词颜色'));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
     await tester.tap(black);
     await tester.pumpAndSettle();
     expect(desktopStyles.last, {'backgroundColor': 0xff000000, 'scale': 1.0});
@@ -905,6 +913,16 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(tester.getRect(button).bottom, size.height);
+      await incoming('state', {
+        ...status,
+        'pipPrepared': true,
+        'desktopLyrics': true,
+        'pipActive': false,
+        'pipPhase': 'inline',
+        'inlineHeight': 0.0,
+      });
+      await tester.pumpAndSettle();
+      expect(tester.getRect(button).bottom, size.height);
       await incoming('state', Map.of(status));
       await tester.pumpAndSettle();
       expect(tester.getRect(button).bottom, size.height);
@@ -950,6 +968,22 @@ void main() {
     expect(find.text('正在关闭'), findsNothing);
     expect(find.text('正在开启'), findsNothing);
     expect(switchedOn(tester, '灵动岛歌词'), isTrue);
+    await incoming('state', {
+      ...status,
+      'pipPhase': 'inline',
+      'inlineHeight': 0.0,
+    });
+    await tester.pumpAndSettle();
+    expect(switchedOn(tester, '桌面歌词'), isTrue);
+    await incoming('state', {
+      ...status,
+      'pipPhase': 'active',
+      'pipActive': true,
+    });
+    await tester.pumpAndSettle();
+    expect(switchedOn(tester, '桌面歌词'), isTrue);
+    expect(calls.where((m) => m == 'startDesktopLyrics'), hasLength(1));
+    expect(calls, isNot(contains('stopPicture')));
     await tester.tap(find.text('桌面歌词'));
     await tester.pumpAndSettle();
     expect(switchedOn(tester, '桌面歌词'), isFalse);
