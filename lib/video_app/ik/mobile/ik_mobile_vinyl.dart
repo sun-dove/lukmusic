@@ -330,7 +330,8 @@ class _VinylLyricsPreview extends StatelessWidget {
                             ),
                             sungColor:
                                 lyricStyle.currentLineColor ??
-                                artworkAccent ?? VideoTheme.textAccent(context),
+                                artworkAccent ??
+                                VideoTheme.textAccent(context),
                             pendingColor:
                                 lyricStyle.otherLineColor ??
                                 colors.onSurfaceVariant,

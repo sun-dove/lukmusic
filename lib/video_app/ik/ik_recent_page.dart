@@ -57,14 +57,15 @@ class IkRecentPage extends ConsumerWidget {
       if (onPlay != null) {
         onPlay!(song, songs);
       } else {
-        ref.read(playerProvider.notifier).playPlaylist(songs, startIndex: index);
+        ref
+            .read(playerProvider.notifier)
+            .playPlaylist(songs, startIndex: index);
       }
     }
+
     const playLabel = Text(IkDiscoveryRevisionStrings.playAll);
     final playAll = FilledButton.icon(
-      onPressed: songs.isEmpty
-          ? null
-          : () => playRecent(songs.first, 0),
+      onPressed: songs.isEmpty ? null : () => playRecent(songs.first, 0),
       icon: const Icon(Icons.play_arrow_rounded, size: 18),
       style: mobileTools
           ? FilledButton.styleFrom(

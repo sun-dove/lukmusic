@@ -204,9 +204,7 @@ class IkQueuePanel extends ConsumerWidget {
     final notifier = ref.read(playerProvider.notifier);
     return Column(
       children: [
-        ListTile(
-          title: const Text(IkStrings.nextUp),
-        ),
+        ListTile(title: const Text(IkStrings.nextUp)),
         if (player.playlist.isEmpty)
           const Padding(
             padding: EdgeInsets.all(16),
