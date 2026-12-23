@@ -9,7 +9,6 @@ import '../../core/widgets/song_actions_sheet.dart';
 import '../../features/library/presentation/providers/likes_provider.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
 import '../../l10n/ik_strings.dart';
-import '../../l10n/ik_workspace_strings.dart';
 import '../../models/platform_type.dart';
 import '../ui/video_shell.dart';
 import 'ik_song_table.dart';
@@ -108,11 +107,6 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
                       ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
               ),
-              Text(
-                IkWorkspaceStrings.tracks(player.playlist.length),
-                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-              ),
-              const SizedBox(width: 10),
               IconButton(
                 tooltip: IkStrings.close,
                 onPressed: () => Navigator.pop(context),
@@ -213,7 +207,7 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
                                       Icon(
                                         player.isPlaying
                                             ? Icons.graphic_eq_rounded
-                                            : Icons.pause_rounded,
+                                            : Icons.play_arrow_rounded,
                                         size: 18,
                                         color: colors.primary,
                                       )

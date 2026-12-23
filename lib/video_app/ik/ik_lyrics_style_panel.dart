@@ -260,23 +260,32 @@ class IkLyricsStylePanel extends StatelessWidget {
               onFontSize,
               suffix: ' px',
             ),
-            _color(
-              context,
-              IkLyricsStyleStrings.background,
-              backgroundColor,
-              onBackgroundColor,
-            ),
-            _color(
-              context,
-              IkLyricsStyleStrings.currentLine,
-              currentLineColor,
-              onCurrentLineColor,
-            ),
-            _color(
-              context,
-              IkLyricsStyleStrings.otherLines,
-              otherLineColor,
-              onOtherLineColor,
+            ExpansionTile(
+              key: const ValueKey('ik-lyrics-style-colors'),
+              title: const Text(IkLyricsStyleStrings.colors),
+              leading: const Icon(Icons.palette_outlined),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              children: [
+                _color(
+                  context,
+                  IkLyricsStyleStrings.background,
+                  backgroundColor,
+                  onBackgroundColor,
+                ),
+                _color(
+                  context,
+                  IkLyricsStyleStrings.currentLine,
+                  currentLineColor,
+                  onCurrentLineColor,
+                ),
+                _color(
+                  context,
+                  IkLyricsStyleStrings.otherLines,
+                  otherLineColor,
+                  onOtherLineColor,
+                ),
+              ],
             ),
             if (backgroundOpacity != null && onBackgroundOpacity != null)
               _range(

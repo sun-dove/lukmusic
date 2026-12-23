@@ -1317,10 +1317,15 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     _runSearch(_committedQuery, more: _page > 0 && _result.hasMore),
   );
 
-  Future<void> _play(Song song, List<Song> songs) async {
-    if (!ikWindowsPagePreviewEnabled &&
-        !ikAndroidPagePreviewEnabled &&
-        !ikIosUiEnabled) {
+  Future<void> _play(
+    Song song,
+    List<Song> songs, {
+    bool openPlayer = false,
+  }) async {
+    if (openPlayer ||
+        (!ikWindowsPagePreviewEnabled &&
+            !ikAndroidPagePreviewEnabled &&
+            !ikIosUiEnabled)) {
       _openPlayer();
     }
     await ref
@@ -1747,7 +1752,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             child: Column(
               children: [
                 ListTile(
-                  title: Text(VideoStrings.queueCount(player.playlist.length)),
+                  title: const Text(VideoStrings.playQueue),
                   trailing: TextButton(
                     onPressed: player.playlist.isEmpty
                         ? null
@@ -2540,7 +2545,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                     (ikAndroidPagePreviewEnabled || ikIosUiEnabled))))
           SongMenuExtraAction(
             label: IkSongCommentStrings.title,
-            icon: Icons.chat_bubble_outline_rounded,
+            icon: Icons.forum_outlined,
             onSelected: () async {
               await showIkSongComments(
                 menuContext,
@@ -4215,6 +4220,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 (PlatformUtils.isWindows || widget.mobileExperience),
             onNavigate: (path) => context.push(path),
             onMore: _ikSongMore,
+            onPlay: widget.mobileExperience
+                ? (song, songs) =>
+                      unawaited(_play(song, songs, openPlayer: true))
+                : null,
             onMoreWithContext: widget.alignToDesign
                 ? (buttonContext, song) =>
                       _ikSongMore(song, menuContext: buttonContext)

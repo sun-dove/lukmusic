@@ -23,12 +23,14 @@ class IkRecentPage extends ConsumerWidget {
     super.key,
     required this.onNavigate,
     required this.onMore,
+    this.onPlay,
     this.onMoreWithContext,
     this.alignToDesign = false,
     this.contextActions = false,
   });
   final ValueChanged<String> onNavigate;
   final ValueChanged<Song> onMore;
+  final void Function(Song, List<Song>)? onPlay;
   final void Function(BuildContext, Song)? onMoreWithContext;
   final bool alignToDesign;
   final bool contextActions;
@@ -51,9 +53,18 @@ class IkRecentPage extends ConsumerWidget {
         alignToDesign && IkSongTableScope.trackFilteringEnabled(context);
     final mobileTools = mobile && filterTracks;
     final inset = mobileTools ? 16.0 : 24.0;
+    void playRecent(Song song, int index) {
+      if (onPlay != null) {
+        onPlay!(song, songs);
+      } else {
+        ref.read(playerProvider.notifier).playPlaylist(songs, startIndex: index);
+      }
+    }
     const playLabel = Text(IkDiscoveryRevisionStrings.playAll);
     final playAll = FilledButton.icon(
-      onPressed: () => ref.read(playerProvider.notifier).playPlaylist(songs),
+      onPressed: songs.isEmpty
+          ? null
+          : () => playRecent(songs.first, 0),
       icon: const Icon(Icons.play_arrow_rounded, size: 18),
       style: mobileTools
           ? FilledButton.styleFrom(
@@ -202,9 +213,7 @@ class IkRecentPage extends ConsumerWidget {
                   child: IkSongTableRow(
                     song: songs[index],
                     index: index,
-                    onPlay: () => ref
-                        .read(playerProvider.notifier)
-                        .playPlaylist(songs, startIndex: index),
+                    onPlay: () => playRecent(songs[index], index),
                     onMore: more,
                     onMenu: group == null
                         ? null
@@ -241,9 +250,7 @@ class IkRecentPage extends ConsumerWidget {
                 )
               : IkSongTile(
                   song: songs[index],
-                  onTap: () => ref
-                      .read(playerProvider.notifier)
-                      .playPlaylist(songs, startIndex: index),
+                  onTap: () => playRecent(songs[index], index),
                   onMore: more,
                   playing: group != null
                       ? playingIndex == index

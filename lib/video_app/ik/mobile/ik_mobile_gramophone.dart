@@ -11,12 +11,14 @@ class _MobileGramophoneArtwork extends StatelessWidget {
     required this.rotation,
     required this.armLowered,
     required this.animateArm,
+    this.tint,
   });
 
   final double width;
   final String? coverUrl;
   final Animation<double> rotation;
   final bool armLowered, animateArm;
+  final Color? tint;
 
   @override
   Widget build(BuildContext context) {
@@ -32,8 +34,16 @@ class _MobileGramophoneArtwork extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                const RepaintBoundary(
-                  child: CustomPaint(painter: _GramophoneBody()),
+                RepaintBoundary(
+                  child: tint == null
+                      ? const CustomPaint(painter: _GramophoneBody())
+                      : ColorFiltered(
+                          colorFilter: ColorFilter.mode(
+                            tint!.withValues(alpha: .22),
+                            BlendMode.srcOver,
+                          ),
+                          child: const CustomPaint(painter: _GramophoneBody()),
+                        ),
                 ),
                 Positioned.fromRect(
                   rect: _platter,

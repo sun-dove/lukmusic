@@ -10,6 +10,7 @@ abstract final class IkLyricsStyleStrings {
   static const background = '底色';
   static const currentLine = '当前播放行';
   static const otherLines = '其他歌词';
+  static const colors = '歌词颜色';
   static const shadow = '阴影强度';
   static const opacity = '底色不透明度';
   static const reset = '恢复默认';

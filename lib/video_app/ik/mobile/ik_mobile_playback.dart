@@ -1332,7 +1332,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                         _icon(
                           key: const ValueKey('ik-mobile-player-comments'),
                           label: IkSongCommentStrings.title,
-                          icon: Icons.chat_bubble_outline_rounded,
+                          icon: Icons.forum_outlined,
                           onPressed: () => _withDiscCovered(
                             () =>
                                 showIkSongComments(context, song, mobile: true),
@@ -1510,6 +1510,7 @@ class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
         rotation: _rotation,
         armLowered: lowered,
         animateArm: _motionAllowed && !widget.covered,
+        tint: IkArtworkBackdrop.accentColor(context),
       );
     }
     final colors = Theme.of(context).colorScheme;
@@ -1843,19 +1844,20 @@ class _MobileLyricsState extends State<_MobileLyrics> {
     final lines = widget.document?.lines ?? const <LyricsLine>[];
     if (lines.isEmpty) return const Center(child: Text(VideoStrings.noLyrics));
     final colors = Theme.of(context).colorScheme;
+    final artworkAccent = IkArtworkBackdrop.accentColor(context);
     final fontSize = widget.style.fontSize ?? 22;
     final active = _activeFor(widget);
     final currentColor = widget.refined
         ? IkLyricStageStyle.activeColor(
             widget.style.currentLineColor ??
                 (widget.style.backgroundColor == null
-                    ? VideoTheme.textAccent(context)
+                    ? artworkAccent ?? VideoTheme.textAccent(context)
                     : null),
             widget.style.backgroundColor ?? colors.surface,
           )
         : widget.style.currentLineColor ??
               (widget.style.backgroundColor == null
-                  ? VideoTheme.textAccent(context)
+                  ? artworkAccent ?? VideoTheme.textAccent(context)
                   : colors.primary);
     final customColors =
         widget.style.currentLineColor != null ||
@@ -2143,10 +2145,6 @@ Future<void> showIkMobileQueue(
       }
       return Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Text(VideoStrings.queueCount(player.playlist.length)),
-          ),
           Expanded(
             child: ListView.builder(
               key: const ValueKey('ik-mobile-queue-scroll'),

@@ -254,6 +254,7 @@ class _VinylLyricsPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final artworkAccent = IkArtworkBackdrop.accentColor(context);
     final refined = IkMobileScope.of(context)?.refinedPages == true;
     final document = lyrics.asData?.value;
     final lines = document?.lines ?? const <LyricsLine>[];
@@ -329,7 +330,7 @@ class _VinylLyricsPreview extends StatelessWidget {
                             ),
                             sungColor:
                                 lyricStyle.currentLineColor ??
-                                VideoTheme.textAccent(context),
+                                artworkAccent ?? VideoTheme.textAccent(context),
                             pendingColor:
                                 lyricStyle.otherLineColor ??
                                 colors.onSurfaceVariant,
@@ -427,7 +428,8 @@ class _VinylLyricsPreview extends StatelessWidget {
                           style: TextStyle(
                             color: i == active
                                 ? (refined
-                                      ? VideoTheme.textAccent(context)
+                                      ? artworkAccent ??
+                                            VideoTheme.textAccent(context)
                                       : colors.onSurface)
                                 : colors.onSurfaceVariant,
                             fontWeight: i == active
