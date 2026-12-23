@@ -2060,6 +2060,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         type: MaterialType.transparency,
         child: ExpansionTile(
           key: const ValueKey('ik-lyrics-colors'),
+          initiallyExpanded: !widget.refinedLyrics,
           title: const Text(IkLyricsStyleStrings.colors),
           leading: const Icon(Icons.palette_outlined),
           tilePadding: EdgeInsets.zero,
