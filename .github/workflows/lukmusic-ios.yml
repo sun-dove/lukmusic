@@ -188,6 +188,7 @@ jobs:
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
+        timeout-minutes: 15
         run: |
           python3 - <<'PY'
           import json, os, re, subprocess
@@ -195,13 +196,23 @@ jobs:
           candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if re.match(r'iPhone 1[5-8](?: |$)', device['name']) and device.get('isAvailable')]
           if not candidates:
               raise SystemExit('没有可用的 iPhone 15 至 18 系列模拟器')
-          runtime, device = sorted(candidates, key=lambda pair: (tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)[0]
+          candidates.sort(key=lambda pair: (pair[1]['state'] == 'Booted', tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)
+          selected = None
+          for runtime, device in candidates[:4]:
+              try:
+                  if device['state'] != 'Booted':
+                      subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True, timeout=60)
+                  subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True, timeout=180)
+                  selected = (runtime, device)
+                  break
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                  print(f"模拟器启动失败，尝试下一个设备：{device['name']} ({error})", flush=True)
+          if selected is None:
+              raise SystemExit('所有候选 iPhone 模拟器均未能在时限内启动')
+          runtime, device = selected
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f"IOS_DEVICE={device['udid']}\nIOS_DEVICE_NAME={device['name']}\nIOS_RUNTIME={runtime}\n")
-          print(f"验收设备：{device['name']} / {runtime}")
-          if device['state'] != 'Booted':
-              subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True)
-          subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
+          print(f"验收设备已就绪：{device['name']} / {runtime}")
           PY
 
       - name: 恢复全部 PCM 验收素材缓存
