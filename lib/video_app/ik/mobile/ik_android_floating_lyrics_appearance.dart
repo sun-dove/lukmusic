@@ -11,10 +11,12 @@ class IkAndroidFloatingLyricsAppearance extends ConsumerStatefulWidget {
     super.key,
     this.showLockIconControl = true,
     this.preview = true,
+    this.colorControls,
   });
 
   final bool showLockIconControl;
   final bool preview;
+  final List<Widget>? colorControls;
 
   @override
   ConsumerState<IkAndroidFloatingLyricsAppearance> createState() =>
@@ -45,6 +47,21 @@ class _IkAndroidFloatingLyricsAppearanceState
     final settings = ref.watch(floatingLyricsProvider);
     final notifier = ref.read(floatingLyricsProvider.notifier);
     final opacity = settings.backgroundOpacity ?? settings.backgroundColor.a;
+    final background = Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(IkLyricsStyleStrings.background),
+        subtitle: MusicColorPalette(
+          label: IkLyricsStyleStrings.background,
+          value: settings.backgroundColor,
+          touchTargets: true,
+          compactTouchTargets: true,
+          onChanged: (color) =>
+              _change(() => notifier.updateAppearance(backgroundColor: color)),
+        ),
+      ),
+    );
     final shadow = settings.shadowOpacity == 0
         ? const <Shadow>[]
         : [
@@ -97,22 +114,13 @@ class _IkAndroidFloatingLyricsAppearanceState
                 ],
               ),
             ),
-          Material(
-            type: MaterialType.transparency,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(IkLyricsStyleStrings.background),
-              subtitle: MusicColorPalette(
-                label: IkLyricsStyleStrings.background,
-                value: settings.backgroundColor,
-                touchTargets: true,
-                compactTouchTargets: true,
-                onChanged: (color) => _change(
-                  () => notifier.updateAppearance(backgroundColor: color),
-                ),
-              ),
-            ),
-          ),
+          if (widget.colorControls case final controls?)
+            LyricsColorSection(
+              key: const ValueKey('ik-lyrics-colors'),
+              children: [...controls, background],
+            )
+          else
+            background,
           _slider(
             title: IkLyricsStyleStrings.opacity,
             value: opacity,

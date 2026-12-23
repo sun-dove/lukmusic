@@ -1752,7 +1752,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             child: Column(
               children: [
                 ListTile(
-                  title: const Text(VideoStrings.playQueue),
+                  title: Text(VideoStrings.queueCount(player.playlist.length)),
                   trailing: TextButton(
                     onPressed: player.playlist.isEmpty
                         ? null
@@ -2545,7 +2545,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                     (ikAndroidPagePreviewEnabled || ikIosUiEnabled))))
           SongMenuExtraAction(
             label: IkSongCommentStrings.title,
-            icon: Icons.forum_outlined,
+            icon: widget.mobileExperience
+                ? Icons.forum_outlined
+                : Icons.chat_bubble_outline_rounded,
             onSelected: () async {
               await showIkSongComments(
                 menuContext,

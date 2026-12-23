@@ -40,7 +40,7 @@ class _MobileGramophoneArtwork extends StatelessWidget {
                       : ColorFiltered(
                           colorFilter: ColorFilter.mode(
                             tint!.withValues(alpha: .22),
-                            BlendMode.srcOver,
+                            BlendMode.srcATop,
                           ),
                           child: const CustomPaint(painter: _GramophoneBody()),
                         ),

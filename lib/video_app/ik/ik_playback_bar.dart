@@ -315,7 +315,7 @@ class IkPlaybackBar extends ConsumerWidget {
             key: const ValueKey('ik-bar-comments'),
             tooltip: IkSongCommentStrings.title,
             onPressed: () => onComments!(song),
-            icon: const Icon(Icons.forum_outlined, size: 19),
+            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
           );
     final title = Row(
       children: [

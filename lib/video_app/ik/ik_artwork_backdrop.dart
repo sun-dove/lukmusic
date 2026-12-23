@@ -25,29 +25,39 @@ class IkArtworkBackdrop extends StatefulWidget {
       context.dependOnInheritedWidgetOfExactType<_ArtworkScope>()?.active ??
       false;
 
-  /// Returns a readable accent derived from the current song artwork.
-  ///
-  /// The value is null until the artwork palette is ready, so callers keep
-  /// their existing theme color while the cover is loading.
-  static Color? accentColor(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<_ArtworkScope>();
-    final dominant = scope?.dominant;
-    if (dominant == null) return null;
-    return ColorScheme.fromSeed(
-      seedColor: dominant,
-      brightness: Theme.of(context).brightness,
-    ).primary;
-  }
+  static Color? accentColor(BuildContext context) =>
+      accentScheme(context)?.primary;
 
-  /// Returns the raw dominant artwork color for artwork-specific tinting.
-  static Color? dominantColor(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_ArtworkScope>()?.dominant;
+  static Color? dominantColor(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_ArtworkScope>()
+      ?.colors
+      ?.dominant;
+
+  static ColorScheme? accentScheme(BuildContext context) {
+    final colors = context
+        .dependOnInheritedWidgetOfExactType<_ArtworkScope>()
+        ?.colors;
+    if (colors == null) return null;
+    return Theme.of(context).brightness == Brightness.dark
+        ? colors.dark
+        : colors.light;
+  }
 
   @override
   State<IkArtworkBackdrop> createState() => _IkArtworkBackdropState();
 }
 
-typedef _ArtworkColors = ({Color dominant, Color muted});
+class _ArtworkColors {
+  _ArtworkColors(this.dominant, this.muted);
+
+  final Color dominant, muted;
+  // 同一张封面只在用到对应明暗模式时取色一次。
+  late final light = ColorScheme.fromSeed(seedColor: dominant);
+  late final dark = ColorScheme.fromSeed(
+    seedColor: dominant,
+    brightness: Brightness.dark,
+  );
+}
 
 class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
   static final _cache = <String, _ArtworkColors>{};
@@ -171,9 +181,9 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
       );
       final dominant = palette.dominantColor?.color;
       if (dominant != null) {
-        result = (
-          dominant: dominant,
-          muted: palette.mutedColor?.color ?? dominant,
+        result = _ArtworkColors(
+          dominant,
+          palette.mutedColor?.color ?? dominant,
         );
       }
     } on Object {
@@ -227,8 +237,7 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
           );
     return _ArtworkScope(
       active: gradient != null,
-      dominant: colors?.dominant,
-      muted: colors?.muted,
+      colors: colors,
       child: AnimatedContainer(
         duration: gradient == null || MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
@@ -247,17 +256,14 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
 class _ArtworkScope extends InheritedWidget {
   const _ArtworkScope({
     required this.active,
-    required this.dominant,
-    required this.muted,
+    required this.colors,
     required super.child,
   });
 
   final bool active;
-  final Color? dominant, muted;
+  final _ArtworkColors? colors;
 
   @override
   bool updateShouldNotify(_ArtworkScope oldWidget) =>
-      active != oldWidget.active ||
-      dominant != oldWidget.dominant ||
-      muted != oldWidget.muted;
+      active != oldWidget.active || colors != oldWidget.colors;
 }

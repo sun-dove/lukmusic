@@ -728,9 +728,16 @@ void main() {
     final size = tester.widget<Slider>(slider);
     expect((size.min, size.value, size.max), (0.8, 1.0, 1.3));
     expect(find.text('大小'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel(RegExp('背景色.*#000000')));
+    final black = find.bySemanticsLabel(RegExp('背景色.*#000000'));
+    expect(black, findsNothing);
+    await tester.tap(find.text('歌词颜色'));
+    await tester.pumpAndSettle();
+    await tester.tap(black);
     await tester.pumpAndSettle();
     expect(desktopStyles.last, {'backgroundColor': 0xff000000, 'scale': 1.0});
+    await tester.tap(find.text('歌词颜色'));
+    await tester.pumpAndSettle();
+    expect(black, findsNothing);
     await tester.drag(slider, const Offset(300, 0));
     await tester.pumpAndSettle();
     final expected = {'backgroundColor': 0xff000000, 'scale': 1.3};

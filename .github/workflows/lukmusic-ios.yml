@@ -188,28 +188,31 @@ jobs:
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
-        timeout-minutes: 15
+        timeout-minutes: 35
         run: |
           python3 - <<'PY'
           import json, os, re, subprocess
-          catalog = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))
+          catalog = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], timeout=300))
           candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if re.match(r'iPhone 1[5-8](?: |$)', device['name']) and device.get('isAvailable')]
           if not candidates:
               raise SystemExit('没有可用的 iPhone 15 至 18 系列模拟器')
-          candidates.sort(key=lambda pair: (pair[1]['state'] == 'Booted', tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)
-          selected = None
-          for runtime, device in candidates[:4]:
+          def priority(pair):
+              runtime, device = pair
+              return (device['state'] == 'Booted', runtime.endswith('iOS-26-2'),
+                      device['name'] == 'iPhone 17', tuple(map(int, re.findall(r'\d+', runtime))))
+          candidates.sort(key=priority, reverse=True)
+          # 首次冷启动需要迁移数据，后续候选逐台尝试以免争抢内存。
+          for runtime, device in candidates[:2]:
+              print(f"启动 {device['name']} / {runtime}", flush=True)
               try:
-                  if device['state'] != 'Booted':
-                      subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True, timeout=60)
-                  subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True, timeout=180)
-                  selected = (runtime, device)
+                  subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True, timeout=780)
                   break
               except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-                  print(f"模拟器启动失败，尝试下一个设备：{device['name']} ({error})", flush=True)
-          if selected is None:
+                  print(f"模拟器启动失败：{device['name']} ({error})", flush=True)
+                  if device['state'] != 'Booted':
+                      subprocess.run(['xcrun', 'simctl', 'shutdown', device['udid']], timeout=90)
+          else:
               raise SystemExit('所有候选 iPhone 模拟器均未能在时限内启动')
-          runtime, device = selected
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f"IOS_DEVICE={device['udid']}\nIOS_DEVICE_NAME={device['name']}\nIOS_RUNTIME={runtime}\n")
           print(f"验收设备已就绪：{device['name']} / {runtime}")
@@ -374,7 +377,7 @@ jobs:
           PY
 
       - name: 提取原生场景结果
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         run: |
           if [ -d "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" ]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
@@ -454,7 +457,7 @@ jobs:
           echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
 
       - name: 导出经核验的发行验收报告
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
+        if: ${{ success() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
         run: |
           python3 scripts/ios_product_acceptance.py create --profile "$IOS_ACCEPTANCE_PROFILE" --output "$RUNNER_TEMP/LukMusic-iPhone-acceptance"
 
@@ -644,6 +647,7 @@ jobs:
           flutter test --no-pub ios/acceptance/ios_effects_bridge_test.dart ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart
       - name: 选择音效验收模拟器
         id: simulator
+        timeout-minutes: 20
         run: |
           python3 - <<'PY'
           import json, os, re, subprocess
@@ -651,12 +655,10 @@ jobs:
           candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if re.match(r'iPhone 1[5-8](?: |$)', device['name']) and device.get('isAvailable')]
           if not candidates:
               raise SystemExit('没有可用的目标iPhone模拟器')
-          runtime, device = sorted(candidates, key=lambda pair: (tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)[0]
+          runtime, device = max(candidates, key=lambda pair: (pair[1]['state'] == 'Booted', pair[0].endswith('iOS-26-2'), pair[1]['name'] == 'iPhone 17', tuple(map(int, re.findall(r'\d+', pair[0])))))
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f"IOS_DEVICE={device['udid']}\n")
-          print(device['name'], runtime)
-          if device['state'] != 'Booted':
-              subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True)
+          print(device['name'], runtime, flush=True)
           subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
           PY
       - name: 恢复已核验编解码素材

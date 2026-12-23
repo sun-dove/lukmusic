@@ -172,6 +172,26 @@ class IkLyricsStylePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final colorControls = <Widget>[
+      _color(
+        context,
+        IkLyricsStyleStrings.background,
+        backgroundColor,
+        onBackgroundColor,
+      ),
+      _color(
+        context,
+        IkLyricsStyleStrings.currentLine,
+        currentLineColor,
+        onCurrentLineColor,
+      ),
+      _color(
+        context,
+        IkLyricsStyleStrings.otherLines,
+        otherLineColor,
+        onOtherLineColor,
+      ),
+    ];
     return Material(
       color: colors.surfaceContainerLow,
       borderRadius: BorderRadius.circular(12),
@@ -260,36 +280,13 @@ class IkLyricsStylePanel extends StatelessWidget {
               onFontSize,
               suffix: ' px',
             ),
-            Material(
-              type: MaterialType.transparency,
-              child: ExpansionTile(
+            if (_mobile)
+              LyricsColorSection(
                 key: const ValueKey('ik-lyrics-style-colors'),
-                title: const Text(IkLyricsStyleStrings.colors),
-                leading: const Icon(Icons.palette_outlined),
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: EdgeInsets.zero,
-                children: [
-                  _color(
-                    context,
-                    IkLyricsStyleStrings.background,
-                    backgroundColor,
-                    onBackgroundColor,
-                  ),
-                  _color(
-                    context,
-                    IkLyricsStyleStrings.currentLine,
-                    currentLineColor,
-                    onCurrentLineColor,
-                  ),
-                  _color(
-                    context,
-                    IkLyricsStyleStrings.otherLines,
-                    otherLineColor,
-                    onOtherLineColor,
-                  ),
-                ],
-              ),
-            ),
+                children: colorControls,
+              )
+            else
+              ...colorControls,
             if (backgroundOpacity != null && onBackgroundOpacity != null)
               _range(
                 IkLyricsStyleStrings.opacity,

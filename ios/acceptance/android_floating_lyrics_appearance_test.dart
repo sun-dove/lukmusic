@@ -178,6 +178,39 @@ void main() {
     reopened.dispose();
   });
 
+  testWidgets('移动端桌面歌词文字和底色一起收起，字号外观仍可操作', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          floatingLyricsProvider.overrideWith((ref) => _AppearanceNotifier()),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: IkAndroidFloatingLyricsAppearance(
+                colorControls: [Text('普通色'), Text('高亮色')],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final header = find.text('歌词颜色');
+    for (final expanded in [false, true, false]) {
+      final expected = expanded ? findsOneWidget : findsNothing;
+      expect(find.text('普通色'), expected);
+      expect(find.text('高亮色'), expected);
+      expect(find.byType(MusicColorPalette), expected);
+      expect(
+        find.byKey(const ValueKey('android-floating-lyrics-底色不透明度')),
+        findsOneWidget,
+      );
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('外观设置即时更新预览并保留隐藏锁图标的唤回提示', (tester) async {
     final notifier = _AppearanceNotifier();
     await tester.pumpWidget(

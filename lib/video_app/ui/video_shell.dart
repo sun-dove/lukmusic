@@ -350,19 +350,25 @@ class VideoCover extends StatelessWidget {
   final bool neteaseImageCompatibility;
   final bool decodeAtDisplaySize;
 
+  /// 唱片封面与取色使用同一套图片地址兼容规则。
+  static ImageProvider? imageProvider(
+    String? url, {
+    bool neteaseCompatibility = false,
+  }) {
+    if (url == null || url.isEmpty) return null;
+    final uri = neteaseCompatibility ? neteaseCoverUri(url) : null;
+    return uri == null ? NetworkImage(url) : _NeteaseCoverImage(uri);
+  }
+
   @override
   Widget build(BuildContext context) {
     final decodeForDisplay =
         decodeAtDisplaySize ||
         const bool.fromEnvironment('IK_COVER_THUMBNAIL_PREVIEW');
-    final neteaseUri = neteaseImageCompatibility || decodeForDisplay
-        ? neteaseCoverUri(url)
-        : null;
-    final ImageProvider? provider = url == null || url!.isEmpty
-        ? null
-        : neteaseUri == null
-        ? NetworkImage(url!)
-        : _NeteaseCoverImage(neteaseUri);
+    final provider = imageProvider(
+      url,
+      neteaseCompatibility: neteaseImageCompatibility || decodeForDisplay,
+    );
     final pixels = decodeForDisplay
         ? math.max(1, (size * MediaQuery.devicePixelRatioOf(context)).ceil())
         : null;

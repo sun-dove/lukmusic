@@ -504,6 +504,26 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final floatingLyrics = ref.watch(floatingLyricsProvider);
     final floatingLyricsNotifier = ref.read(floatingLyricsProvider.notifier);
+    final colorControls = <Widget>[
+      _ColorPresetTile(
+        title: context.l10n.floatingLyricsTextColor,
+        key: const Key('floating-lyrics-text-color-tile'),
+        icon: Icons.format_color_text,
+        selectedColor: floatingLyrics.textColor,
+        presets: const [],
+        fallbackColor: const Color(0xFFFFFFFF),
+        onSelected: floatingLyricsNotifier.setTextColor,
+      ),
+      _ColorPresetTile(
+        title: context.l10n.floatingLyricsHighlightColor,
+        key: const Key('floating-lyrics-highlight-color-tile'),
+        icon: Icons.border_color_outlined,
+        selectedColor: floatingLyrics.highlightColor,
+        presets: const [],
+        fallbackColor: const Color(0xFFFFD44A),
+        onSelected: floatingLyricsNotifier.setHighlightColor,
+      ),
+    ];
     final isWindows = Platform.isWindows;
 
     return Scaffold(
@@ -552,33 +572,7 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
                 ? floatingLyricsNotifier.setLocked
                 : null,
           ),
-          ExpansionTile(
-            key: const Key('floating-lyrics-colors'),
-            leading: const Icon(Icons.palette_outlined),
-            title: const Text('歌词颜色'),
-            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-            childrenPadding: EdgeInsets.zero,
-            children: [
-              _ColorPresetTile(
-                title: context.l10n.floatingLyricsTextColor,
-                key: const Key('floating-lyrics-text-color-tile'),
-                icon: Icons.format_color_text,
-                selectedColor: floatingLyrics.textColor,
-                presets: const [],
-                fallbackColor: const Color(0xFFFFFFFF),
-                onSelected: floatingLyricsNotifier.setTextColor,
-              ),
-              _ColorPresetTile(
-                title: context.l10n.floatingLyricsHighlightColor,
-                key: const Key('floating-lyrics-highlight-color-tile'),
-                icon: Icons.border_color_outlined,
-                selectedColor: floatingLyrics.highlightColor,
-                presets: const [],
-                fallbackColor: const Color(0xFFFFD44A),
-                onSelected: floatingLyricsNotifier.setHighlightColor,
-              ),
-            ],
-          ),
+          if (!Platform.isAndroid) ...colorControls,
           _SliderTile(
             title: context.l10n.floatingLyricsFontSize,
             subtitle: '${floatingLyrics.fontSize.round()} px',
@@ -602,7 +596,9 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
           if (Platform.isAndroid)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: IkAndroidFloatingLyricsAppearance(),
+              child: IkAndroidFloatingLyricsAppearance(
+                colorControls: colorControls,
+              ),
             )
           else
             _SliderTile(

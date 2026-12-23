@@ -866,16 +866,20 @@ class IosSystemLyricsControls extends ConsumerWidget {
           ),
           if (lyrics._desktopPicture && lyrics.pipPrepared && !closing) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: MusicColorPalette(
-                label: '桌面歌词背景色',
-                value: style.background,
-                fallbackColor: _desktopColors.first,
-                presets: _desktopColors,
-                touchTargets: true,
-                compactTouchTargets: true,
-                onChanged: (color) =>
-                    lyrics._setDesktopStyle(background: color),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: LyricsColorSection(
+                children: [
+                  MusicColorPalette(
+                    label: '桌面歌词背景色',
+                    value: style.background,
+                    fallbackColor: _desktopColors.first,
+                    presets: _desktopColors,
+                    touchTargets: true,
+                    compactTouchTargets: true,
+                    onChanged: (color) =>
+                        lyrics._setDesktopStyle(background: color),
+                  ),
+                ],
               ),
             ),
             Padding(

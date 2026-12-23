@@ -2036,6 +2036,23 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         ],
       ),
     );
+    final collapseColors = PlatformUtils.isAndroid && widget.refinedLyrics;
+    final colorControls = <Widget>[
+      _row(
+        IkWorkspaceStrings.lyricsColor,
+        capability.supported
+            ? colors(state.textColor, notifier.setTextColor)
+            : const SizedBox.shrink(),
+        mobileFullWidth: true,
+      ),
+      _row(
+        IkWorkspaceStrings.lyricsHighlight,
+        capability.supported
+            ? colors(state.highlightColor, notifier.setHighlightColor)
+            : const SizedBox.shrink(),
+        mobileFullWidth: true,
+      ),
+    ];
     final style = <Widget>[
       _row(
         IkWorkspaceStrings.lyricsFontSize,
@@ -2056,33 +2073,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         key: 'lyric-style',
         mobileFullWidth: true,
       ),
-      Material(
-        type: MaterialType.transparency,
-        child: ExpansionTile(
-          key: const ValueKey('ik-lyrics-colors'),
-          initiallyExpanded: !widget.refinedLyrics,
-          title: const Text(IkLyricsStyleStrings.colors),
-          leading: const Icon(Icons.palette_outlined),
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: EdgeInsets.zero,
-          children: [
-            _row(
-              IkWorkspaceStrings.lyricsColor,
-              capability.supported
-                  ? colors(state.textColor, notifier.setTextColor)
-                  : const SizedBox.shrink(),
-              mobileFullWidth: true,
-            ),
-            _row(
-              IkWorkspaceStrings.lyricsHighlight,
-              capability.supported
-                  ? colors(state.highlightColor, notifier.setHighlightColor)
-                  : const SizedBox.shrink(),
-              mobileFullWidth: true,
-            ),
-          ],
-        ),
-      ),
+      if (!collapseColors) ...colorControls,
     ];
     final lock = _row(
       IkWorkspaceStrings.lyricsLock,
@@ -2107,6 +2098,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: IkAndroidFloatingLyricsAppearance(
+              colorControls: collapseColors ? colorControls : null,
               preview: true,
               showLockIconControl: true,
             ),

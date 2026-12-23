@@ -13,6 +13,7 @@ import '../../features/widget/widget_actions.dart';
 import '../../features/widget/widget_bridge.dart';
 import '../../features/widget/widget_state.dart';
 import '../../l10n/ik_strings.dart';
+import '../../l10n/video_strings.dart';
 import 'ik_catalog_pages.dart';
 import 'ik_desktop.dart';
 import 'ik_audio_runtime.dart';
@@ -204,7 +205,10 @@ class IkQueuePanel extends ConsumerWidget {
     final notifier = ref.read(playerProvider.notifier);
     return Column(
       children: [
-        ListTile(title: const Text(IkStrings.nextUp)),
+        ListTile(
+          title: const Text(IkStrings.nextUp),
+          subtitle: Text(VideoStrings.queueCount(player.playlist.length)),
+        ),
         if (player.playlist.isEmpty)
           const Padding(
             padding: EdgeInsets.all(16),

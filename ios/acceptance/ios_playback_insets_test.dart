@@ -8,6 +8,7 @@ import 'package:mconnect/features/player/presentation/providers/lyrics_offset_pr
 import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/l10n/ik_mobile_playback_strings.dart';
+import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
 import 'package:mconnect/l10n/ik_impulse_strings.dart';
 import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/models/platform_type.dart';
@@ -123,6 +124,7 @@ void main() {
           find.byKey(const ValueKey('ik-mobile-player-queue')),
         );
         final queueSheet = find.byKey(const ValueKey('ik-mobile-queue-sheet'));
+        expect(find.text(VideoStrings.queueCount(30)), findsNothing);
         final queueScroll = find.byKey(
           const ValueKey('ik-mobile-queue-scroll'),
         );
@@ -192,6 +194,38 @@ void main() {
   }
 
   for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    testWidgets('${platform.name} 黑胶页评论按钮和详情歌词调色板可用', (tester) async {
+      await _showPlayer(tester, platform: platform);
+      expect(
+        find.byKey(const ValueKey('ik-mobile-vinyl-record')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('ik-mobile-player-comments')),
+          matching: find.byIcon(Icons.forum_outlined),
+        ),
+        findsOneWidget,
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('ik-mobile-player-artwork-lyrics')),
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('ik-mobile-lyrics-style-toggle')),
+      );
+      final colors = find.text(IkLyricsStyleStrings.colors);
+      expect(find.text(IkLyricsStyleStrings.currentLine), findsNothing);
+      await _tap(tester, colors);
+      expect(find.text(IkLyricsStyleStrings.currentLine), findsOneWidget);
+      expect(find.text(IkLyricsStyleStrings.otherLines), findsOneWidget);
+      await _tap(tester, colors);
+      expect(find.text(IkLyricsStyleStrings.currentLine), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('${platform.name} 播放页更多菜单仅有一个对应的歌词设置入口', (tester) async {
       final actions = <String>[];
       await _showPlayer(tester, platform: platform, actions: actions);

@@ -3,6 +3,24 @@ import '../../l10n/ik_lyrics_style_strings.dart';
 
 import 'package:flutter/material.dart';
 
+class LyricsColorSection extends StatelessWidget {
+  const LyricsColorSection({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: ExpansionTile(
+      leading: const Icon(Icons.palette_outlined),
+      title: const Text(IkLyricsStyleStrings.colors),
+      shape: const Border(),
+      tilePadding: EdgeInsets.zero,
+      children: children,
+    ),
+  );
+}
+
 /// 歌词与外观共用的紧凑色板，完整色谱入口始终可见。
 class MusicColorPalette extends StatelessWidget {
   const MusicColorPalette({

@@ -525,6 +525,7 @@ class _MobileVinylArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = IkArtworkBackdrop.accentColor(context);
     return ExcludeSemantics(
       key: const ValueKey('ik-mobile-player-cover'),
       child: SizedBox(
@@ -553,7 +554,7 @@ class _MobileVinylArtwork extends StatelessWidget {
                   turns: rotation,
                   child: RepaintBoundary(
                     child: CustomPaint(
-                      painter: const _TopViewRecord(),
+                      painter: _TopViewRecord(accent),
                       child: Center(
                         child: VideoCover(
                           key: const ValueKey('ik-mobile-vinyl-cover'),
@@ -587,7 +588,9 @@ class _MobileVinylArtwork extends StatelessWidget {
 }
 
 class _TopViewRecord extends CustomPainter {
-  const _TopViewRecord();
+  const _TopViewRecord(this.accent);
+
+  final Color? accent;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -616,12 +619,21 @@ class _TopViewRecord extends CustomPainter {
     for (final radius in [85.0, 98.0, 115.0, 129.5]) {
       canvas.drawCircle(center, radius, _stroke(0xb50b0f0d, 1.1));
     }
+    if (accent case final tint?) {
+      canvas.drawCircle(
+        center,
+        130,
+        Paint()..color = tint.withValues(alpha: .28),
+      );
+      canvas.drawCircle(center, 129, _stroke(tint.toARGB32(), 2));
+    }
     canvas.drawCircle(center, 131, _stroke(0x8c73827a, 1));
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_TopViewRecord oldDelegate) => false;
+  bool shouldRepaint(_TopViewRecord oldDelegate) =>
+      oldDelegate.accent != accent;
 }
 
 class _TopViewTonearm extends CustomPainter {

@@ -1400,14 +1400,39 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
               ),
             )
           : IkArtworkBackdrop.palette(
-              cover: song?.coverUrl?.isNotEmpty == true
-                  ? NetworkImage(song!.coverUrl!)
-                  : null,
+              cover: VideoCover.imageProvider(
+                song?.coverUrl,
+                neteaseCompatibility: const bool.fromEnvironment(
+                  'IK_COVER_THUMBNAIL_PREVIEW',
+                ),
+              ),
               identity: song == null
                   ? ''
                   : '${_songKey(song)}:${song.coverUrl ?? ''}',
               enabled: _lyricsStyle.backgroundColor == null,
-              child: content,
+              child: Builder(
+                builder: (context) {
+                  final accent = IkArtworkBackdrop.accentScheme(context);
+                  return Theme(
+                    data: accent == null
+                        ? theme
+                        : theme.copyWith(
+                            colorScheme: colors.copyWith(
+                              primary: accent.primary,
+                              onPrimary: accent.onPrimary,
+                            ),
+                            sliderTheme: theme.sliderTheme.copyWith(
+                              activeTrackColor: accent.primary,
+                              thumbColor: accent.primary,
+                              inactiveTrackColor: accent.primary.withValues(
+                                alpha: .24,
+                              ),
+                            ),
+                          ),
+                    child: content,
+                  );
+                },
+              ),
             ),
     );
   }
