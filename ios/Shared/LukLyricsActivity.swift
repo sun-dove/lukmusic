@@ -500,6 +500,7 @@ extension LukLyricsSchedule {
 private struct LukLyricBoundary: View {
   let date: Date?
   let countsDown: Bool
+  var horizontalScale: CGFloat = 1.5
 
   var body: some View {
     if let date {
@@ -517,7 +518,7 @@ private struct LukLyricBoundary: View {
       .brightness(-0.25)
       .contrast(30)
       .luminanceToAlpha()
-      .scaleEffect(x: countsDown ? -1.5 : 1.5, y: 40)
+      .scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)
       .id(date)
       .transition(.identity)
     } else {
@@ -570,45 +571,72 @@ struct LukIslandPage: View {
   let sizeClass: SizeClass
   var isStale = false
 
+  private let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+
   var body: some View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-    LukTimedLyrics(state: state, columns: sizeClass.scheduledColumns, isStale: isStale) { part in
-      scrollingLine(part, viewport: viewport)
+    let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+    ZStack {
+      if let current = segments.first {
+        currentLine(current, viewport: viewport)
+      }
+      ZStack {
+        ForEach(segments.dropFirst(), id: \.start) { part in
+          scheduledLine(part, viewport: viewport)
+            .background(Color.black)
+            .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
+            .transition(.identity)
+        }
+      }
+      .transition(.identity)
     }
     .clipped()
     .frame(width: width, height: height)
     .clipShape(Capsule().inset(by: 0.7))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
 
-  private func scrollingLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
+  private func currentLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
     let text = part.text
-    let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
-    let textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
-    let distance = max(0, textWidth - viewport)
+    let distance = overflow(text, viewport: viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
     let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
-    let duration = state.playing && part.fraction == nil ? state.islandMotion?.duration ?? 0 : 0
-    // 系统可能合并句首与首段更新。插入新行时从本段起点移入，后续段沿用整行平移。
-    let travel = distance * CGFloat(fraction - (state.islandMotion?.startFraction ?? fraction))
+    let motion = state.playing && !isStale && part.fraction == nil ? state.islandMotion : nil
+    let duration = motion?.duration ?? 0
+    // 正常样本复用排程锚点。暂停及拖动会更换锚点，重入时从新位置继续平移。
+    let travel = distance * CGFloat(fraction - (motion?.startFraction ?? fraction))
     let entry: AnyTransition = duration > 0 && travel > 0
       ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
-    let fade = min(0.14, 4 / viewport)
-    return Text(verbatim: text)
-      .font(Font(font)).lineLimit(1).fixedSize()
-      .contentTransition(.identity)
+    let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSinceReferenceDate ?? 0
+    let track = state.playback?.trackID ?? "\(state.title):\(state.artist)"
+    let row = state.islandMotion?.lineIndex ?? -1
+    return lyricText(text)
       .offset(x: -distance * CGFloat(fraction))
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-      .id("\(state.islandMotion?.lineIndex ?? -1):\(text)")
+      .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")
       .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
-      .mask(LinearGradient(stops: [
-        .init(color: distance > 0 && fraction > 0 ? .clear : .white, location: 0),
-        .init(color: .white, location: fade),
-        .init(color: .white, location: 1 - fade),
-        .init(color: distance > 0 && fraction < 1 ? .clear : .white, location: 1),
-      ], startPoint: .leading, endPoint: .trailing))
+  }
+
+  private func scheduledLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
+    let distance = overflow(part.text, viewport: viewport)
+    let fraction = min(1, max(0, part.fraction ?? 0))
+    return lyricText(part.text)
+      .offset(x: -distance * CGFloat(fraction))
+      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+  }
+
+  private func overflow(_ text: String, viewport: CGFloat) -> CGFloat {
+    max(0, ceil((text as NSString).size(withAttributes: [.font: font]).width) - viewport)
+  }
+
+  private func lyricText(_ text: String) -> some View {
+    Text(verbatim: text)
+      .font(Font(font)).lineLimit(1).fixedSize()
+      .contentTransition(.identity)
   }
 }
 
