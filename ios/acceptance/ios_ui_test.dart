@@ -911,6 +911,7 @@ void main() {
       ProviderScope(
         overrides: [
           playerProvider.overrideWith((ref) => _UiPlayer()),
+          localMusicProvider.overrideWith((ref) => _StorageLocal()),
           likesProvider.overrideWith((ref) => _Likes()),
           lyricsProvider.overrideWith((ref) async => null),
           lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
@@ -968,6 +969,7 @@ void main() {
       ProviderScope(
         overrides: [
           playerProvider.overrideWith((ref) => player),
+          localMusicProvider.overrideWith((ref) => _StorageLocal()),
           likesProvider.overrideWith((ref) => _Likes()),
           lyricsProvider.overrideWith((ref) async => null),
           lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),

@@ -512,14 +512,14 @@ class _VinylLyricsPreview extends StatelessWidget {
 class _MobileVinylArtwork extends StatelessWidget {
   const _MobileVinylArtwork({
     required this.diameter,
-    required this.url,
+    required this.cover,
     required this.rotation,
     required this.lowered,
     required this.animateArm,
   });
 
   final double diameter;
-  final String? url;
+  final ImageProvider? cover;
   final Animation<double> rotation;
   final bool lowered, animateArm;
 
@@ -558,7 +558,7 @@ class _MobileVinylArtwork extends StatelessWidget {
                       child: Center(
                         child: VideoCover(
                           key: const ValueKey('ik-mobile-vinyl-cover'),
-                          url: url,
+                          image: cover,
                           size: diameter * .635,
                           radius: diameter,
                         ),

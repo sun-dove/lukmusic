@@ -2,6 +2,7 @@ import '../../../l10n/ik_song_comment_strings.dart';
 import '../../../l10n/ik_impulse_strings.dart';
 
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:ui' as ui show Gradient;
 
@@ -12,6 +13,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/library/presentation/providers/likes_provider.dart';
+import '../../../features/local_music/presentation/providers/local_music_provider.dart';
 import '../../../features/player/presentation/providers/lyrics_provider.dart';
 import '../../../features/player/presentation/providers/lyrics_offset_provider.dart';
 import '../../../features/player/presentation/providers/player_provider.dart';
@@ -23,6 +25,7 @@ import '../../../l10n/ik_playback_notice_strings.dart';
 import '../../../l10n/ik_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
 import '../../../l10n/video_strings.dart';
+import '../../../models/platform_type.dart';
 import '../../../models/song.dart';
 import '../../../lyrics/models/lyrics_line.dart';
 import '../../../lyrics/lyrics_progress.dart';
@@ -54,6 +57,16 @@ import 'ik_mobile_scope.dart';
 
 part 'ik_mobile_gramophone.dart';
 part 'ik_mobile_vinyl.dart';
+
+// 本地曲目只在曲库索引中保存封面。按歌曲订阅，避免随播放进度重复查找。
+final _localCoverProvider = Provider.autoDispose.family<FileImage?, String>((
+  ref,
+  id,
+) {
+  final tracks = ref.watch(localMusicProvider.select((state) => state.tracks));
+  final path = tracks.where((track) => track.path == id).firstOrNull?.coverPath;
+  return path == null || path.isEmpty ? null : FileImage(File(path));
+});
 
 String _songKey(Song song) => '${song.platform.name}:${song.id}';
 
@@ -754,6 +767,20 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final gramophoneEnabled =
         discEnabled && ref.watch(ikMobileGramophoneProvider);
     final gramophonePage = gramophoneEnabled && !vinylEnabled && !_lyrics;
+    final localCover =
+        song != null &&
+            song.platform == PlatformType.local &&
+            (song.coverUrl == null || song.coverUrl!.isEmpty)
+        ? ref.watch(_localCoverProvider(song.id))
+        : null;
+    final coverImage =
+        localCover ??
+        VideoCover.imageProvider(
+          song?.coverUrl,
+          neteaseCompatibility: const bool.fromEnvironment(
+            'IK_COVER_THUMBNAIL_PREVIEW',
+          ),
+        );
     final colors = Theme.of(context).colorScheme;
     final lyricStage = refined && _lyrics && song != null;
     final customStage = lyricStage && _lyricsStyle.backgroundColor != null;
@@ -898,7 +925,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                   final cover = gramophonePage
                       ? _MobilePlayerDisc.gramophone(
                           key: ValueKey(_songKey(song)),
-                          coverUrl: song.coverUrl,
+                          cover: coverImage,
                           size:
                               constraints.maxWidth > constraints.maxHeight &&
                                   compact
@@ -918,7 +945,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                           dimension: discSize,
                           child: _MobilePlayerDisc(
                             key: ValueKey(_songKey(song)),
-                            coverUrl: song.coverUrl,
+                            cover: coverImage,
                             size: discSize,
                             playing:
                                 player.isPlaying && !busy && _discSheets == 0,
@@ -926,7 +953,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                         )
                       : VideoCover(
                           key: const ValueKey('ik-mobile-player-cover'),
-                          url: song.coverUrl,
+                          image: coverImage,
                           size: compact ? 96 : coverSize,
                           radius: compact ? 12 : 20,
                         );
@@ -1002,7 +1029,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                       artwork: (diameter) => gramophonePage
                           ? _MobilePlayerDisc.gramophone(
                               key: ValueKey(_songKey(song)),
-                              coverUrl: song.coverUrl,
+                              cover: coverImage,
                               size: diameter,
                               playing:
                                   player.isPlaying && !busy && _discSheets == 0,
@@ -1011,7 +1038,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                             )
                           : _MobilePlayerDisc.vinyl(
                               key: ValueKey(_songKey(song)),
-                              coverUrl: song.coverUrl,
+                              cover: coverImage,
                               size: diameter,
                               playing:
                                   player.isPlaying && !busy && _discSheets == 0,
@@ -1400,15 +1427,10 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
               ),
             )
           : IkArtworkBackdrop.palette(
-              cover: VideoCover.imageProvider(
-                song?.coverUrl,
-                neteaseCompatibility: const bool.fromEnvironment(
-                  'IK_COVER_THUMBNAIL_PREVIEW',
-                ),
-              ),
+              cover: coverImage,
               identity: song == null
                   ? ''
-                  : '${_songKey(song)}:${song.coverUrl ?? ''}',
+                  : '${_songKey(song)}:${localCover?.file.path ?? song.coverUrl ?? ''}',
               enabled: _lyricsStyle.backgroundColor == null,
               child: Builder(
                 builder: (context) {
@@ -1441,7 +1463,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
 class _MobilePlayerDisc extends StatefulWidget {
   const _MobilePlayerDisc({
     super.key,
-    required this.coverUrl,
+    required this.cover,
     required this.size,
     required this.playing,
   }) : armLowered = null,
@@ -1450,7 +1472,7 @@ class _MobilePlayerDisc extends StatefulWidget {
 
   const _MobilePlayerDisc.gramophone({
     super.key,
-    required this.coverUrl,
+    required this.cover,
     required this.size,
     required this.playing,
     required this.armLowered,
@@ -1459,14 +1481,14 @@ class _MobilePlayerDisc extends StatefulWidget {
 
   const _MobilePlayerDisc.vinyl({
     super.key,
-    required this.coverUrl,
+    required this.cover,
     required this.size,
     required this.playing,
     required this.armLowered,
     required this.covered,
   }) : vinyl = true;
 
-  final String? coverUrl;
+  final ImageProvider? cover;
   final double size;
   final bool playing;
   final bool? armLowered;
@@ -1522,7 +1544,7 @@ class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
     if (widget.vinyl) {
       return _MobileVinylArtwork(
         diameter: widget.size,
-        url: widget.coverUrl,
+        cover: widget.cover,
         rotation: _rotation,
         lowered: widget.armLowered!,
         animateArm: _motionAllowed && !widget.covered,
@@ -1531,7 +1553,7 @@ class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
     if (widget.armLowered case final lowered?) {
       return _MobileGramophoneArtwork(
         width: widget.size,
-        coverUrl: widget.coverUrl,
+        cover: widget.cover,
         rotation: _rotation,
         armLowered: lowered,
         animateArm: _motionAllowed && !widget.covered,
@@ -1569,7 +1591,7 @@ class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
                 alignment: Alignment.center,
                 children: [
                   VideoCover(
-                    url: widget.coverUrl,
+                    image: widget.cover,
                     size: size * .89,
                     radius: size,
                   ),

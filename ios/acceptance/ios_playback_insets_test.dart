@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mconnect/core/platform/platform_utils.dart';
 import 'package:mconnect/features/audio_effects/presentation/providers/audio_effects_provider.dart';
 import 'package:mconnect/features/library/presentation/providers/likes_provider.dart';
+import 'package:mconnect/features/local_music/data/local_track_store.dart';
+import 'package:mconnect/features/local_music/presentation/providers/local_music_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_offset_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
@@ -13,11 +17,13 @@ import 'package:mconnect/l10n/ik_impulse_strings.dart';
 import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
+import 'package:mconnect/video_app/ik/ik_artwork_backdrop.dart';
 import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
+import 'package:mconnect/video_app/ui/video_shell.dart';
 
 // 正式布局门：真实播放页和底部面板，只替换播放/歌词数据边界。
 // 运行时沿用 ios/lukmusic-defines.json，并传 IK_ANDROID_PAGE_PREVIEW=true，
@@ -194,6 +200,41 @@ void main() {
   }
 
   for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    testWidgets('${platform.name} 本地曲库恢复后唱片和配色共用同一张封面', (tester) async {
+      final library = _Library();
+      final player = await _showPlayer(
+        tester,
+        platform: platform,
+        library: library,
+      );
+      final backdrop = find.byType(IkArtworkBackdrop);
+      expect(tester.widget<IkArtworkBackdrop>(backdrop).cover, isNull);
+      final file = File('assets/icon/app_icon.png').absolute;
+      library.setCover(file.path);
+      await tester.pump();
+      final cover = tester.widget<IkArtworkBackdrop>(backdrop).cover;
+      expect(cover, FileImage(file));
+      final label = find.descendant(
+        of: find.byKey(const ValueKey('ik-mobile-vinyl-record')),
+        matching: find.byType(Image),
+      );
+      expect(label, findsOneWidget);
+      expect(
+        tester
+            .widget<VideoCover>(
+              find.ancestor(of: label, matching: find.byType(VideoCover)),
+            )
+            .image,
+        cover,
+      );
+      player.nextTrack();
+      await tester.pump();
+      expect(tester.widget<IkArtworkBackdrop>(backdrop).cover, isNull);
+      expect(label, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('${platform.name} 黑胶页评论按钮和详情歌词调色板可用', (tester) async {
       await _showPlayer(tester, platform: platform);
       expect(
@@ -301,6 +342,7 @@ Future<_Player> _showPlayer(
   List<String>? actions,
   IkAudioCoordinator? audio,
   IkSpatialCoordinator? spatial,
+  _Library? library,
 }) async {
   // ignore: invalid_use_of_visible_for_testing_member
   PlatformUtils.setDebugOverride(platform);
@@ -313,6 +355,7 @@ Future<_Player> _showPlayer(
     ProviderScope(
       overrides: [
         playerProvider.overrideWith((ref) => player),
+        localMusicProvider.overrideWith((ref) => library ?? _Library()),
         likesProvider.overrideWith((ref) => _Likes()),
         lyricsProvider.overrideWith((ref) async => null),
         lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
@@ -387,9 +430,33 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
   );
   final queueSelections = <int>[];
 
+  void nextTrack() =>
+      state = PlayerState(currentSong: _songs[1], playlist: _songs);
+
   @override
   Future<void> playPlaylist(List<Song> songs, {int startIndex = 0}) async {
     queueSelections.add(startIndex);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Library extends StateNotifier<LocalMusicState>
+    implements LocalMusicNotifier {
+  _Library() : super(const LocalMusicState());
+
+  void setCover(String path) {
+    state = LocalMusicState(
+      tracks: [
+        LocalTrackEntry(
+          path: _Player._songs.first.id,
+          mtime: 1,
+          size: 1,
+          coverPath: path,
+        ),
+      ],
+    );
   }
 
   @override

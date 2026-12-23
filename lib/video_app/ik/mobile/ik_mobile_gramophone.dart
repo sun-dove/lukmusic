@@ -7,7 +7,7 @@ const _pivot = Offset(207, 128);
 class _MobileGramophoneArtwork extends StatelessWidget {
   const _MobileGramophoneArtwork({
     required this.width,
-    required this.coverUrl,
+    required this.cover,
     required this.rotation,
     required this.armLowered,
     required this.animateArm,
@@ -15,7 +15,7 @@ class _MobileGramophoneArtwork extends StatelessWidget {
   });
 
   final double width;
-  final String? coverUrl;
+  final ImageProvider? cover;
   final Animation<double> rotation;
   final bool armLowered, animateArm;
   final Color? tint;
@@ -64,7 +64,7 @@ class _MobileGramophoneArtwork extends StatelessWidget {
                                   key: const ValueKey(
                                     'ik-mobile-gramophone-label',
                                   ),
-                                  url: coverUrl,
+                                  image: cover,
                                   size: 61,
                                   radius: 31,
                                 ),

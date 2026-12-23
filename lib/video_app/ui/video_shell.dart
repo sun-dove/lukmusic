@@ -339,12 +339,14 @@ class VideoCover extends StatelessWidget {
   const VideoCover({
     super.key,
     this.url,
+    this.image,
     required this.size,
     this.radius = 18,
     this.neteaseImageCompatibility = false,
     this.decodeAtDisplaySize = false,
   });
   final String? url;
+  final ImageProvider? image;
   final double size;
   final double radius;
   final bool neteaseImageCompatibility;
@@ -365,10 +367,12 @@ class VideoCover extends StatelessWidget {
     final decodeForDisplay =
         decodeAtDisplaySize ||
         const bool.fromEnvironment('IK_COVER_THUMBNAIL_PREVIEW');
-    final provider = imageProvider(
-      url,
-      neteaseCompatibility: neteaseImageCompatibility || decodeForDisplay,
-    );
+    final provider =
+        image ??
+        imageProvider(
+          url,
+          neteaseCompatibility: neteaseImageCompatibility || decodeForDisplay,
+        );
     final pixels = decodeForDisplay
         ? math.max(1, (size * MediaQuery.devicePixelRatioOf(context)).ceil())
         : null;
