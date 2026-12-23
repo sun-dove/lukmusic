@@ -2056,28 +2056,31 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         key: 'lyric-style',
         mobileFullWidth: true,
       ),
-      ExpansionTile(
-        key: const ValueKey('ik-lyrics-colors'),
-        title: const Text(IkLyricsStyleStrings.colors),
-        leading: const Icon(Icons.palette_outlined),
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.zero,
-        children: [
-          _row(
-            IkWorkspaceStrings.lyricsColor,
-            capability.supported
-                ? colors(state.textColor, notifier.setTextColor)
-                : const SizedBox.shrink(),
-            mobileFullWidth: true,
-          ),
-          _row(
-            IkWorkspaceStrings.lyricsHighlight,
-            capability.supported
-                ? colors(state.highlightColor, notifier.setHighlightColor)
-                : const SizedBox.shrink(),
-            mobileFullWidth: true,
-          ),
-        ],
+      Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          key: const ValueKey('ik-lyrics-colors'),
+          title: const Text(IkLyricsStyleStrings.colors),
+          leading: const Icon(Icons.palette_outlined),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: EdgeInsets.zero,
+          children: [
+            _row(
+              IkWorkspaceStrings.lyricsColor,
+              capability.supported
+                  ? colors(state.textColor, notifier.setTextColor)
+                  : const SizedBox.shrink(),
+              mobileFullWidth: true,
+            ),
+            _row(
+              IkWorkspaceStrings.lyricsHighlight,
+              capability.supported
+                  ? colors(state.highlightColor, notifier.setHighlightColor)
+                  : const SizedBox.shrink(),
+              mobileFullWidth: true,
+            ),
+          ],
+        ),
       ),
     ];
     final lock = _row(
