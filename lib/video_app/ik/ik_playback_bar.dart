@@ -209,7 +209,9 @@ class IkPlaybackBar extends ConsumerWidget {
         ? IkPlaybackNotice.viewport
         : IkPlaybackNotice.new;
     final Widget? compactNotice;
-    if (!noticeVisible || (!preparing && !showCompactFailure)) {
+    if (!noticeVisible ||
+        (preparing && _adaptiveAuxiliary) ||
+        (!preparing && !showCompactFailure)) {
       compactNotice = null;
     } else if (source.automatic) {
       compactNotice = IkPlaybackNotice.summary(
@@ -802,9 +804,7 @@ class IkPlaybackBar extends ConsumerWidget {
                           .toDouble();
                   final minimumCenterWidth = 240 + 40 * scale;
                   if (centerWidth >= minimumCenterWidth) {
-                    if (_adaptiveAuxiliary &&
-                        (compactNotice != null ||
-                            (inlineLyrics && song != null))) {
+                    if (_adaptiveAuxiliary && inlineLyrics && song != null) {
                       final songScale =
                           MediaQuery.textScalerOf(context).scale(13) / 13;
                       final songWidth = stableTools
@@ -817,7 +817,7 @@ class IkPlaybackBar extends ConsumerWidget {
                           (likeButton == null ? 0 : 46) +
                           (commentsButton == null ? 0 : 40) +
                           12 +
-                          (compactNotice == null ? 120 : 160) * songScale +
+                          120 * songScale +
                           1;
                       final sideWidth = requiredLeft > roomyToolsWidth
                           ? requiredLeft

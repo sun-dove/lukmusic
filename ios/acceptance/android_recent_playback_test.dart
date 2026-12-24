@@ -36,6 +36,20 @@ const _nextSong = Song(
   artists: [],
   duration: Duration(minutes: 4),
 );
+const _insertedSong = Song(
+  id: 'history-inserted',
+  platform: PlatformType.local,
+  name: '插入歌曲',
+  artists: [],
+  duration: Duration(minutes: 3),
+);
+const _mismatchedSourceSong = Song(
+  id: 'history-other-source',
+  platform: PlatformType.local,
+  name: '其他来源歌曲',
+  artists: [],
+  duration: Duration(minutes: 3),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -202,6 +216,50 @@ void main() {
     restored.dispose();
     await tester.pump();
     await restoredAudio.dispose();
+    await audio.dispose();
+  });
+
+  testWidgets('下一首按当前歌单来源保留队列包装，来源不符沿用旧接口并清除来源', (tester) async {
+    final store = _QueueStore();
+    final audio = _DelayedStartAudio();
+    final player = PlayerNotifier(
+      audioController: audio,
+      playbackMemoryStore: store,
+      playbackMemorySaveInterval: Duration.zero,
+      notificationController: const NoopPlaybackNotificationController(),
+      keepAliveController: const NoopPlaybackKeepAliveController(),
+      playbackHealthCheckInterval: Duration.zero,
+      stuckWatchdogInterval: Duration.zero,
+    );
+    final container = ProviderContainer(
+      overrides: [playerProvider.overrideWith((ref) => player)],
+    );
+    addTearDown(container.dispose);
+    await tester.pump();
+    await player.playPlaylist(const PlaylistQueue([_song, _nextSong], '晨间'));
+
+    player.playNextFromPlaylist(_insertedSong, '晨间');
+    await player.flushPlaybackMemory();
+    final sameSource = container.read(playerProvider);
+    expect(sameSource.playlist, isA<PlaylistQueue>());
+    expect((sameSource.playlist as PlaylistQueue).name, '晨间');
+    expect(sameSource.playlist, [_song, _insertedSong, _nextSong]);
+    expect(store.data?['playlistName'], '晨间');
+
+    player.playNextFromPlaylist(_mismatchedSourceSong, '其他歌单');
+    await player.flushPlaybackMemory();
+    final mismatchedSource = container.read(playerProvider);
+    expect(mismatchedSource.playlist, isNot(isA<PlaylistQueue>()));
+    expect(mismatchedSource.playlist, [
+      _song,
+      _mismatchedSourceSong,
+      _insertedSong,
+      _nextSong,
+    ]);
+    expect(store.data, isNot(contains('playlistName')));
+
+    container.dispose();
+    await tester.pump();
     await audio.dispose();
   });
 

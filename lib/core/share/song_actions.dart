@@ -27,6 +27,28 @@ class SongActionResult {
   final bool success;
 }
 
+class SongActionPlaylistScope extends InheritedWidget {
+  const SongActionPlaylistScope({
+    super.key,
+    required this.name,
+    required super.child,
+  });
+
+  final String name;
+
+  static String? of(BuildContext context) {
+    final name = context
+        .getInheritedWidgetOfExactType<SongActionPlaylistScope>()
+        ?.name
+        .trim();
+    return name?.isEmpty == true ? null : name;
+  }
+
+  @override
+  bool updateShouldNotify(SongActionPlaylistScope oldWidget) =>
+      name != oldWidget.name;
+}
+
 /// The effects [performSongAction] needs, so the dispatch logic — which is
 /// where the bugs live — can be unit-tested without a widget tree, a player or
 /// a network.
@@ -62,6 +84,9 @@ class SongActionDeps {
 /// [context] (optional) is only needed by the "添加到歌单" action, which opens
 /// the playlist picker sheet.
 SongActionDeps liveSongActionDeps(WidgetRef ref, {BuildContext? context}) {
+  final playlistName = context == null
+      ? null
+      : SongActionPlaylistScope.of(context);
   return SongActionDeps(
     playNext: (song) async {
       final player = ref.read(playerProvider.notifier);
@@ -71,7 +96,11 @@ SongActionDeps liveSongActionDeps(WidgetRef ref, {BuildContext? context}) {
         return '开始播放：${song.name}';
       }
       // Pure queue rewrite — the current track keeps playing.
-      player.playNext(song);
+      if (playlistName == null) {
+        player.playNext(song);
+      } else {
+        player.playNextFromPlaylist(song, playlistName);
+      }
       return '下一首播放：${song.name}';
     },
     pickPlaylist: (song) async {

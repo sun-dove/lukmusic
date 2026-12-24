@@ -279,6 +279,11 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
           (_previewLyrics && canvas.a == 0
               ? Theme.of(context).colorScheme.surface
               : canvas),
+      defaultBackgroundColor: _previewLyrics && canvas.a == 0
+          ? Theme.of(context).colorScheme.surface
+          : canvas,
+      onDefaultBackgroundColor: () =>
+          unawaited(_saveLyricsStyle(value.resetBackgroundColor())),
       currentLineColor: _previewLyrics
           ? current
           : value.currentLineColor ?? VideoTheme.accent(context),

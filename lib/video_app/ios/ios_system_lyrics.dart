@@ -875,6 +875,7 @@ class IosSystemLyricsControls extends ConsumerWidget {
                     value: style.background,
                     fallbackColor: _desktopColors.first,
                     presets: _desktopColors,
+                    defaultColor: _desktopColors.first,
                     touchTargets: true,
                     compactTouchTargets: true,
                     onChanged: (color) =>

@@ -40,14 +40,55 @@ class LibraryFixture extends MyPlaylistsRepository {
 
 class SilentPlayer extends StateNotifier<PlayerState>
     implements PlayerNotifier {
-  SilentPlayer() : super(const PlayerState());
+  SilentPlayer([super.initial = const PlayerState()]);
   List<Song>? queue;
   int? index;
+  final played = <Song>[];
+  final playlistSources = <String>[];
+  final legacyNextCalls = <Song>[];
+  PlayerState get snapshot => state;
 
   @override
   Future<void> playPlaylist(List<Song> songs, {int startIndex = 0}) async {
     queue = songs;
     index = startIndex;
+  }
+
+  @override
+  Future<void> playSong(Song song) async {
+    played.add(song);
+    state = state.copyWith(
+      currentSong: song,
+      playlist: [song],
+      currentIndex: 0,
+    );
+  }
+
+  @override
+  void playNext(Song song) {
+    legacyNextCalls.add(song);
+    final playlist = List<Song>.from(state.playlist);
+    final insertAt = state.currentIndex < 0
+        ? playlist.length
+        : state.currentIndex + 1;
+    playlist.insert(insertAt, song);
+    state = state.copyWith(playlist: playlist);
+  }
+
+  @override
+  void playNextFromPlaylist(Song song, String playlistName) {
+    if (state.playlist is! PlaylistQueue ||
+        (state.playlist as PlaylistQueue).name != playlistName) {
+      playNext(song);
+      return;
+    }
+    playlistSources.add(playlistName);
+    final playlist = List<Song>.from(state.playlist);
+    final insertAt = state.currentIndex < 0
+        ? playlist.length
+        : state.currentIndex + 1;
+    playlist.insert(insertAt, song);
+    state = state.copyWith(playlist: PlaylistQueue(playlist, playlistName));
   }
 
   @override
@@ -61,6 +102,7 @@ Future<void> showPlaylist(
   required double width,
   double scale = 1,
   String playlistId = 'one',
+  String playlistName = '本地歌单',
   bool desktop = false,
   bool refined = true,
 }) async {
@@ -71,7 +113,7 @@ Future<void> showPlaylist(
   Widget page = PlaylistDetailPage(
     platform: PlatformType.local,
     playlistId: playlistId,
-    playlistName: '本地歌单',
+    playlistName: playlistName,
     desktopTable: desktop,
   );
   if (!desktop) {
@@ -115,6 +157,71 @@ Future<void> showPlaylist(
 }
 
 void main() {
+  testWidgets('普通移动歌单菜单的下一首保留当前歌单来源和新曲目', (t) async {
+    final player = SilentPlayer(
+      PlayerState(
+        currentSong: tracks.first,
+        playlist: PlaylistQueue([tracks.first], '本地歌单'),
+        currentIndex: 0,
+      ),
+    );
+    await showPlaylist(
+      t,
+      player,
+      platform: TargetPlatform.iOS,
+      width: 390,
+      refined: false,
+    );
+    await _playNextFromSongRow(t, '夜风');
+    expect(player.playlistSources, ['本地歌单']);
+    expect(player.legacyNextCalls, isEmpty);
+    expect(player.snapshot.playlist, isA<PlaylistQueue>());
+    expect((player.snapshot.playlist as PlaylistQueue).name, '本地歌单');
+    expect(player.snapshot.playlist.map((song) => song.id), ['a', 'b']);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('无来源播放时下一首直接开始播放且不附带歌单名', (t) async {
+    final player = SilentPlayer();
+    await showPlaylist(
+      t,
+      player,
+      platform: TargetPlatform.android,
+      width: 390,
+      refined: false,
+    );
+    await _playNextFromSongRow(t, '夜风');
+    expect(player.played, [tracks[1]]);
+    expect(player.playlistSources, isEmpty);
+    expect(player.legacyNextCalls, isEmpty);
+    expect(player.snapshot.playlist, isNot(isA<PlaylistQueue>()));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('从另一歌单菜单插入时清除旧队列来源', (t) async {
+    final player = SilentPlayer(
+      PlayerState(
+        currentSong: tracks.first,
+        playlist: PlaylistQueue([tracks.first], '本地歌单'),
+        currentIndex: 0,
+      ),
+    );
+    await showPlaylist(
+      t,
+      player,
+      platform: TargetPlatform.iOS,
+      width: 390,
+      playlistName: '另一个歌单',
+      refined: false,
+    );
+    await _playNextFromSongRow(t, '夜风');
+    expect(player.playlistSources, isEmpty);
+    expect(player.legacyNextCalls, [tracks[1]]);
+    expect(player.snapshot.playlist, isNot(isA<PlaylistQueue>()));
+    expect(player.snapshot.playlist.map((song) => song.id), ['a', 'b']);
+    expect(t.takeException(), isNull);
+  });
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets('$platform 歌单内搜索与原始队列', (t) async {
       final player = SilentPlayer();
@@ -293,4 +400,15 @@ void main() {
     expect(find.text('夜风'), findsOneWidget);
     expect(t.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+}
+
+Future<void> _playNextFromSongRow(WidgetTester tester, String songName) async {
+  final row = find.ancestor(
+    of: find.text(songName),
+    matching: find.byType(ListTile),
+  );
+  await tester.tap(find.descendant(of: row, matching: find.byTooltip('歌曲操作')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('下一首播放').last);
+  await tester.pumpAndSettle();
 }

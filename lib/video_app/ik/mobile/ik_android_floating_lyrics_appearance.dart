@@ -48,11 +48,13 @@ class _IkAndroidFloatingLyricsAppearanceState
     final settings = ref.watch(floatingLyricsProvider);
     final notifier = ref.read(floatingLyricsProvider.notifier);
     final opacity = settings.backgroundOpacity ?? settings.backgroundColor.a;
+    final previewOpacity = settings.backgroundColor.a == 0 ? 0.0 : opacity;
     final background = MusicColorPalette(
       label: IkLyricsStyleStrings.background,
       value: settings.backgroundColor,
       touchTargets: true,
       compactTouchTargets: true,
+      defaultColor: Colors.transparent,
       onChanged: (color) =>
           _change(() => notifier.updateAppearance(backgroundColor: color)),
     );
@@ -77,7 +79,9 @@ class _IkAndroidFloatingLyricsAppearanceState
               padding: const EdgeInsets.all(22),
               width: double.infinity,
               decoration: BoxDecoration(
-                color: settings.backgroundColor.withValues(alpha: opacity),
+                color: settings.backgroundColor.withValues(
+                  alpha: previewOpacity,
+                ),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Column(

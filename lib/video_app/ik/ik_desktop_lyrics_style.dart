@@ -106,9 +106,7 @@ class IkDesktopLyricsStyle {
       'style': 'compact',
       'fontFamily': value.fontFamily,
       'fontSize': value.fontSize,
-      'backgroundColor': value.backgroundColor
-          .withValues(alpha: value.backgroundOpacity.clamp(0.0, 1.0))
-          .toARGB32(),
+      'backgroundColor': value.effectiveBackgroundColor.toARGB32(),
       'currentLineColor': value.currentLineColor.toARGB32(),
       'otherLineColor': value.otherLineColor.toARGB32(),
       'shadowOpacity': value.shadowOpacity,
@@ -135,6 +133,10 @@ class IkResolvedDesktopLyricsStyle {
   final Color currentLineColor;
   final Color otherLineColor;
   final double shadowOpacity;
+
+  Color get effectiveBackgroundColor => backgroundColor.withValues(
+    alpha: backgroundColor.a == 0 ? 0 : backgroundOpacity.clamp(0.0, 1.0),
+  );
 }
 
 class IkDesktopLyricsStyleNotifier extends StateNotifier<IkDesktopLyricsStyle> {

@@ -58,14 +58,19 @@ void main() {
     duration: Duration(seconds: 276),
   );
   const early = Duration(seconds: 60);
-  Future<_PlaybackHarness> startOnline({
+  _PlaybackHarness prepareOnline({
     bool autoSwitch = true,
-    bool recovery = true,
-  }) async {
-    final harness = _PlaybackHarness(online: true);
+    Duration quickResolveTimeout = const Duration(seconds: 3),
+    MultiSourceResolve? resolve,
+    void Function(SourcePlaybackView)? onProgress,
+  }) {
+    final harness = _PlaybackHarness(
+      online: true,
+      quickResolveTimeout: quickResolveTimeout,
+      resolve: resolve,
+      onProgress: onProgress,
+    );
     addTearDown(harness.close);
-    harness.player.enableAutomaticSourcePlayback();
-    if (recovery) harness.player.enableIncompleteMediaRecovery();
     harness.settings.value = SourceCollection(
       autoSwitch: autoSwitch,
       sourceFirst: true,
@@ -87,6 +92,16 @@ void main() {
           ),
       ],
     );
+    return harness;
+  }
+
+  Future<_PlaybackHarness> startOnline({
+    bool autoSwitch = true,
+    bool recovery = true,
+  }) async {
+    final harness = prepareOnline(autoSwitch: autoSwitch);
+    harness.player.enableAutomaticSourcePlayback();
+    if (recovery) harness.player.enableIncompleteMediaRecovery();
     final request = harness.player.playPlaylist([online, second]);
     harness.catalog.pending.single.complete();
     await request;
@@ -94,6 +109,171 @@ void main() {
     expect(harness.audio.urls.single, endsWith('/first'));
     return harness;
   }
+
+  for (final platform in [AppPlatform.android, AppPlatform.ios]) {
+    test('自动换源预算到期继续尝试后续候选直到成功 ${platform.name}', () async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      final attempted = <String>[];
+      final notices = <SourcePlaybackView>[];
+      var firstCancelled = false;
+      final harness = prepareOnline(
+        onProgress: notices.add,
+        resolve: (_, candidate, token) {
+          attempted.add(candidate.id);
+          if (candidate.id == 'first') {
+            token.whenCancel.then((_) => firstCancelled = true);
+            return Completer<ResolvedSource>().future;
+          }
+          return Future.value(
+            ResolvedSource(
+              candidate,
+              Uri.parse('https://example.invalid/${candidate.id}'),
+            ),
+          );
+        },
+      );
+      harness.player.enableAutomaticSourcePlayback(
+        searchTimeout: const Duration(milliseconds: 40),
+      );
+      final errors = <String>[];
+      addTearDown(
+        harness.player.addListener((state) {
+          if (state.error != null) errors.add(state.error!);
+        }, fireImmediately: false),
+      );
+      final request = harness.player.playSong(online);
+      harness.catalog.pending.single.complete();
+      await request.timeout(const Duration(seconds: 3));
+      expect(attempted, ['first', 'backup']);
+      expect(firstCancelled, isTrue);
+      expect(harness.audio.urls.single, endsWith('/backup'));
+      expect(harness.state.isPlaying, isTrue);
+      expect(harness.state.error, isNull);
+      expect(errors, isEmpty);
+      expect(
+        notices.any(
+          (notice) => notice.message == IkSourceRecoveryStrings.searchTimedOut,
+        ),
+        isFalse,
+      );
+    });
+
+    test('自动换源逐轮预算耗尽后遍历全部候选才提示失败 ${platform.name}', () async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      final attempted = <String>[];
+      final countsAtFailure = <int>[];
+      final harness = prepareOnline(
+        resolve: (_, candidate, _) {
+          attempted.add(candidate.id);
+          if (candidate.id != 'official') {
+            return Completer<ResolvedSource>().future;
+          }
+          throw const SourceFailure('unavailable', '无可用音频');
+        },
+      );
+      harness.player.enableAutomaticSourcePlayback(
+        searchTimeout: const Duration(milliseconds: 40),
+      );
+      addTearDown(
+        harness.player.addListener((state) {
+          if (state.error != null) countsAtFailure.add(attempted.length);
+        }, fireImmediately: false),
+      );
+      final request = harness.player.playSong(online);
+      harness.catalog.pending.single.complete();
+      await request.timeout(const Duration(seconds: 3));
+      expect(attempted, ['first', 'backup', 'official']);
+      expect(countsAtFailure, [3]);
+      expect(harness.state.isPlaying, isFalse);
+      expect(harness.state.error, IkSourceRecoveryStrings.songUnavailable);
+    });
+
+    test('自动换源保留每个候选的独立超时 ${platform.name}', () async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      final attempted = <String>[];
+      final harness = prepareOnline(
+        quickResolveTimeout: const Duration(milliseconds: 20),
+        resolve: (_, candidate, _) {
+          attempted.add(candidate.id);
+          return Completer<ResolvedSource>().future;
+        },
+      );
+      harness.player.enableAutomaticSourcePlayback(
+        searchTimeout: const Duration(seconds: 1),
+      );
+      final request = harness.player.playSong(online);
+      harness.catalog.pending.single.complete();
+      await request.timeout(const Duration(seconds: 3));
+      expect(attempted, ['first', 'backup', 'official']);
+      expect(harness.state.error, IkSourceRecoveryStrings.songUnavailable);
+    });
+  }
+
+  test('自动换源等待中取消后不跨预算继续请求候选', () async {
+    final started = Completer<void>();
+    final attempted = <String>[];
+    var cancelled = false;
+    final harness = prepareOnline(
+      resolve: (_, candidate, token) {
+        attempted.add(candidate.id);
+        token.whenCancel.then((_) => cancelled = true);
+        started.complete();
+        return Completer<ResolvedSource>().future;
+      },
+    );
+    harness.player.enableAutomaticSourcePlayback(
+      searchTimeout: const Duration(milliseconds: 40),
+    );
+    final request = harness.player.playSong(online);
+    harness.catalog.pending.single.complete();
+    await started.future;
+    await harness.player.pause();
+    await request.timeout(const Duration(seconds: 3));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(attempted, ['first']);
+    expect(cancelled, isTrue);
+    expect(harness.state.isPlaying, isFalse);
+    expect(harness.state.error, isNull);
+  });
+
+  for (final budget in [Duration.zero, const Duration(milliseconds: -1)]) {
+    test('自动换源非正预算不进入无限续轮 ${budget.inMilliseconds}', () async {
+      final attempted = <String>[];
+      final harness = prepareOnline(
+        resolve: (_, candidate, _) async {
+          attempted.add(candidate.id);
+          throw const SourceFailure('unavailable', '无可用音频');
+        },
+      );
+      harness.player.enableAutomaticSourcePlayback(searchTimeout: budget);
+      final request = harness.player.playSong(online);
+      harness.catalog.pending.single.complete();
+      await request.timeout(const Duration(seconds: 3));
+      expect(attempted, isEmpty);
+      expect(harness.state.error, IkSourceRecoveryStrings.searchTimedOut);
+    });
+  }
+
+  test('自动换源致命错误结束后不请求后续候选', () async {
+    final attempted = <String>[];
+    final harness = prepareOnline(
+      resolve: (_, candidate, _) async {
+        attempted.add(candidate.id);
+        throw const SourceFailure('fatal', '请求已终止', fatal: true);
+      },
+    );
+    harness.player.enableAutomaticSourcePlayback(
+      searchTimeout: const Duration(milliseconds: 40),
+    );
+    final request = harness.player.playSong(online);
+    harness.catalog.pending.single.complete();
+    await request.timeout(const Duration(seconds: 3));
+    expect(attempted, ['first']);
+    expect(harness.state.error, IkSourceRecoveryStrings.songUnavailable);
+  });
 
   test('在线音源在 60/276 秒提前结束时切换同曲候选并续播', () async {
     final harness = await startOnline();
@@ -550,7 +730,13 @@ class _Catalog implements IkSourceCatalogCoordinator {
 }
 
 class _PlaybackHarness {
-  _PlaybackHarness({bool legacy = false, bool online = false}) {
+  _PlaybackHarness({
+    bool legacy = false,
+    bool online = false,
+    Duration quickResolveTimeout = const Duration(seconds: 3),
+    MultiSourceResolve? resolve,
+    void Function(SourcePlaybackView)? onProgress,
+  }) {
     final router = PreparedSourceRouter(
       platformResolver: (_) =>
           online ? _OnlinePlatform() : throw StateError('本地播放不应请求网络平台'),
@@ -568,13 +754,17 @@ class _PlaybackHarness {
             settings: settings,
             router: router,
             quickSourceRecovery: online,
+            quickResolveTimeout: quickResolveTimeout,
             preservePlaybackOnSettingsChange: online,
-            resolve: (_, candidate, _) async => online
-                ? ResolvedSource(
-                    candidate,
-                    Uri.parse('https://example.invalid/${candidate.id}'),
-                  )
-                : throw StateError('本地播放不应请求音源'),
+            onProgress: onProgress,
+            resolve:
+                resolve ??
+                (_, candidate, _) async => online
+                    ? ResolvedSource(
+                        candidate,
+                        Uri.parse('https://example.invalid/${candidate.id}'),
+                      )
+                    : throw StateError('本地播放不应请求音源'),
             audioControllerFactory: () {
               created++;
               return audio;

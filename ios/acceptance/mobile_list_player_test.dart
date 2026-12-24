@@ -27,6 +27,7 @@ import 'package:mconnect/video_app/ik/ik_workspace_navigation.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_shell.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
+import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
 
 // 使用正式 refined router、shell 和真实列表，只替换数据与音频边界。
 void main() {
@@ -37,6 +38,27 @@ void main() {
   });
 
   for (final platform in [AppPlatform.android, AppPlatform.ios]) {
+    testWidgets('${platform.name} 迷你播放器准备音源时用播放键转圈而不显示准备文案', (tester) async {
+      await _show(
+        tester,
+        platform: platform,
+        sourcePlayback: const SourcePlaybackView(automatic: true, busy: true),
+        settle: false,
+      );
+      final toggle = find.byKey(const ValueKey('ik-mobile-mini-toggle'));
+      expect(toggle, findsOneWidget);
+      expect(
+        find.descendant(
+          of: toggle,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('正在准备播放…'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('${platform.name} 音乐库进入最近播放保留一个可操作的迷你播放器', (tester) async {
       final fixture = await _show(tester, platform: platform);
       expect(
@@ -221,6 +243,8 @@ void main() {
 Future<_Fixture> _show(
   WidgetTester tester, {
   required AppPlatform platform,
+  SourcePlaybackView sourcePlayback = const SourcePlaybackView(),
+  bool settle = true,
   Size size = const Size(393, 852),
   double scale = 1,
   double inset = 24,
@@ -236,6 +260,7 @@ Future<_Fixture> _show(
     ProviderScope(
       overrides: [
         playerProvider.overrideWith((ref) => fixture.player),
+        sourcePlaybackViewProvider.overrideWith((ref) => sourcePlayback),
         historyProvider.overrideWith((ref) => _History()),
         likesProvider.overrideWith((ref) => _Likes()),
         downloadProvider.overrideWith((ref) => _Downloads()),
@@ -287,7 +312,11 @@ Future<_Fixture> _show(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
   addTearDown(fixture.dispose);
   return fixture;
 }

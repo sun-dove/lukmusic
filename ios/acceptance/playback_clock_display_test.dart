@@ -20,6 +20,8 @@ import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_playback_progress.dart';
 import 'package:mconnect/video_app/ik/ik_song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_timed_lyric_text.dart';
+import 'package:mconnect/video_app/ik/ik_workspace.dart';
+import 'package:mconnect/video_app/ik/ik_workspace_theme.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
@@ -304,6 +306,218 @@ void main() {
     await clock.close();
   });
 
+  for (final size in [
+    const Size(1280, 850),
+    const Size(1388, 741),
+    const Size(1920, 1032),
+  ]) {
+    for (final fullPage in [false, true]) {
+      testWidgets(
+        'Windows ${fullPage ? "全页播放器" : "主工作区"} ${size.width.toInt()} 缓冲与失败保持播放栏布局',
+        (tester) async {
+          // ignore: invalid_use_of_visible_for_testing_member
+          PlatformUtils.setDebugOverride(AppPlatform.windows);
+          addTearDown(() {
+            // ignore: invalid_use_of_visible_for_testing_member
+            PlatformUtils.setDebugOverride(null);
+          });
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final clock = _Clock()..publish(10000);
+          final player = _Player();
+          final container = ProviderContainer(
+            overrides: [
+              playerProvider.overrideWith((ref) => player),
+              likesProvider.overrideWith((ref) => _Likes()),
+              ikPlaybackClockProvider.overrideWithValue(clock),
+              floatingLyricsProvider.overrideWith((ref) => _Floating()),
+              lyricsProvider.overrideWith((ref) async => null),
+              lyricsOffsetProvider.overrideWith(
+                (ref) => LyricsOffsetNotifier(),
+              ),
+              ikImpulseRuntimeProvider.overrideWith((ref) => _Impulse()),
+              sourcePlaybackViewProvider.overrideWith(
+                (ref) => const SourcePlaybackView(automatic: true),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: IkWorkspaceTheme.aligned(ThemeData.light()),
+                home: Consumer(
+                  builder: (context, ref, _) {
+                    final state = ref.watch(playerProvider);
+                    final bar = IkPlaybackBar.seekPreview(
+                      key: const ValueKey('windows-layout-playback-bar'),
+                      onOpen: fullPage ? null : () {},
+                      onAudio: () {},
+                      onComments: fullPage ? (_) {} : null,
+                      contextualErrors: true,
+                      inlineLyrics: !fullPage,
+                    );
+                    if (fullPage) {
+                      return WindowsPlayerPage(
+                        song: _song,
+                        position: state.position,
+                        duration: state.duration,
+                        isPlaying: state.isPlaying,
+                        isLoading: state.isTransitioning,
+                        onToggle: () {},
+                        onPrevious: () {},
+                        onNext: () {},
+                        onSeek: (_) {},
+                        onQueue: () {},
+                        onMode: () {},
+                        alignToDesign: true,
+                        compactLayout: true,
+                        refinedLayout: true,
+                        lyricsClock: clock,
+                        lyricsClockSongKey: _key,
+                        playbackBar: bar,
+                      );
+                    }
+                    return IkDesktopWorkspace(
+                      index: 0,
+                      onSelect: (_) {},
+                      onAccount: () {},
+                      pages: const [
+                        SizedBox.expand(),
+                        SizedBox.expand(),
+                        SizedBox.expand(),
+                        SizedBox.expand(),
+                        SizedBox.expand(),
+                      ],
+                      alignToDesign: true,
+                      playbackBar: bar,
+                    );
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(_ms(300));
+          final bar = find.byKey(const ValueKey('windows-layout-playback-bar'));
+          final controls = find.byKey(
+            const ValueKey('ik-bar-centered-controls'),
+          );
+          final normalControls = tester.getRect(controls);
+          final normalBar = tester.getRect(bar);
+          final playButton = find.ancestor(
+            of: find.descendant(
+              of: controls,
+              matching: find.byIcon(Icons.pause_rounded),
+            ),
+            matching: find.byType(IconButton),
+          );
+          final normalButton = tester.getRect(playButton);
+          expect(normalControls.center.dx, closeTo(size.width / 2, .01));
+          expect(tester.takeException(), isNull);
+
+          Future<void> checkLayout({
+            required bool preparing,
+            String? error,
+          }) async {
+            container
+                .read(sourcePlaybackViewProvider.notifier)
+                .state = SourcePlaybackView(
+              automatic: true,
+              busy: preparing,
+              message: error ?? '',
+            );
+            player.updatePlayback(preparing: preparing, error: error);
+            await tester.pump();
+            await tester.pump(_ms(300));
+            final currentControls = tester.getRect(controls);
+            final currentBar = tester.getRect(bar);
+            if (error == null) {
+              expect(
+                [currentControls, currentBar],
+                [normalControls, normalBar],
+                reason:
+                    'centered controls or playback bar changed after preparing=$preparing',
+              );
+            } else {
+              expect(currentControls.center.dx, normalControls.center.dx);
+              expect(currentControls.left, normalControls.left);
+              expect(currentControls.right, normalControls.right);
+              expect(currentControls.width, normalControls.width);
+              expect(currentControls.height, normalControls.height);
+              expect(currentBar.left, normalBar.left);
+              expect(currentBar.right, normalBar.right);
+              expect(currentBar.bottom, normalBar.bottom);
+              expect(
+                currentControls.left,
+                greaterThanOrEqualTo(currentBar.left),
+              );
+              expect(
+                currentControls.right,
+                lessThanOrEqualTo(currentBar.right),
+              );
+              expect(currentControls.top, greaterThanOrEqualTo(currentBar.top));
+              expect(
+                currentControls.bottom,
+                lessThanOrEqualTo(currentBar.bottom),
+              );
+            }
+            final spinner = find.descendant(
+              of: controls,
+              matching: find.byType(CircularProgressIndicator),
+            );
+            expect(spinner, preparing ? findsOneWidget : findsNothing);
+            if (preparing) {
+              final busyButton = find.ancestor(
+                of: spinner,
+                matching: find.byType(IconButton),
+              );
+              expect(tester.getRect(busyButton), normalButton);
+              expect(tester.getRect(spinner).center, normalButton.center);
+            }
+            if (error != null) {
+              final failureText = find.text(error);
+              expect(failureText, findsOneWidget);
+              final failureRect = tester.getRect(failureText);
+              final retry = find.descendant(
+                of: bar,
+                matching: find.widgetWithText(TextButton, '重试'),
+              );
+              expect(retry.hitTestable(), findsOneWidget);
+              expect(tester.widget<TextButton>(retry).onPressed, isNotNull);
+              final retryRect = tester.getRect(retry);
+              for (final rect in [failureRect, retryRect]) {
+                expect(rect.left, greaterThanOrEqualTo(currentBar.left));
+                expect(rect.right, lessThanOrEqualTo(currentBar.right));
+                expect(rect.top, greaterThanOrEqualTo(currentBar.top));
+                expect(rect.bottom, lessThanOrEqualTo(currentBar.bottom));
+                expect(rect.overlaps(currentControls), isFalse);
+              }
+              await tester.tap(retry);
+              await tester.pump();
+              expect(player.replays, [_song]);
+            }
+            expect(tester.takeException(), isNull);
+          }
+
+          await checkLayout(preparing: true);
+          await checkLayout(preparing: false);
+          await checkLayout(preparing: false, error: '全部音源尝试失败');
+          await checkLayout(preparing: true);
+          await checkLayout(preparing: false);
+          clock.publish(10000, status: IkPlaybackClockStatus.paused);
+          await tester.pump();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+          await clock.close();
+        },
+      );
+    }
+  }
+
   for (final platform in [
     AppPlatform.ios,
     AppPlatform.android,
@@ -547,6 +761,18 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
           playlist: [_song],
         ),
       );
+  final replays = <Song>[];
+  @override
+  Future<void> playSong(Song song) async => replays.add(song);
+
+  void updatePlayback({required bool preparing, String? error}) {
+    state = state.copyWith(
+      isPlaying: !preparing && error == null,
+      isTransitioning: preparing,
+      error: () => error,
+    );
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

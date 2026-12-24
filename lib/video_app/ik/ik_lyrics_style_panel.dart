@@ -29,6 +29,8 @@ class IkLyricsStylePanel extends StatelessWidget {
     required this.onShadowOpacity,
     this.onReset,
     this.onClose,
+    this.defaultBackgroundColor = Colors.transparent,
+    this.onDefaultBackgroundColor,
     this.backgroundOpacity,
     this.onBackgroundOpacity,
     this.busy = false,
@@ -61,6 +63,8 @@ class IkLyricsStylePanel extends StatelessWidget {
     required this.onShadowOpacity,
     this.onReset,
     this.onClose,
+    this.defaultBackgroundColor = Colors.transparent,
+    this.onDefaultBackgroundColor,
     this.backgroundOpacity,
     this.onBackgroundOpacity,
     this.busy = false,
@@ -86,6 +90,8 @@ class IkLyricsStylePanel extends StatelessWidget {
       onCurrentLineColor,
       onOtherLineColor;
   final VoidCallback? onReset, onClose;
+  final Color defaultBackgroundColor;
+  final VoidCallback? onDefaultBackgroundColor;
   final double? backgroundOpacity;
   final ValueChanged<double>? onBackgroundOpacity;
   final bool busy;
@@ -178,6 +184,8 @@ class IkLyricsStylePanel extends StatelessWidget {
         IkLyricsStyleStrings.background,
         backgroundColor,
         onBackgroundColor,
+        defaultColor: defaultBackgroundColor,
+        onDefaultColor: onDefaultBackgroundColor,
       ),
       _color(
         context,
@@ -362,8 +370,10 @@ class IkLyricsStylePanel extends StatelessWidget {
     BuildContext context,
     String label,
     Color value,
-    ValueChanged<Color> change,
-  ) {
+    ValueChanged<Color> change, {
+    Color? defaultColor,
+    VoidCallback? onDefaultColor,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(
@@ -376,6 +386,8 @@ class IkLyricsStylePanel extends StatelessWidget {
             value: value,
             touchTargets: _mobile,
             compactTouchTargets: compactMobileColors,
+            defaultColor: defaultColor,
+            onDefaultColor: onDefaultColor,
             onChanged: busy ? null : change,
           ),
         ],

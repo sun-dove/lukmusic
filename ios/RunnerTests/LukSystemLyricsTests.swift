@@ -5,6 +5,27 @@ import XCTest
 @testable import Runner
 
 final class LukSystemLyricsTests: XCTestCase {
+  func testActivityFromPreviousProcessIsRetiredIncludingLegacyAttributes() throws {
+    let previousSession = UUID()
+    let legacy = Data("{\"session\":\"\(previousSession.uuidString)\"}".utf8)
+    let attributes = try JSONDecoder().decode(LukLyricsActivity.self, from: legacy)
+    XCTAssertTrue(LukSystemLyricsPlugin.shouldRetireActivity(session: attributes.session))
+  }
+
+  func testSameProcessActivitySurvivesRepeatedReadyAndBackgroundRestore() {
+    let attributes = LukLyricsActivity(session: LukSystemLyricsPlugin.activitySession)
+    for _ in 0..<4 {
+      XCTAssertFalse(LukSystemLyricsPlugin.shouldRetireActivity(session: attributes.session))
+    }
+  }
+
+  func testNewProcessRetiresPreviousSessionAndKeepsItsOwnActivity() {
+    let previousProcess = LukSystemLyricsPlugin.activitySession
+    let nextProcess = UUID()
+    XCTAssertTrue(LukSystemLyricsPlugin.shouldRetireActivity(session: previousProcess, processSession: nextProcess))
+    XCTAssertFalse(LukSystemLyricsPlugin.shouldRetireActivity(session: nextProcess, processSession: nextProcess))
+  }
+
   func testResumePublishesCurrentLineWithoutWaitingForOldUpdate() throws {
     let first = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "第一句", detail: "第二句", playing: true)
     var next = first

@@ -182,9 +182,7 @@ class IkMobileMiniPlayer extends ConsumerWidget {
                                   ),
                                 ),
                                 Text(
-                                  busy
-                                      ? IkMobilePlaybackStrings.preparing
-                                      : failed
+                                  failed
                                       ? source.automatic
                                             ? source.message
                                             : IkPlaybackNoticeStrings.failed
@@ -221,8 +219,6 @@ class IkMobileMiniPlayer extends ConsumerWidget {
                       key: const ValueKey('ik-mobile-mini-toggle'),
                       tooltip: preparing
                           ? IkPlaybackNoticeStrings.cancel
-                          : busy
-                          ? IkMobilePlaybackStrings.preparing
                           : player.isPlaying
                           ? VideoStrings.pause
                           : VideoStrings.play,
@@ -513,6 +509,11 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                 backgroundColor:
                     style.backgroundColor ??
                     (stage ? pageColors.surface : colors.surface),
+                defaultBackgroundColor: stage
+                    ? pageColors.surface
+                    : colors.surface,
+                onDefaultBackgroundColor: () =>
+                    write(style.resetBackgroundColor()),
                 currentLineColor: stage
                     ? IkLyricStageStyle.activeColor(
                         style.currentLineColor ??
@@ -717,9 +718,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final notifier = ref.read(playerProvider.notifier);
     final busy = player.isTransitioning || source.busy;
     final preparing = source.automatic && source.busy;
-    final playbackNotice = busy
-        ? IkMobilePlaybackStrings.preparing
-        : player.error == null
+    final playbackNotice = busy || player.error == null
         ? null
         : source.automatic
         ? source.message
@@ -1313,8 +1312,6 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                               : null,
                           tooltip: preparing
                               ? IkPlaybackNoticeStrings.cancel
-                              : busy
-                              ? IkMobilePlaybackStrings.preparing
                               : player.isPlaying
                               ? VideoStrings.pause
                               : VideoStrings.play,
@@ -2363,9 +2360,7 @@ class _MobilePlaybackDetailsState
     final failure = player.error?.isNotEmpty == true && !player.isPlaying;
     final showActualSource = !source.automatic || (!busy && !failure);
     final reason = busy
-        ? source.automatic
-              ? IkMobilePlaybackStrings.preparing
-              : IkMobilePlaybackStrings.waiting
+        ? ''
         : source.automatic
         ? (failure ? source.message : '')
         : player.error ?? source.message;

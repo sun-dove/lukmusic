@@ -764,10 +764,14 @@ class FloatingLyricsController(
             shadow = number(data["shadowOpacity"], shadowOpacity).coerceIn(0.0, 1.0),
             background = data["backgroundColor"]?.let {
                 val color = intColor(it, backgroundColor)
-                val opacity = number(
-                    data["backgroundOpacity"],
-                    Color.alpha(color) / 255.0,
-                ).coerceIn(0.0, 1.0)
+                val opacity = if (Color.alpha(color) == 0) {
+                    0.0
+                } else {
+                    number(
+                        data["backgroundOpacity"],
+                        Color.alpha(color) / 255.0,
+                    ).coerceIn(0.0, 1.0)
+                }
                 Color.argb(
                     (opacity * 255).roundToInt(),
                     Color.red(color),

@@ -743,12 +743,15 @@ void main() {
     await tester.tap(black);
     await tester.pumpAndSettle();
     expect(desktopStyles.last, {'backgroundColor': 0xff000000, 'scale': 1.0});
+    await tester.tap(find.byKey(const ValueKey('桌面歌词背景色-default-color')));
+    await tester.pumpAndSettle();
+    expect(desktopStyles.last, {'backgroundColor': 0xff291c24, 'scale': 1.0});
     await tester.tap(find.text('歌词颜色'));
     await tester.pumpAndSettle();
     expect(black, findsNothing);
     await tester.drag(slider, const Offset(300, 0));
     await tester.pumpAndSettle();
-    final expected = {'backgroundColor': 0xff000000, 'scale': 1.3};
+    final expected = {'backgroundColor': 0xff291c24, 'scale': 1.3};
     expect(desktopStyles.last, expected);
     expect(box.get('ik.ios.desktopLyricsStyle'), expected);
     expect(box.get('ik.ios.desktopLyrics'), isTrue);

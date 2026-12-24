@@ -17,6 +17,14 @@ class IkPlayerLyricsStyle {
   final Color? backgroundColor, currentLineColor, otherLineColor;
   final double shadowOpacity;
 
+  IkPlayerLyricsStyle resetBackgroundColor() => IkPlayerLyricsStyle(
+    fontFamily: fontFamily,
+    fontSize: fontSize,
+    currentLineColor: currentLineColor,
+    otherLineColor: otherLineColor,
+    shadowOpacity: shadowOpacity,
+  );
+
   IkPlayerLyricsStyle copyWith({
     String? fontFamily,
     bool clearFont = false,

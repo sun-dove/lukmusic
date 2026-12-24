@@ -2063,6 +2063,24 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     _schedulePlaybackMemorySave();
   }
 
+  void playNextFromPlaylist(Song song, String playlistName) {
+    final sourceName = playlistName.trim();
+    if (sourceName.isEmpty ||
+        state.playlist is! PlaylistQueue ||
+        (state.playlist as PlaylistQueue).name != sourceName) {
+      playNext(song);
+      return;
+    }
+
+    playNext(song);
+    if (state.playlist is! PlaylistQueue) {
+      _setState(
+        state.copyWith(playlist: PlaylistQueue(state.playlist, sourceName)),
+      );
+      _schedulePlaybackMemorySave();
+    }
+  }
+
   // ── 队列编辑 API（Wave 0-A / item 7；W1-D 的队列页要用） ───────────────
 
   /// 从队列里移除所有 [dedupeKey] 命中的曲目。

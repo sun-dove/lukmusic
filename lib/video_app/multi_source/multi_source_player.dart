@@ -1719,6 +1719,13 @@ class MultiSourceVideoPlayerNotifier extends VideoPlayerNotifier {
         final resolved = await session.next();
         if (!mounted || generation != _generation || _paused) return;
         if (resolved == null) {
+          if (session is AutomaticSourceSession &&
+              session.budget > Duration.zero &&
+              session.budgetExpired &&
+              session.canContinue) {
+            session.renewBudget();
+            continue;
+          }
           router.prepared = null;
           final canContinue = session.budgetExpired && session.canContinue;
           final automatic = session is AutomaticSourceSession;

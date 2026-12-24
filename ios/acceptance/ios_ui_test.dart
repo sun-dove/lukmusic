@@ -907,6 +907,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final lyricsPreferences = IkPlayerLyricsPreferences(box);
     addTearDown(lyricsPreferences.dispose);
+    await lyricsPreferences.save(const IkPlayerLyricsStyle(
+      backgroundColor: Color(0xff172a32),
+      fontSize: 27,
+      currentLineColor: Color(0xfff2cc75),
+    ));
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -959,6 +964,14 @@ void main() {
     expect(panel.onImportFont, isNotNull);
     expect(panel.loadFontSample, isNotNull);
     expect(panel.wordPreviewControl, isNotNull);
+    await tap(tester, find.text(IkLyricsStyleStrings.colors));
+    await tap(
+      tester,
+      find.byKey(ValueKey('${IkLyricsStyleStrings.background}-default-color')),
+    );
+    expect(lyricsPreferences.value.backgroundColor, isNull);
+    expect(lyricsPreferences.value.fontSize, 27);
+    expect(lyricsPreferences.value.currentLineColor, const Color(0xfff2cc75));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

@@ -243,11 +243,9 @@ class SongCommentsService {
     final emptyList =
         data['commentlist'] == null && _int(data['commenttotal']) == 0;
     final rows = emptyHot || emptyList ? <Map>[] : _rows(data['commentlist']);
-    final reportedTotal = _int(data['commenttotal']);
+    final reportedTotal = _int(_map(payload['comment'])['commenttotal']);
     // 部分新歌返回真实评论但总数仍为零，不能据此隐藏后续页。
-    final total = hot || (reportedTotal == 0 && rows.isNotEmpty)
-        ? null
-        : reportedTotal;
+    final total = reportedTotal == 0 && rows.isNotEmpty ? null : reportedTotal;
     return SongCommentsPage(
       items: rows.map(_qqComment).toList(growable: false),
       total: total,

@@ -96,6 +96,8 @@ struct LukLyricsHandoff {
 }
 
 final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
+  static let activitySession = UUID()
+
   private let channel: FlutterMethodChannel
   private let picture = LukLyricsPicture()
   private var timeline = LukLyricsTimeline()
@@ -145,6 +147,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIScene.didEnterBackgroundNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated(_:)),
       name: UIScene.didActivateNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
+      name: UIApplication.willTerminateNotification, object: nil)
 #if LUK_PERSONAL_LYRICS
     NotificationCenter.default.addObserver(self, selector: #selector(leavingPlayer(_:)),
       name: UIApplication.willResignActiveNotification, object: nil)
@@ -166,6 +170,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard let self else { completion(false); return }
       self.command(action, value, completion)
     }
+    retirePreviousProcessActivities()
   }
 
 #if LUK_PERSONAL_LYRICS
@@ -184,6 +189,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   static func suspendLyrics(keepOnLock: Bool, locked: Bool, protectedData: Bool) -> Bool {
     !keepOnLock && (locked || !protectedData)
+  }
+
+  static func shouldRetireActivity(session: UUID, processSession: UUID = activitySession) -> Bool {
+    session != processSession
   }
 
   private var shouldSuspend: Bool {
@@ -418,7 +427,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           guard UIApplication.shared.applicationState == .active else {
             result(failure("foreground", "请在 LukMusic 前台开启桌面歌词")); return
           }
-          let new = try Activity.request(attributes: LukLyricsActivity(session: UUID()),
+          let new = try Activity.request(attributes: LukLyricsActivity(session: Self.activitySession),
             content: currentContent(at: Date()), pushType: nil)
           observe(new); notify()
         } else {
@@ -474,6 +483,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     publish(force: true)
   }
 
+  @objc private func terminating(_ notification: Notification) {
+    ready = false
+    resumeAfterUnlock = false
+    endActivity()
+  }
+
   @objc private func sceneEnteredBackground(_ notification: Notification) {
     // 画中画仍在前台时，播放器所在场景可先于应用进入后台。
     guard desktopActive || picture.desktopLyrics, let scene = notification.object as? UIWindowScene,
@@ -499,9 +514,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func restoreActivity() {
+    retirePreviousProcessActivities()
     guard !waitingForUnlock else { return }
     func usable(_ item: Activity<LukLyricsActivity>) -> Bool {
-      !retiring.contains(item.id) && (item.activityState == .active || item.activityState == .stale)
+      !Self.shouldRetireActivity(session: item.attributes.session) && !retiring.contains(item.id)
+        && (item.activityState == .active || item.activityState == .stale)
     }
     if activity?.activityState == .dismissed { dismissed = true }
     // 解锁时系统的活动列表可能暂时为空。保留有效句柄及其进行中的更新。
@@ -513,6 +530,13 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       detachActivity()
     }
     schedule()
+  }
+
+  private func retirePreviousProcessActivities() {
+    // 新进程没有继续播放旧会话；保留同进程前后台切换时仍在使用的活动。
+    for item in Activity<LukLyricsActivity>.activities where Self.shouldRetireActivity(session: item.attributes.session) {
+      retire(item)
+    }
   }
 
   private func observe(_ current: Activity<LukLyricsActivity>) {

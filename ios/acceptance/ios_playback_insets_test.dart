@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:mconnect/l10n/ik_impulse_strings.dart';
 import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
+import 'package:mconnect/video_app/data/song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_artwork_backdrop.dart';
 import 'package:mconnect/video_app/ik/ik_song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
@@ -36,7 +38,93 @@ void main() {
     PlatformUtils.setDebugOverride(null);
   });
 
+  test('QQ 热门评论读取全部评论数并保留未知总数的分页行为', () async {
+    for (final total in [123, 0, null]) {
+      final dio = _qqCommentsDio(total: total);
+      addTearDown(() => dio.close(force: true));
+      final service = SongCommentsService(
+        dio: dio,
+        qqSongId: (_, _) async => 1,
+      );
+      const song = Song(
+        id: 'qq-comment-gate',
+        platform: PlatformType.qq,
+        name: '评论验收歌曲',
+        artists: [],
+      );
+      final hot = await service.fetch(song, sort: SongCommentSort.hot);
+      expect(hot.total, total == 0 ? null : total);
+      expect(hot.items.single.id, 'hot-1');
+      expect(hot.hasMore, isFalse);
+      final latest = await service.fetch(song, sort: SongCommentSort.latest);
+      expect(latest.total, total == 0 ? null : total);
+      expect(latest.items.single.id, 'latest-1');
+      expect(latest.hasMore, isTrue);
+    }
+  });
+
+  testWidgets('QQ 评论面板在默认热门页显示全部评论数量', (tester) async {
+    final dio = _qqCommentsDio(total: 123);
+    addTearDown(() => dio.close(force: true));
+    final service = SongCommentsService(dio: dio, qqSongId: (_, _) async => 1);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [songCommentsServiceProvider.overrideWithValue(service)],
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showIkSongComments(
+                  context,
+                  const Song(
+                    id: 'qq-comment-gate',
+                    platform: PlatformType.qq,
+                    name: '评论验收歌曲',
+                    artists: [],
+                  ),
+                  mobile: true,
+                ),
+                child: const Text('打开评论验收'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开评论验收'));
+    await tester.pumpAndSettle();
+    expect(find.text('QQ音乐 · 123 条'), findsOneWidget);
+    expect(find.text('热门验收评论'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('ik-song-comments-latest')));
+    await tester.pumpAndSettle();
+    expect(find.text('QQ音乐 · 123 条'), findsOneWidget);
+    expect(find.text('最新验收评论'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    testWidgets('${platform.name} 完整播放页准备音源时显示转圈且隐藏准备文案', (tester) async {
+      await _showPlayer(
+        tester,
+        platform: platform,
+        sourcePlayback: const SourcePlaybackView(automatic: true, busy: true),
+        settle: false,
+      );
+      final toggle = find.byKey(const ValueKey('ik-mobile-player-toggle'));
+      expect(toggle, findsOneWidget);
+      expect(
+        find.descendant(
+          of: toggle,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('正在准备播放…'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     for (final inset in [34.0, 0.0]) {
       for (final scene in [
         (name: '普通屏', size: const Size(393, 852), scale: 1.0, extra: 8.0),
@@ -358,6 +446,8 @@ void main() {
 Future<_Player> _showPlayer(
   WidgetTester tester, {
   required AppPlatform platform,
+  SourcePlaybackView? sourcePlayback,
+  bool settle = true,
   Size size = const Size(393, 852),
   double inset = 34,
   double textScale = 1,
@@ -392,9 +482,14 @@ Future<_Player> _showPlayer(
         if (spatial != null)
           ikSpatialRuntimeProvider.overrideWith((ref) => spatial),
         sourcePlaybackViewProvider.overrideWith(
-          (ref) => SourcePlaybackView(
-            details: List.generate(30, (index) => '播放尝试记录 $index').join('\n'),
-          ),
+          (ref) =>
+              sourcePlayback ??
+              SourcePlaybackView(
+                details: List.generate(
+                  30,
+                  (index) => '播放尝试记录 $index',
+                ).join('\n'),
+              ),
         ),
       ],
       child: IkMobileScope.configured(
@@ -426,7 +521,11 @@ Future<_Player> _showPlayer(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
   expect(tester.takeException(), isNull);
   return player;
 }
@@ -437,6 +536,34 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
+
+Dio _qqCommentsDio({required int? total}) => Dio()
+  ..interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) => handler.resolve(
+        Response<Object?>(
+          requestOptions: options,
+          statusCode: 200,
+          data: {
+            'code': 0,
+            'hot_comment': {
+              'commenttotal': 1,
+              'commentlist': [
+                {'commentid': 'hot-1', 'rootcommentcontent': '热门验收评论'},
+              ],
+            },
+            'comment': {
+              'commenttotal': total,
+              'commentlist': [
+                {'commentid': 'latest-1', 'rootcommentcontent': '最新验收评论'},
+              ],
+            },
+            'morecomment': 1,
+          },
+        ),
+      ),
+    ),
+  );
 
 class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
   _Player() : super(PlayerState(currentSong: _songs.first, playlist: _songs));

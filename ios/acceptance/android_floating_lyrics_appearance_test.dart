@@ -13,7 +13,9 @@ import 'package:mconnect/features/player/presentation/providers/player_provider.
 import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/features/floating_lyrics/data/floating_lyrics_models.dart';
 import 'package:mconnect/features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
+import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
 import 'package:mconnect/video_app/ik/ik_lyrics_action.dart';
+import 'package:mconnect/video_app/ik/ik_desktop_lyrics_style.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_android_floating_lyrics_appearance.dart';
 import 'package:mconnect/core/widgets/music_color_picker.dart';
 import 'package:path/path.dart' as p;
@@ -262,6 +264,91 @@ void main() {
     expect(notifier.state.showLockIcon, isFalse);
     expect(find.text('锁定后点浮层旁的三点菜单可解锁'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('底色预设可恢复透明并保留其他歌词样式', (tester) async {
+    final notifier = _AppearanceNotifier();
+    await notifier.updateAppearance(
+      textColor: const Color(0xff123456),
+      highlightColor: const Color(0xfff2cc75),
+      backgroundColor: const Color(0xff263238),
+      backgroundOpacity: 0.42,
+      fontSize: 28,
+      shadowOpacity: 0.34,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [floatingLyricsProvider.overrideWith((ref) => notifier)],
+        child: const MaterialApp(
+          home: Scaffold(body: IkAndroidFloatingLyricsAppearance()),
+        ),
+      ),
+    );
+
+    tester.widget<MusicColorPalette>(find.byType(MusicColorPalette)).onChanged!(
+      const Color(0xff172a32),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(ValueKey('${IkLyricsStyleStrings.background}-default-color')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(notifier.state.backgroundColor, Colors.transparent);
+    expect(notifier.state.backgroundOpacity, 0.42);
+    expect(notifier.state.textColor, const Color(0xff123456));
+    expect(notifier.state.highlightColor, const Color(0xfff2cc75));
+    expect(notifier.state.fontSize, 28);
+    expect(notifier.state.shadowOpacity, 0.34);
+    final preview = tester.widget<Container>(
+      find.byKey(const ValueKey('android-floating-lyrics-preview')),
+    );
+    expect((preview.decoration! as BoxDecoration).color, Colors.transparent);
+    tester.widget<MusicColorPalette>(find.byType(MusicColorPalette)).onChanged!(
+      const Color(0xff172a32),
+    );
+    await tester.pumpAndSettle();
+    expect(notifier.state.backgroundOpacity, 0.42);
+    final coloredPreview = tester.widget<Container>(
+      find.byKey(const ValueKey('android-floating-lyrics-preview')),
+    );
+    expect(
+      (coloredPreview.decoration! as BoxDecoration).color!.a,
+      closeTo(0.42, 0.01),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Windows presentation keeps default background transparent and other color opacity', () {
+    const settings = FloatingLyricsSettings(backgroundColor: Color(0xff263238));
+    final transparent = const IkDesktopLyricsStyle(
+      backgroundColor: Colors.transparent,
+      backgroundOpacity: 0.42,
+    ).presentation(settings);
+    final restoredColor = const IkDesktopLyricsStyle(
+      backgroundColor: Color(0xff263238),
+      backgroundOpacity: 0.42,
+    ).presentation(settings);
+
+    expect(Color((transparent['backgroundColor']! as num).toInt()).a, 0);
+    expect(
+      Color((restoredColor['backgroundColor']! as num).toInt()).a,
+      closeTo(0.42, 0.01),
+    );
+    expect(
+      const IkDesktopLyricsStyle(
+        backgroundColor: Colors.transparent,
+        backgroundOpacity: 0.42,
+      ).resolve(settings).effectiveBackgroundColor,
+      Colors.transparent,
+    );
+    expect(
+      const IkDesktopLyricsStyle(
+        backgroundColor: Color(0xff263238),
+        backgroundOpacity: 0.42,
+      ).resolve(settings).effectiveBackgroundColor.a,
+      closeTo(0.42, 0.01),
+    );
   });
 
   testWidgets('外观保存失败时显示重试提示且保留上次设置', (tester) async {

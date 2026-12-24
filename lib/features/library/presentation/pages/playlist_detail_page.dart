@@ -241,13 +241,13 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     );
   }
 
-  Future<void> _openSongMenu(Song song) async {
+  Future<void> _openSongMenu(BuildContext menuContext, Song song) async {
     // The menu owns "what each action does"; this page only supplies the
     // context and whether the row is a local file. No reload afterwards: none of
     // the actions can change *this* playlist, and refetching a platform playlist
     // on every menu dismissal would be a surprising network call.
     await showSongActionsMenu(
-      context,
+      menuContext,
       ref,
       song: song,
       isLocal: song.platform == PlatformType.local,
@@ -526,12 +526,15 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       ),
       body: _buildBody(songs, matches: matches),
     );
-    return PopScope(
-      canPop: !searching,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && searching) _toggleMobileSearch();
-      },
-      child: page,
+    return SongActionPlaylistScope(
+      name: widget.playlistName,
+      child: PopScope(
+        canPop: !searching,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && searching) _toggleMobileSearch();
+        },
+        child: page,
+      ),
     );
   }
 
@@ -1168,10 +1171,13 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                     ),
                   )
                 else
-                  IconButton(
-                    icon: const Icon(Icons.more_vert, size: 20),
-                    tooltip: '歌曲操作',
-                    onPressed: () => unawaited(_openSongMenu(song)),
+                  Builder(
+                    builder: (buttonContext) => IconButton(
+                      icon: const Icon(Icons.more_vert, size: 20),
+                      tooltip: '歌曲操作',
+                      onPressed: () =>
+                          unawaited(_openSongMenu(buttonContext, song)),
+                    ),
                   ),
               ],
             ),

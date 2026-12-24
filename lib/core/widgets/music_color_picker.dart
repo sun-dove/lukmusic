@@ -36,6 +36,8 @@ class MusicColorPalette extends StatelessWidget {
     this.compactTouchTargets = false,
     this.fallbackColor,
     this.presets = const [],
+    this.defaultColor,
+    this.onDefaultColor,
   });
 
   final String label;
@@ -45,6 +47,8 @@ class MusicColorPalette extends StatelessWidget {
   final bool compactTouchTargets;
   final Color? fallbackColor;
   final List<Color> presets;
+  final Color? defaultColor;
+  final VoidCallback? onDefaultColor;
 
   static const colors = [
     Color(0xffffffff),
@@ -72,6 +76,8 @@ class MusicColorPalette extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = value.withValues(alpha: 1);
+    final defaultSelected =
+        defaultColor != null && value.toARGB32() == defaultColor!.toARGB32();
     final scheme = Theme.of(context).colorScheme;
     final extent = touchTargets ? 48.0 : 28.0;
     final width = touchTargets && compactTouchTargets ? 36.0 : extent;
@@ -83,13 +89,56 @@ class MusicColorPalette extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (defaultColor != null)
+                  Semantics(
+                    label: '$label ${IkLyricsStyleStrings.reset}',
+                    selected: defaultSelected,
+                    button: true,
+                    child: Tooltip(
+                      message: '$label ${IkLyricsStyleStrings.reset}',
+                      child: InkWell(
+                        key: ValueKey('$label-default-color'),
+                        onTap: onChanged == null
+                            ? null
+                            : onDefaultColor ?? () => onChanged!(defaultColor!),
+                        borderRadius: BorderRadius.circular(8),
+                        child: SizedBox(
+                          width: width,
+                          height: extent,
+                          child: Center(
+                            child: Container(
+                              width: 22,
+                              height: 22,
+                              decoration: BoxDecoration(
+                                color: defaultColor!.withValues(alpha: .16),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: defaultSelected
+                                      ? scheme.primary
+                                      : scheme.outlineVariant,
+                                  width: defaultSelected ? 2.5 : 1,
+                                ),
+                              ),
+                              child: Icon(
+                                defaultSelected
+                                    ? Icons.check_rounded
+                                    : Icons.format_color_reset_outlined,
+                                size: 15,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 for (final color in {
                   selected,
                   ...(presets.isEmpty ? colors : presets),
                 })
                   Semantics(
                     label: '$label ${_hex(color)}',
-                    selected: selected == color,
+                    selected: !defaultSelected && selected == color,
                     button: true,
                     child: Tooltip(
                       message: _hex(color),
@@ -109,13 +158,15 @@ class MusicColorPalette extends StatelessWidget {
                                 color: color,
                                 borderRadius: BorderRadius.circular(6),
                                 border: Border.all(
-                                  color: selected == color
+                                  color: !defaultSelected && selected == color
                                       ? scheme.primary
                                       : scheme.outlineVariant,
-                                  width: selected == color ? 2.5 : 1,
+                                  width: !defaultSelected && selected == color
+                                      ? 2.5
+                                      : 1,
                                 ),
                               ),
-                              child: selected == color
+                              child: !defaultSelected && selected == color
                                   ? Icon(
                                       Icons.check_rounded,
                                       size: 15,
