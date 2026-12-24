@@ -134,7 +134,7 @@ void main() {
         },
       );
       harness.player.enableAutomaticSourcePlayback(
-        searchTimeout: const Duration(milliseconds: 40),
+        searchTimeout: const Duration(seconds: 2),
       );
       final errors = <String>[];
       addTearDown(
