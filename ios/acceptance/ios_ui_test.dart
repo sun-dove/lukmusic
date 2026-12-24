@@ -907,11 +907,13 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final lyricsPreferences = IkPlayerLyricsPreferences(box);
     addTearDown(lyricsPreferences.dispose);
-    await lyricsPreferences.save(
-      const IkPlayerLyricsStyle(
-        backgroundColor: Color(0xff172a32),
-        fontSize: 27,
-        currentLineColor: Color(0xfff2cc75),
+    await tester.runAsync(
+      () => lyricsPreferences.save(
+        const IkPlayerLyricsStyle(
+          backgroundColor: Color(0xff172a32),
+          fontSize: 27,
+          currentLineColor: Color(0xfff2cc75),
+        ),
       ),
     );
     await tester.pumpWidget(
