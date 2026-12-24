@@ -146,6 +146,7 @@ void main() {
       final request = harness.player.playSong(online);
       harness.catalog.pending.single.complete();
       await request.timeout(const Duration(seconds: 10));
+      await Future<void>.delayed(Duration.zero);
       expect(attempted, ['first', 'backup']);
       expect(firstCancelled, isTrue);
       expect(harness.audio.urls.single, endsWith('/backup'));
