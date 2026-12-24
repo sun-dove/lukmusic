@@ -1956,19 +1956,22 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     final busy = ref.watch(ikLyricsActionProvider),
         failed = ref.watch(ikFloatingFailureProvider);
     final issue = ref.watch(ikLyricsIssueProvider);
-    Widget colors(Color selected, Future<void> Function(Color) change) =>
-        SizedBox(
-          width: 320,
-          child: MusicColorPalette(
-            label: IkWorkspaceStrings.lyricsColor,
-            value: selected,
-            touchTargets: PlatformUtils.isAndroid || ikIosUiEnabled,
-            compactTouchTargets: _compactMobile,
-            onChanged: _busy.contains('lyric-style')
-                ? null
-                : (color) => _run('lyric-style', () => change(color)),
-          ),
-        );
+    Widget colors(
+      String label,
+      Color selected,
+      Future<void> Function(Color) change,
+    ) => SizedBox(
+      width: 320,
+      child: MusicColorPalette(
+        label: label,
+        value: selected,
+        touchTargets: PlatformUtils.isAndroid || ikIosUiEnabled,
+        compactTouchTargets: _compactMobile,
+        onChanged: _busy.contains('lyric-style')
+            ? null
+            : (color) => _run('lyric-style', () => change(color)),
+      ),
+    );
     final visibility = <Widget>[
       _row(
         IkStrings.floating,
@@ -2041,14 +2044,22 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       _row(
         IkWorkspaceStrings.lyricsColor,
         capability.supported
-            ? colors(state.textColor, notifier.setTextColor)
+            ? colors(
+                IkWorkspaceStrings.lyricsColor,
+                state.textColor,
+                notifier.setTextColor,
+              )
             : const SizedBox.shrink(),
         mobileFullWidth: true,
       ),
       _row(
         IkWorkspaceStrings.lyricsHighlight,
         capability.supported
-            ? colors(state.highlightColor, notifier.setHighlightColor)
+            ? colors(
+                IkWorkspaceStrings.lyricsHighlight,
+                state.highlightColor,
+                notifier.setHighlightColor,
+              )
             : const SizedBox.shrink(),
         mobileFullWidth: true,
       ),

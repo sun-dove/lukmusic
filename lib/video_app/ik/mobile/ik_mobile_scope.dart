@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/player/presentation/providers/player_provider.dart';
+import '../../../models/playlist.dart';
 import '../../../models/song.dart';
 import '../../../l10n/ik_strings.dart';
 import '../../../l10n/video_strings.dart';
@@ -33,6 +34,18 @@ class IkMobileScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<IkMobileScope>();
 
   static bool isEnabled(BuildContext context) => of(context) != null;
+
+  static List<Song> playlist(
+    BuildContext context,
+    List<Song> songs,
+    String? name,
+  ) {
+    final title = name?.trim();
+    if (title == null || title.isEmpty) {
+      return songs;
+    }
+    return PlaylistQueue(songs, title);
+  }
 
   @override
   bool updateShouldNotify(IkMobileScope oldWidget) =>

@@ -14,6 +14,7 @@ import '../../../../l10n/workspace_draft_strings.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/platform_registry.dart';
 import '../../../../video_app/ik/ik_workspace_navigation.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 import '../../../../video_app/ios/ios_share_inbox.dart';
 import '../../../../video_app/ios/ios_ui_capabilities.dart';
 import '../../../player/presentation/providers/player_provider.dart';
@@ -246,7 +247,11 @@ class _ImportPlaylistPageState extends ConsumerState<ImportPlaylistPage> {
 
   void _playAll() {
     if (_parsedSongs == null || _parsedSongs!.isEmpty) return;
-    ref.read(playerProvider.notifier).playPlaylist(_parsedSongs!);
+    ref
+        .read(playerProvider.notifier)
+        .playPlaylist(
+          IkMobileScope.playlist(context, _parsedSongs!, _playlistName),
+        );
   }
 
   Future<void> _saveToMyPlaylist() async {
@@ -668,7 +673,14 @@ class _ImportPlaylistPageState extends ConsumerState<ImportPlaylistPage> {
                         onTap: () {
                           ref
                               .read(playerProvider.notifier)
-                              .playPlaylist(_parsedSongs!, startIndex: index);
+                              .playPlaylist(
+                                IkMobileScope.playlist(
+                                  context,
+                                  _parsedSongs!,
+                                  _playlistName,
+                                ),
+                                startIndex: index,
+                              );
                         },
                       );
                     },

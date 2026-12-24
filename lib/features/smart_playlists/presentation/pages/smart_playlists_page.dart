@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/widgets/app_scrollbar.dart';
 import '../../../../l10n/ik_library_revision_strings.dart';
 import '../../../../models/song.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 import '../../../player/presentation/providers/player_provider.dart';
 import '../../domain/smart_playlist_rule.dart';
 import '../providers/smart_playlist_preview_provider.dart';
@@ -192,7 +193,11 @@ class _SmartPlaylistsBody extends ConsumerWidget {
               case 'play':
                 if (songs.isNotEmpty) {
                   unawaited(
-                    ref.read(playerProvider.notifier).playPlaylist(songs),
+                    ref
+                        .read(playerProvider.notifier)
+                        .playPlaylist(
+                          IkMobileScope.playlist(context, songs, rule.name),
+                        ),
                   );
                 }
                 break;
@@ -202,7 +207,15 @@ class _SmartPlaylistsBody extends ConsumerWidget {
               case 'playSaved':
                 if (saved != null && saved.songs.isNotEmpty) {
                   unawaited(
-                    ref.read(playerProvider.notifier).playPlaylist(saved.songs),
+                    ref
+                        .read(playerProvider.notifier)
+                        .playPlaylist(
+                          IkMobileScope.playlist(
+                            context,
+                            saved.songs,
+                            rule.name,
+                          ),
+                        ),
                   );
                 }
                 break;

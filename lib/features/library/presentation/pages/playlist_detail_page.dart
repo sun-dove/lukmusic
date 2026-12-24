@@ -235,8 +235,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
 
   void _playSongs(List<Song> songs, int index) {
     if (songs.isEmpty) return;
+    final queue = IkMobileScope.playlist(context, songs, widget.playlistName);
     unawaited(
-      ref.read(playerProvider.notifier).playPlaylist(songs, startIndex: index),
+      ref.read(playerProvider.notifier).playPlaylist(queue, startIndex: index),
     );
   }
 

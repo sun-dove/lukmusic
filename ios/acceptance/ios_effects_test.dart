@@ -11,6 +11,7 @@ import 'package:mconnect/features/audio_effects/presentation/providers/sleep_tim
 import 'package:mconnect/features/floating_lyrics/data/floating_lyrics_models.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/l10n/ik_impulse_strings.dart';
+import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
 import 'package:mconnect/l10n/ik_runtime_strings.dart';
 import 'package:mconnect/l10n/ik_strings.dart';
 import 'package:mconnect/l10n/ik_workspace_strings.dart';
@@ -771,6 +772,27 @@ void main() {
           ),
         );
         expect(palette, findsNWidgets(3));
+        final buttons = find.descendant(
+          of: find.byKey(const ValueKey('ik-lyrics-colors')),
+          matching: find.byTooltip(IkLyricsStyleStrings.customColor),
+        );
+        expect(buttons, findsNWidgets(3));
+        final labels = [
+          IkWorkspaceStrings.lyricsColor,
+          IkWorkspaceStrings.lyricsHighlight,
+          IkLyricsStyleStrings.background,
+        ];
+        final first = tester.getRect(palette.first);
+        for (var i = 0; i < labels.length; i++) {
+          final strip = tester.getRect(palette.at(i));
+          expect(tester.getRect(find.text(labels[i])).left, first.left);
+          expect(strip.left, first.left);
+          expect(strip.right, first.right);
+          expect(
+            tester.getCenter(buttons.at(i)).dx,
+            tester.getCenter(buttons.first).dx,
+          );
+        }
         await tester.ensureVisible(palette.first);
         await tester.pumpAndSettle();
         final black = find.descendant(

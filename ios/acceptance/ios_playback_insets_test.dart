@@ -132,6 +132,16 @@ void main() {
         );
         final queueSheet = find.byKey(const ValueKey('ik-mobile-queue-sheet'));
         expect(find.text(VideoStrings.queueCount(30)), findsNothing);
+        final count = find.descendant(
+          of: queueSheet,
+          matching: find.text('30 首'),
+        );
+        expect(count, findsOneWidget);
+        final heading = tester.getRect(find.text('接下来播放'));
+        expect(
+          tester.getCenter(count).dy,
+          inInclusiveRange(heading.top, heading.bottom),
+        );
         final queueScroll = find.byKey(
           const ValueKey('ik-mobile-queue-scroll'),
         );
@@ -262,6 +272,17 @@ void main() {
       await _tap(tester, colors);
       expect(find.text(IkLyricsStyleStrings.currentLine), findsOneWidget);
       expect(find.text(IkLyricsStyleStrings.otherLines), findsOneWidget);
+      final customButtons = find.descendant(
+        of: find.byKey(const ValueKey('ik-lyrics-style-colors')),
+        matching: find.byTooltip(IkLyricsStyleStrings.customColor),
+      );
+      expect(customButtons, findsNWidgets(3));
+      for (final index in [1, 2]) {
+        expect(
+          tester.getCenter(customButtons.at(index)).dx,
+          tester.getCenter(customButtons.first).dx,
+        );
+      }
       await _tap(tester, colors);
       expect(find.text(IkLyricsStyleStrings.currentLine), findsNothing);
       expect(tester.takeException(), isNull);

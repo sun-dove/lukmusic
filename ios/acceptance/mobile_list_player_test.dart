@@ -78,14 +78,15 @@ void main() {
           scale: scene.scale,
           inset: scene.inset,
         );
-        fixture.router.go('/playlist/local/gate?name=验收歌单');
+        final name = scene.scale > 1 ? '夜晚回家路上的轻音乐与舒缓钢琴曲精选' : '验收歌单';
+        fixture.router.go('/playlist/local/gate?name=$name');
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('ik-mobile-mini-player')),
           findsOneWidget,
         );
         final lastSong = find.text('歌曲 29');
-        expect(find.text('验收歌单'), findsOneWidget);
+        expect(find.text(name), findsOneWidget);
         await tester.scrollUntilVisible(
           lastSong,
           300,
@@ -102,6 +103,35 @@ void main() {
                 .top,
           ),
         );
+        await tester.tap(lastSong);
+        await tester.pump(const Duration(milliseconds: 70));
+        await tester.tap(lastSong);
+        await tester.pumpAndSettle();
+        expect(fixture.player.selections, [29]);
+        await tester.tap(find.byKey(const ValueKey('ik-mobile-mini-queue')));
+        await tester.pumpAndSettle();
+        final sheet = find.byKey(const ValueKey('ik-mobile-queue-sheet'));
+        Finder inQueue(String text) =>
+            find.descendant(of: sheet, matching: find.text(text));
+        expect(inQueue(name), findsOneWidget);
+        expect(inQueue('30 首'), findsOneWidget);
+        final heading = tester.getRect(inQueue('接下来播放'));
+        for (final text in [name, '30 首']) {
+          expect(
+            tester.getCenter(inQueue(text)).dy,
+            inInclusiveRange(heading.top, heading.bottom),
+          );
+        }
+        await fixture.player.playPlaylist(_songs);
+        await tester.pumpAndSettle();
+        expect(inQueue(name), findsNothing);
+        await fixture.player.playPlaylist(_songs.sublist(0, 2));
+        await tester.pumpAndSettle();
+        expect(inQueue('2 首'), findsOneWidget);
+        expect(inQueue('30 首'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('ik-mobile-queue-close')));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       });
@@ -369,6 +399,11 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
   @override
   Future<void> playPlaylist(List<Song> songs, {int startIndex = 0}) async {
     selections.add(startIndex);
+    state = state.copyWith(
+      playlist: songs,
+      currentIndex: startIndex,
+      currentSong: songs[startIndex],
+    );
   }
 
   @override

@@ -11,6 +11,7 @@ import '../../features/player/presentation/providers/player_provider.dart';
 import '../../l10n/ik_strings.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import '../../models/platform_type.dart';
+import '../../models/playlist.dart';
 import '../ui/video_shell.dart';
 import 'ik_song_table.dart';
 
@@ -95,6 +96,9 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
       context,
     );
     final colors = Theme.of(context).colorScheme;
+    final playlistName = player.playlist is PlaylistQueue
+        ? (player.playlist as PlaylistQueue).name
+        : null;
     return Column(
       children: [
         Padding(
@@ -102,15 +106,43 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  IkStrings.nextUp,
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        IkStrings.nextUp,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      IkWorkspaceStrings.tracks(player.playlist.length),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    if (playlistName != null) ...[
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          playlistName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.end,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ),
-              Text(
-                IkWorkspaceStrings.tracks(player.playlist.length),
-                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               ),
               const SizedBox(width: 10),
               IconButton(

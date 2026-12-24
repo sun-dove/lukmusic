@@ -18,6 +18,7 @@ import '../../../audio_effects/presentation/providers/audio_effects_provider.dar
 import '../../../floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import '../../../../models/audio_quality.dart';
 import '../../../../models/platform_type.dart';
+import '../../../../models/playlist.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/platform_registry.dart';
 import '../../../../platform/base/music_platform.dart';
@@ -1814,7 +1815,11 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       others.shuffle(_random);
       final newPlaylist = <Song>[?current, ...others];
       _setState(
-        state.copyWith(isShuffle: true, playlist: newPlaylist, currentIndex: 0),
+        state.copyWith(
+          isShuffle: true,
+          playlist: PlaylistQueue.preserveSource(state.playlist, newPlaylist),
+          currentIndex: 0,
+        ),
       );
     } else {
       _setState(state.copyWith(isShuffle: newShuffle));
@@ -2047,7 +2052,14 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       if (existingIndex < currentIndex) newIndex = currentIndex - 1;
     }
     playlist.insert(newIndex + 1, song);
-    _setState(state.copyWith(playlist: playlist, currentIndex: newIndex));
+    _setState(
+      state.copyWith(
+        playlist: existingIndex < 0
+            ? playlist
+            : PlaylistQueue.preserveSource(state.playlist, playlist),
+        currentIndex: newIndex,
+      ),
+    );
     _schedulePlaybackMemorySave();
   }
 
@@ -2072,10 +2084,10 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     ];
     if (removedIndexes.isEmpty) return;
 
-    final remaining = <Song>[
+    final remaining = PlaylistQueue.preserveSource(playlist, <Song>[
       for (var i = 0; i < playlist.length; i++)
         if (!removedIndexes.contains(i)) playlist[i],
-    ];
+    ]);
     if (remaining.isEmpty) {
       await clearQueue();
       return;
@@ -2163,7 +2175,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
           );
     _setState(
       state.copyWith(
-        playlist: reordered,
+        playlist: PlaylistQueue.preserveSource(playlist, reordered),
         currentIndex: newIndex < 0 ? state.currentIndex : newIndex,
       ),
     );

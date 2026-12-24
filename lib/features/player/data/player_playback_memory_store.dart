@@ -4,6 +4,7 @@ import '../../../models/album.dart';
 import '../../../models/artist.dart';
 import '../../../models/audio_quality.dart';
 import '../../../models/platform_type.dart';
+import '../../../models/playlist.dart';
 import '../../../models/song.dart';
 
 class PlayerPlaybackMemory {
@@ -57,6 +58,7 @@ class PlayerPlaybackMemory {
     return {
       'currentSong': _songToJson(currentSong),
       'playlist': playlist.map(_songToJson).toList(),
+      if (playlist case PlaylistQueue(:final name)) 'playlistName': name,
       'currentIndex': currentIndex,
       'positionMs': position.inMilliseconds,
       'durationMs': duration.inMilliseconds,
@@ -80,7 +82,12 @@ class PlayerPlaybackMemory {
     final playlist = rawPlaylist is List
         ? rawPlaylist.map(_songFromJson).whereType<Song>().toList()
         : <Song>[];
-    final effectivePlaylist = playlist.isEmpty ? [song] : playlist;
+    final name = value['playlistName'];
+    final effectivePlaylist = playlist.isEmpty
+        ? [song]
+        : name is String && name.trim().isNotEmpty
+        ? PlaylistQueue(playlist, name.trim())
+        : playlist;
     final index = _intValue(value['currentIndex']) ?? 0;
     final abLoopStart = _durationOrNull(value['abLoopStartMs']);
     final abLoopEnd = _durationOrNull(value['abLoopEndMs']);

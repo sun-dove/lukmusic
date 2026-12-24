@@ -454,9 +454,13 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
         merged[videoSongKey(song)] = song;
       }
     }
-    final songs = merged.values
-        .where((song) => _source == 'all' || _source == song.platform.name)
-        .toList();
+    final songs = IkMobileScope.playlist(
+      context,
+      merged.values
+          .where((song) => _source == 'all' || _source == song.platform.name)
+          .toList(),
+      IkWorkspaceStrings.likes,
+    );
     final matches = filterTracks
         ? ikMatchingTrackIndices(songs, _trackQuery)
         : null;

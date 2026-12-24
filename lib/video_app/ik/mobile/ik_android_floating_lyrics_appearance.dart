@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/music_color_picker.dart';
 import '../../../features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import '../../../l10n/ik_lyrics_style_strings.dart';
+import '../ik_controls.dart';
 
 /// Android 桌面歌词外观与锁图标设置，颜色及透明度变化立即同步至浮层。
 class IkAndroidFloatingLyricsAppearance extends ConsumerStatefulWidget {
@@ -47,20 +48,13 @@ class _IkAndroidFloatingLyricsAppearanceState
     final settings = ref.watch(floatingLyricsProvider);
     final notifier = ref.read(floatingLyricsProvider.notifier);
     final opacity = settings.backgroundOpacity ?? settings.backgroundColor.a;
-    final background = Material(
-      type: MaterialType.transparency,
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(IkLyricsStyleStrings.background),
-        subtitle: MusicColorPalette(
-          label: IkLyricsStyleStrings.background,
-          value: settings.backgroundColor,
-          touchTargets: true,
-          compactTouchTargets: true,
-          onChanged: (color) =>
-              _change(() => notifier.updateAppearance(backgroundColor: color)),
-        ),
-      ),
+    final background = MusicColorPalette(
+      label: IkLyricsStyleStrings.background,
+      value: settings.backgroundColor,
+      touchTargets: true,
+      compactTouchTargets: true,
+      onChanged: (color) =>
+          _change(() => notifier.updateAppearance(backgroundColor: color)),
     );
     final shadow = settings.shadowOpacity == 0
         ? const <Shadow>[]
@@ -117,10 +111,21 @@ class _IkAndroidFloatingLyricsAppearanceState
           if (widget.colorControls case final controls?)
             LyricsColorSection(
               key: const ValueKey('ik-lyrics-colors'),
-              children: [...controls, background],
+              children: [
+                ...controls,
+                IkSettingRow.mobile(
+                  title: IkLyricsStyleStrings.background,
+                  control: background,
+                  fullWidthControl: true,
+                ),
+              ],
             )
           else
-            background,
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(IkLyricsStyleStrings.background),
+              subtitle: background,
+            ),
           _slider(
             title: IkLyricsStyleStrings.opacity,
             value: opacity,

@@ -26,6 +26,7 @@ import '../../../l10n/ik_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
 import '../../../l10n/video_strings.dart';
 import '../../../models/platform_type.dart';
+import '../../../models/playlist.dart';
 import '../../../models/song.dart';
 import '../../../lyrics/models/lyrics_line.dart';
 import '../../../lyrics/lyrics_progress.dart';
@@ -406,7 +407,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       context,
       sheetKey: 'ik-mobile-lyrics-style-sheet',
       closeKey: 'ik-mobile-lyrics-style-close',
-      title: IkLyricsStyleStrings.style,
+      title: const Text(IkLyricsStyleStrings.style),
       child: StatefulBuilder(
         builder: (context, update) {
           Future<void> write(
@@ -576,7 +577,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       context,
       sheetKey: 'ik-mobile-effects-sheet',
       closeKey: 'ik-mobile-effects-close',
-      title: IkImpulseStrings.quickEffects,
+      title: const Text(IkImpulseStrings.quickEffects),
       fitContent: true,
       child: Builder(
         builder: (context) => ikMobileQuickEffects(
@@ -595,7 +596,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       context,
       sheetKey: 'ik-mobile-player-more-sheet',
       closeKey: 'ik-mobile-player-more-close',
-      title: IkStrings.more,
+      title: const Text(IkStrings.more),
       fitContent: refined,
       child: Consumer(
         builder: (context, ref, _) {
@@ -2128,7 +2129,7 @@ Future<T?> _showSheet<T>(
   BuildContext context, {
   required String sheetKey,
   required String closeKey,
-  required String title,
+  required Widget title,
   required Widget child,
   bool fitContent = false,
 }) => showModalBottomSheet<T>(
@@ -2154,9 +2155,9 @@ Future<T?> _showSheet<T>(
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    title,
+                  child: DefaultTextStyle.merge(
                     style: Theme.of(context).textTheme.titleLarge,
+                    child: title,
                   ),
                 ),
                 _icon(
@@ -2179,6 +2180,61 @@ Future<T?> _showSheet<T>(
   ),
 );
 
+class _MobileQueueTitle extends ConsumerWidget {
+  const _MobileQueueTitle();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (count, name) = ref.watch(
+      playerProvider.select((player) {
+        final songs = player.playlist;
+        return (songs.length, songs is PlaylistQueue ? songs.name : null);
+      }),
+    );
+    final theme = Theme.of(context);
+    final secondary = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: constraints.maxWidth * (name == null ? 1 : .66),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                children: [
+                  const Text(IkStrings.nextUp),
+                  const SizedBox(width: 8),
+                  Text(IkWorkspaceStrings.tracks(count), style: secondary),
+                ],
+              ),
+            ),
+          ),
+          if (name != null)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Tooltip(
+                  message: name,
+                  child: Text(
+                    name,
+                    textAlign: TextAlign.end,
+                    style: secondary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 Future<void> showIkMobileQueue(
   BuildContext context, {
   ValueChanged<Song>? onSongMore,
@@ -2186,7 +2242,7 @@ Future<void> showIkMobileQueue(
   context,
   sheetKey: 'ik-mobile-queue-sheet',
   closeKey: 'ik-mobile-queue-close',
-  title: IkStrings.nextUp,
+  title: const _MobileQueueTitle(),
   child: Consumer(
     builder: (context, ref, _) {
       final player = ref.watch(playerProvider);
@@ -2270,7 +2326,7 @@ Future<void> showIkMobilePlaybackDetails(BuildContext context) {
     context,
     sheetKey: 'ik-mobile-playback-details',
     closeKey: 'ik-mobile-playback-details-close',
-    title: IkPlaybackNoticeStrings.detailsTitle,
+    title: const Text(IkPlaybackNoticeStrings.detailsTitle),
     child: _MobilePlaybackDetails(song: song),
   );
 }

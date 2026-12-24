@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/widgets/app_scrollbar.dart';
 import '../../../../core/widgets/async_state_view.dart';
 import '../../../../l10n/l10n.dart';
+import '../../../../l10n/ik_workspace_strings.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 import '../../../../models/song.dart';
 import '../../../../models/platform_type.dart';
 import '../../../download/domain/entities/download_task.dart';
@@ -96,7 +98,14 @@ class LikesPage extends ConsumerWidget {
             onTap: () {
               ref
                   .read(playerProvider.notifier)
-                  .playPlaylist(songs, startIndex: index);
+                  .playPlaylist(
+                    IkMobileScope.playlist(
+                      context,
+                      songs,
+                      IkWorkspaceStrings.likes,
+                    ),
+                    startIndex: index,
+                  );
             },
             onLike: () async {
               await notifier.toggleLike(song);

@@ -16,6 +16,7 @@ import '../../features/player/data/playback_notification_service.dart';
 import '../../features/player/data/spatial_audio_capability.dart';
 import '../../models/audio_quality.dart';
 import '../../models/platform_type.dart';
+import '../../models/playlist.dart';
 import '../../models/song.dart';
 import '../../l10n/ik_source_recovery_strings.dart';
 import '../../l10n/ik_media_completion_strings.dart';
@@ -1352,7 +1353,8 @@ class MultiSourceVideoPlayerNotifier extends VideoPlayerNotifier {
     }
     await super.pause();
     if (generation != _generation || !mounted) return;
-    final queue = [...state.playlist];
+    final previous = state.playlist;
+    final queue = [...previous];
     var index = queue.indexWhere((s) => s == song);
     if (index < 0) {
       index = queue.length;
@@ -1360,7 +1362,9 @@ class MultiSourceVideoPlayerNotifier extends VideoPlayerNotifier {
     }
     state = state.copyWith(
       currentSong: song,
-      playlist: queue,
+      playlist: queue.length == previous.length
+          ? PlaylistQueue.preserveSource(previous, queue)
+          : queue,
       currentIndex: index,
       position: position,
       duration: song.duration,

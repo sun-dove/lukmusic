@@ -14,6 +14,7 @@ import 'package:mconnect/features/player/presentation/providers/lyrics_provider.
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/playlist.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_timed_lyric_text.dart';
@@ -144,6 +145,64 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
     await clock.close();
+  });
+
+  testWidgets('歌单队列保存后重启可恢复来源，混入新歌或普通列表替换后清除来源', (tester) async {
+    final store = _QueueStore();
+    final audio = _DelayedStartAudio();
+    PlayerNotifier createPlayer(_DelayedStartAudio controller) =>
+        PlayerNotifier(
+          audioController: controller,
+          playbackMemoryStore: store,
+          playbackMemorySaveInterval: Duration.zero,
+          notificationController: const NoopPlaybackNotificationController(),
+          keepAliveController: const NoopPlaybackKeepAliveController(),
+          playbackHealthCheckInterval: Duration.zero,
+          stuckWatchdogInterval: Duration.zero,
+        );
+    final player = createPlayer(audio);
+    await tester.pump();
+    const songs = [_song, _nextSong];
+    await player.playPlaylist(const PlaylistQueue(songs, '晨间'));
+    await player.flushPlaybackMemory();
+    expect(store.data?['playlistName'], '晨间');
+    await player.playPlaylist(const PlaylistQueue(songs, '傍晚'), startIndex: 1);
+    player.moveInQueue(1, 0);
+    player.toggleShuffle();
+    await player.flushPlaybackMemory();
+    final saved = Map.of(store.data!);
+    expect(saved['playlistName'], '傍晚');
+    for (final value in [null, 123, '  ']) {
+      final old = Map.of(saved)..remove('playlistName');
+      if (value != null) old['playlistName'] = value;
+      final memory = PlayerPlaybackMemory.fromJson(old)!;
+      expect(memory.playlist, hasLength(2));
+      expect(memory.toJson(), isNot(contains('playlistName')));
+    }
+    player.dispose();
+    await tester.pump();
+    // PlayerNotifier.dispose() owns and closes its audio controller. Reusing
+    // the first fake here makes the second instance publish into closed
+    // streams and hang while recreating the player.
+    final restoredAudio = _DelayedStartAudio();
+    final restored = createPlayer(restoredAudio);
+    await tester.pump();
+    await restored.flushPlaybackMemory();
+    expect(store.data?['playlistName'], '傍晚');
+    await restored.removeFromQueue(_song.dedupeKey);
+    await restored.flushPlaybackMemory();
+    expect(store.data?['playlistName'], '傍晚');
+    restored.playNext(_song);
+    await restored.flushPlaybackMemory();
+    expect(store.data, isNot(contains('playlistName')));
+    await restored.playPlaylist(const PlaylistQueue(songs, '晨间'));
+    await restored.playPlaylist(songs);
+    await restored.flushPlaybackMemory();
+    expect(store.data, isNot(contains('playlistName')));
+    restored.dispose();
+    await tester.pump();
+    await restoredAudio.dispose();
+    await audio.dispose();
   });
 
   testWidgets('Android最近播放及快速连续切歌的瞬态false不会让迷你播放器闪成播放键', (tester) async {
@@ -318,6 +377,24 @@ class _Clock implements IkPlaybackClockSource {
   Stream<IkPlaybackClockSnapshot> get snapshots => _events.stream;
 
   Future<void> close() => _events.close();
+}
+
+class _QueueStore implements PlayerPlaybackMemoryStore {
+  Map<String, dynamic>? data;
+
+  @override
+  Future<PlayerPlaybackMemory?> load() async =>
+      PlayerPlaybackMemory.fromJson(data);
+
+  @override
+  Future<void> save(PlayerPlaybackMemory memory) async {
+    data = memory.toJson();
+  }
+
+  @override
+  Future<void> clear() async {
+    data = null;
+  }
 }
 
 class _DelayedStartAudio implements PlayerAudioController {
