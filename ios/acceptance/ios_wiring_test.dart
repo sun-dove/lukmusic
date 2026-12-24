@@ -135,6 +135,7 @@ void main() {
       );
       harness.player.enableAutomaticSourcePlayback(
         searchTimeout: const Duration(seconds: 2),
+        hedgeDelay: const Duration(seconds: 3),
       );
       final errors = <String>[];
       addTearDown(
@@ -144,7 +145,7 @@ void main() {
       );
       final request = harness.player.playSong(online);
       harness.catalog.pending.single.complete();
-      await request.timeout(const Duration(seconds: 3));
+      await request.timeout(const Duration(seconds: 10));
       expect(attempted, ['first', 'backup']);
       expect(firstCancelled, isTrue);
       expect(harness.audio.urls.single, endsWith('/backup'));
