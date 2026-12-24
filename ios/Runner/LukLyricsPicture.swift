@@ -235,6 +235,12 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     !closeRequested && (restoring || (hidden && (state == .foregroundInactive || state == .foregroundActive)))
   }
 
+  static func shouldRestorePictureInPictureUserInterface(hidden: Bool, state: UIScene.ActivationState?,
+                                                          restoring: Bool, closeRequested: Bool) -> Bool {
+    !(hidden && shouldRestoreInline(hidden: hidden, state: state, restoring: restoring,
+                                    closeRequested: closeRequested))
+  }
+
   private var shouldResumeInline: Bool {
     Self.shouldRestoreInline(hidden: hiddenInline, state: canvas.window?.windowScene?.activationState,
                              restoring: restoringInline, closeRequested: closeRequested)
@@ -632,9 +638,12 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
     guard controller === picture else { completion(false); return }
     if inlineDesktop {
+      let restoreUserInterface = Self.shouldRestorePictureInPictureUserInterface(
+        hidden: hiddenInline, state: canvas.window?.windowScene?.activationState,
+        restoring: restoringInline, closeRequested: closeRequested)
       restoringInline = !closeRequested
       watchStop(picture)
-      completion(true)
+      completion(restoreUserInterface)
       return
     }
     preview?.dismiss(animated: false)

@@ -244,6 +244,21 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   @MainActor
+  func testHiddenDesktopForegroundReturnSkipsPictureInPictureRestoreAnimation() {
+    typealias Picture = LukLyricsPicture
+    XCTAssertFalse(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
+      state: .foregroundActive, restoring: true, closeRequested: false))
+    XCTAssertFalse(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
+      state: .foregroundInactive, restoring: false, closeRequested: false))
+    XCTAssertTrue(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
+      state: .background, restoring: false, closeRequested: false))
+    XCTAssertTrue(Picture.shouldRestorePictureInPictureUserInterface(hidden: false,
+      state: .foregroundActive, restoring: true, closeRequested: false))
+    XCTAssertTrue(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
+      state: .foregroundActive, restoring: true, closeRequested: true))
+  }
+
+  @MainActor
   func testDesktopCloseHandlesMissingCallbackAndRestoration() {
     typealias Picture = LukLyricsPicture
     XCTAssertEqual(Picture.closeAction(restore: true, active: true, retried: false), .retry)
