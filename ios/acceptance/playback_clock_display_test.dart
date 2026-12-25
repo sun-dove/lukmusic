@@ -477,18 +477,8 @@ void main() {
             ];
             if (error == null) {
               expect(
-                [
-                  currentControls,
-                  currentBar,
-                  currentSeek,
-                  currentTransport,
-                ],
-                [
-                  normalControls,
-                  normalBar,
-                  normalSeek,
-                  normalTransport,
-                ],
+                [currentControls, currentBar, currentSeek, currentTransport],
+                [normalControls, normalBar, normalSeek, normalTransport],
                 reason:
                     'centered controls or playback bar changed after preparing=$preparing',
               );
