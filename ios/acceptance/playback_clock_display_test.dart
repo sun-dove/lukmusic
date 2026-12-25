@@ -428,6 +428,8 @@ void main() {
           final normalSeek = tester.getRect(
             find.byKey(const ValueKey('ik-bar-seek')),
           );
+          final progressRow = find.byKey(const ValueKey('ik-bar-progress-row'));
+          final normalProgressRow = tester.getRect(progressRow);
           final volumeToggle = find.byKey(
             const ValueKey('ik-bar-volume-toggle'),
           );
@@ -456,6 +458,7 @@ void main() {
               const ValueKey('ik-bar-like'),
               const ValueKey('ik-bar-comments'),
               const ValueKey('ik-bar-current-lyrics'),
+              const ValueKey('ik-playback-compact-status'),
             ]) {
               final finder = find.byKey(key);
               if (finder.evaluate().isNotEmpty) {
@@ -466,17 +469,25 @@ void main() {
               (left, right) => left.right >= right.right ? left : right,
             );
           }
+
           final normalLeftContent = rightmostLeftContent();
           final normalVolume = tester.getRect(volumeToggle);
-          final fluidLayout = find.byKey(
-            const ValueKey('ik-bar-fluid-layout'),
-          );
+          final fluidLayout = find.byKey(const ValueKey('ik-bar-fluid-layout'));
           if (!responsive) {
             expect(normalControls.center.dx, closeTo(size.width / 2, .01));
           }
-          if (responsive && fluidLayout.evaluate().isNotEmpty) {
-            expect(normalSeek.left - normalLeftContent.right, lessThan(65));
-            expect(normalVolume.left - normalSeek.right, lessThan(65));
+          if (responsive && textScale == 1) {
+            expect(fluidLayout, findsOneWidget);
+            expect(
+              normalProgressRow.left - normalLeftContent.right,
+              lessThan(32),
+              reason: '左侧内容与整行进度之间不应保留大块空白',
+            );
+            expect(
+              normalVolume.left - normalProgressRow.right,
+              lessThan(32),
+              reason: '整行进度与音量工具之间不应保留大块空白',
+            );
           }
           expect(tester.takeException(), isNull);
 
@@ -499,10 +510,25 @@ void main() {
             final currentSeek = tester.getRect(
               find.byKey(const ValueKey('ik-bar-seek')),
             );
+            final currentProgressRow = tester.getRect(progressRow);
             final currentTransport = [
               for (var index = 0; index < 5; index++)
                 tester.getRect(transportButtons.at(index)),
             ];
+            if (responsive && fluidLayout.evaluate().isNotEmpty) {
+              final currentLeftContent = rightmostLeftContent();
+              final currentVolume = tester.getRect(volumeToggle);
+              expect(
+                currentProgressRow.left - currentLeftContent.right,
+                lessThan(32),
+                reason: '准备或失败状态下左侧内容到进度行不应出现空带',
+              );
+              expect(
+                currentVolume.left - currentProgressRow.right,
+                lessThan(32),
+                reason: '准备或失败状态下进度行到音量工具不应出现空带',
+              );
+            }
             if (error == null) {
               expect(
                 [currentControls, currentBar, currentSeek, currentTransport],
@@ -511,23 +537,19 @@ void main() {
                     'centered controls or playback bar changed after preparing=$preparing',
               );
             } else {
-              expect(currentSeek.left, normalSeek.left);
-              expect(currentSeek.right, normalSeek.right);
-              expect(currentSeek.size, normalSeek.size);
+              if (!responsive || fluidLayout.evaluate().isEmpty) {
+                expect(currentSeek.left, normalSeek.left);
+                expect(currentSeek.right, normalSeek.right);
+                expect(currentSeek.size, normalSeek.size);
+                expect(currentControls.left, normalControls.left);
+                expect(currentControls.right, normalControls.right);
+              }
               for (var index = 0; index < 5; index++) {
-                expect(
-                  currentTransport[index].left,
-                  normalTransport[index].left,
-                );
                 expect(
                   currentTransport[index].size,
                   normalTransport[index].size,
                 );
               }
-              expect(currentControls.center.dx, normalControls.center.dx);
-              expect(currentControls.left, normalControls.left);
-              expect(currentControls.right, normalControls.right);
-              expect(currentControls.width, normalControls.width);
               expect(currentControls.height, normalControls.height);
               expect(currentBar.left, normalBar.left);
               expect(currentBar.right, normalBar.right);
@@ -615,6 +637,7 @@ void main() {
               final resizedSeek = tester.getRect(
                 find.byKey(const ValueKey('ik-bar-seek')),
               );
+              final resizedProgressRow = tester.getRect(progressRow);
               final resizedVolumeToggle = tester.getRect(volumeToggle);
               final resizedLeftContent = rightmostLeftContent();
               final resizedFluidLayout = find.byKey(
@@ -637,16 +660,17 @@ void main() {
                 resizedSeek.right,
                 lessThanOrEqualTo(resizedControls.right),
               );
-              if (resizedFluidLayout.evaluate().isNotEmpty) {
+              if (textScale == 1) {
+                expect(resizedFluidLayout, findsOneWidget);
                 expect(
-                  resizedSeek.left - resizedLeftContent.right,
-                  lessThan(65),
-                  reason: '左侧内容与进度条之间不应保留大块空白',
+                  resizedProgressRow.left - resizedLeftContent.right,
+                  lessThan(32),
+                  reason: '左侧内容与整行进度之间不应保留大块空白',
                 );
                 expect(
-                  resizedVolumeToggle.left - resizedSeek.right,
-                  lessThan(65),
-                  reason: '右侧工具组与进度条之间不应保留大块空白',
+                  resizedVolumeToggle.left - resizedProgressRow.right,
+                  lessThan(32),
+                  reason: '整行进度与右侧工具组之间不应保留大块空白',
                 );
               }
               for (var index = 0; index < 5; index++) {

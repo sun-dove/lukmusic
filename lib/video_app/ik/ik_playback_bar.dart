@@ -529,6 +529,7 @@ class IkPlaybackBar extends ConsumerWidget {
           ? null
           : notifier.seek,
       builder: (position, seekSlider) => Row(
+        key: const ValueKey('ik-bar-progress-row'),
         children: [
           Text(_time(position), style: const TextStyle(fontSize: 12)),
           Expanded(
@@ -695,6 +696,7 @@ class IkPlaybackBar extends ConsumerWidget {
     Widget leftSongAndLyrics({
       Widget? playbackNotice,
       bool hugContent = false,
+      double? inlineLyricsWidth,
     }) {
       final currentSong = song;
       return LayoutBuilder(
@@ -755,7 +757,10 @@ class IkPlaybackBar extends ConsumerWidget {
                 ? songGroup
                 : Align(alignment: Alignment.centerLeft, child: songGroup);
           }
-          final supplementLimit = 260 * scale.clamp(1.0, 1.35);
+          final supplementLimit =
+              playbackNotice == null && inlineLyricsWidth != null
+              ? inlineLyricsWidth
+              : 260 * scale.clamp(1.0, 1.35);
           final availableSupplement =
               size.maxWidth -
               songWidth -
@@ -764,8 +769,9 @@ class IkPlaybackBar extends ConsumerWidget {
               (commentsButton == null ? 0 : commentsGap) -
               commentsWidth -
               12;
-          final supplementMinimum =
-              (playbackNotice == null ? 120 : 160) * scale;
+          final supplementMinimum = playbackNotice == null
+              ? inlineLyricsWidth ?? 120 * scale
+              : 160 * scale;
           Widget fitSupplement(double width) =>
               hugContent && playbackNotice != null
               ? ConstrainedBox(
@@ -774,8 +780,9 @@ class IkPlaybackBar extends ConsumerWidget {
                 )
               : SizedBox(width: width, child: supplement);
           // 按同一窗口能容纳的最长歌手信息决定换行，避免切歌改变底栏高度。
-          final extraSongWidth =
-              stableTools && !hugContent ? maximumSongWidth - songWidth : 0;
+          final extraSongWidth = stableTools && !hugContent
+              ? maximumSongWidth - songWidth
+              : 0;
           if (availableSupplement >= supplementMinimum + extraSongWidth) {
             return Row(
               mainAxisSize: MainAxisSize.min,
@@ -870,8 +877,9 @@ class IkPlaybackBar extends ConsumerWidget {
                     final sideButtonsWidth =
                         (likeButton == null ? 0 : 46) +
                         (commentsButton == null ? 0 : commentsGap + 40);
+                    final inlineLyricsWidth = 96 * songScale;
                     final supplementWidth = inlineLyrics && song != null
-                        ? 12 + 120 * songScale
+                        ? 12 + inlineLyricsWidth
                         : 0.0;
                     final leftWidth =
                         songWidth + sideButtonsWidth + supplementWidth;
@@ -884,6 +892,7 @@ class IkPlaybackBar extends ConsumerWidget {
                       final left = leftSongAndLyrics(
                         playbackNotice: compactNotice,
                         hugContent: contentAdaptive,
+                        inlineLyricsWidth: inlineLyricsWidth,
                       );
                       return Center(
                         child: SizedBox(
@@ -892,12 +901,15 @@ class IkPlaybackBar extends ConsumerWidget {
                             key: const ValueKey('ik-bar-fluid-layout'),
                             crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              SizedBox(width: leftWidth, child: left),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: leftWidth,
+                                ),
+                                child: left,
+                              ),
                               const SizedBox(width: groupGap),
                               Expanded(
-                                key: const ValueKey(
-                                  'ik-bar-centered-controls',
-                                ),
+                                key: const ValueKey('ik-bar-centered-controls'),
                                 child: controls,
                               ),
                               const SizedBox(width: groupGap),
@@ -990,7 +1002,8 @@ class IkPlaybackBar extends ConsumerWidget {
                             Expanded(
                               child: contentAdaptive
                                   ? Align(
-                                      alignment: _responsiveLayout && inlineLyrics
+                                      alignment:
+                                          _responsiveLayout && inlineLyrics
                                           ? Alignment.center
                                           : stableTools
                                           ? Alignment.centerRight
