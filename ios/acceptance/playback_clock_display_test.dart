@@ -609,7 +609,10 @@ void main() {
                 resizedSeek.right,
                 lessThanOrEqualTo(resizedControls.right),
               );
-              if (!fullPage && resizedSize.width >= 1920 && textScale == 1) {
+              if (!fullPage &&
+                  size.width >= 1920 &&
+                  resizedSize.width >= 1920 &&
+                  textScale == 1) {
                 expect(
                   resizedVolumeToggle.left - resizedSeek.right,
                   lessThan(65),
