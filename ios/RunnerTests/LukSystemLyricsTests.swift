@@ -26,6 +26,52 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertFalse(LukSystemLyricsPlugin.shouldRetireActivity(session: nextProcess, processSession: nextProcess))
   }
 
+  func testLyricsExpireWithoutFurtherCallbacksAndRenewOnTheNextPublication() throws {
+    let anchor = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1, offset: 0,
+      duration: 150, initialLine: "首句", title: "旧歌", artist: "歌手", lines: [
+        .init(time: 0, text: "首句"), .init(time: 70, text: "终章"), .init(time: 110, text: "后续句"),
+      ])
+    for scheduled in [true, false] {
+      let expiry = LukLyricsPublication.displayDeadline(at: anchor, scheduled: scheduled)
+      let renewal = scheduled ? 15.0 : 10.0
+      XCTAssertEqual(expiry.timeIntervalSince(anchor), scheduled ? 90 : 30)
+      let before = anchor.addingTimeInterval(renewal - 0.01)
+      XCTAssertEqual(LukLyricsPublication.displayDeadline(at: before, scheduled: scheduled), expiry)
+      let renewed = LukLyricsPublication.displayDeadline(at: anchor.addingTimeInterval(renewal), scheduled: scheduled)
+      XCTAssertEqual(renewed, expiry.addingTimeInterval(renewal))
+      var state = LukLyricsActivity.ContentState(title: "旧歌", artist: "歌手", line: "首句", detail: "",
+        playing: scheduled, displayUntil: expiry)
+      if scheduled { state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state)) }
+      let data = try JSONEncoder().encode(state)
+      let archived = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: data)
+      for columns in [nil, 2, 3, 4] as [Int?] {
+        let fallback = columns == nil ? "打开播放器" : "♫"
+        let parts = archived.displaySegments(at: anchor, columns: columns, isStale: true)
+        XCTAssertEqual(parts.first?.text, "首句")
+        XCTAssertEqual(parts.dropLast().last?.text, scheduled ? "终章" : "首句")
+        XCTAssertEqual(parts.dropLast().last?.end, expiry)
+        XCTAssertEqual(parts.last?.start, expiry)
+        XCTAssertEqual(parts.last?.text, fallback)
+        XCTAssertNil(parts.last?.end)
+        XCTAssertEqual(archived.displaySegments(at: expiry, columns: columns).map(\.text), [fallback])
+        XCTAssertEqual(archived.displaySegments(at: expiry.addingTimeInterval(200), columns: columns,
+          isStale: true).map(\.text), [fallback])
+        state.displayUntil = renewed
+        XCTAssertEqual(state.displaySegments(at: expiry, columns: columns).first?.text, scheduled ? "终章" : "首句")
+      }
+    }
+  }
+
+  func testRetiredActivityContainsNoSongOrScheduledLyrics() {
+    let final = LukLyricsActivity.ContentState.retired
+    XCTAssertTrue(final.title.isEmpty && final.artist.isEmpty && final.line.isEmpty && final.detail.isEmpty)
+    XCTAssertFalse(final.playing)
+    XCTAssertNil(final.lyricSchedule)
+    XCTAssertEqual(final.displaySegments(at: .now).first?.text, "打开播放器")
+    XCTAssertEqual(final.displaySegments(at: .now, columns: 2).first?.text, "♫")
+  }
+
   func testResumePublishesCurrentLineWithoutWaitingForOldUpdate() throws {
     let first = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "第一句", detail: "第二句", playing: true)
     var next = first
@@ -52,6 +98,8 @@ final class LukSystemLyricsTests: XCTestCase {
     var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)
     XCTAssertNil(content.playback)
     XCTAssertNil(content.lyricSchedule)
+    XCTAssertNil(content.displayUntil)
+    XCTAssertEqual(content.displaySegments(at: .distantFuture).first?.text, "当前句")
     XCTAssertEqual(content.lockScreenText, "当前句")
     content.cardLyrics = true
     XCTAssertEqual(content.lockScreenText, "当前句")
@@ -233,12 +281,30 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   @MainActor
+  func testHiddenDesktopHasNoBottomTargetDuringForegroundTransition() {
+    let safe = CGRect(x: 0, y: 59, width: 390, height: 751)
+    let size = LukLyricsPicture.desktopSize
+    let hidden = LukLyricsPicture.desktopCanvasFrame(in: safe, size: size, bottomAligned: false)
+    let visible = LukLyricsPicture.desktopCanvasFrame(in: safe, size: size, bottomAligned: true)
+    XCTAssertEqual(hidden.minY, safe.minY + 8)
+    XCTAssertEqual(hidden.size, visible.size)
+    XCTAssertEqual(visible.maxY, safe.maxY - 8, accuracy: 0.001)
+    XCTAssertTrue(safe.contains(hidden))
+    XCTAssertTrue(safe.contains(visible))
+    XCTAssertTrue(LukLyricsPicture.shouldReturnOnForeground(hidden: true, state: .background))
+    XCTAssertTrue(LukLyricsPicture.shouldReturnOnForeground(hidden: true, state: .foregroundInactive))
+    XCTAssertFalse(LukLyricsPicture.shouldReturnOnForeground(hidden: false, state: .foregroundInactive))
+    XCTAssertTrue(LukLyricsPicture.shouldReturnOnForeground(hidden: false, state: .foregroundActive))
+  }
+
+  @MainActor
   func testHiddenDesktopKeepsItsVideoLayerBelowThePlayer() {
     let window = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let player = UIView(frame: window.bounds)
     window.addSubview(player)
     let canvas = UIView(frame: CGRect(x: 12, y: 750, width: 366, height: 42))
     for hidden in [true, false, true] {
+      canvas.isHidden = true
       LukLyricsPicture.placeDesktopCanvas(canvas, in: window, behindPlayer: hidden)
       XCTAssertTrue(window.subviews.last === (hidden ? player : canvas))
       XCTAssertTrue(canvas.superview === window)
@@ -271,6 +337,8 @@ final class LukSystemLyricsTests: XCTestCase {
       state: .foregroundActive, restoring: true, closeRequested: false))
     XCTAssertFalse(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
       state: .foregroundInactive, restoring: false, closeRequested: false))
+    XCTAssertFalse(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
+      state: .background, restoring: true, closeRequested: false))
     XCTAssertTrue(Picture.shouldRestorePictureInPictureUserInterface(hidden: true,
       state: .background, restoring: false, closeRequested: false))
     XCTAssertTrue(Picture.shouldRestorePictureInPictureUserInterface(hidden: false,
@@ -1185,7 +1253,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let schedule = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1,
       offset: 0, duration: 1_000, initialLine: "前奏", title: "歌名", artist: "歌手", lines: lines)
     let state = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "第一句",
-      detail: "下一句", playing: true)
+      detail: "下一句", playing: true, displayUntil: LukLyricsPublication.displayDeadline(at: anchor, scheduled: true))
     let data = try XCTUnwrap(schedule.compressedData(for: state))
     var scheduledState = state
     scheduledState.lyricSchedule = data

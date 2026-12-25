@@ -26,6 +26,9 @@ struct LukLyricsActivity: ActivityAttributes {
     var islandCursor: Int?
     var islandMotion: IslandMotion?
     var lyricSchedule: Data? = nil
+    var displayUntil: Date? = nil
+
+    static let retired = Self(title: "", artist: "", line: "", detail: "", playing: false, displayUntil: .distantPast)
 
     var lockScreenText: String { line }
 
@@ -428,16 +431,29 @@ extension LukLyricsActivity.ContentState {
   struct DisplaySegment {
     let text: String
     let start: Date?
-    let end: Date?
+    var end: Date?
     // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
     let fraction: Double?
   }
 
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
-    guard playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 else {
-      return [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+    let placeholder = columns == nil ? "打开播放器" : "♫"
+    if let displayUntil, date >= displayUntil {
+      return [DisplaySegment(text: placeholder, start: nil, end: nil, fraction: 0)]
     }
-    return schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
+    var parts: [DisplaySegment]
+    if playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 {
+      parts = schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
+    } else {
+      parts = [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
+    }
+    // 系统可能只解档一次。把收尾段交给已有日期遮罩，应用停更时也能撤下歌名和歌词。
+    guard let displayUntil, let last = parts.firstIndex(where: { ($0.end ?? .distantFuture) >= displayUntil })
+      else { return parts }
+    parts.removeSubrange((last + 1)...)
+    parts[last].end = displayUntil
+    parts.append(DisplaySegment(text: placeholder, start: displayUntil, end: nil, fraction: 0))
+    return parts
   }
 }
 

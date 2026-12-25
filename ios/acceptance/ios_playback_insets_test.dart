@@ -340,12 +340,21 @@ void main() {
         find.byKey(const ValueKey('ik-mobile-vinyl-record')),
         findsOneWidget,
       );
+      final comment = find.descendant(
+        of: find.byKey(const ValueKey('ik-mobile-player-comments')),
+        matching: find.byType(IkSongCommentIcon),
+      );
+      final heart = find.descendant(
+        of: find.byKey(const ValueKey('ik-mobile-player-like')),
+        matching: find.byIcon(Icons.favorite_border),
+      );
+      expect(tester.getSize(comment), tester.getSize(heart));
       expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('ik-mobile-player-comments')),
-          matching: find.byType(IkSongCommentIcon),
+        comment,
+        paints..path(
+          color: IconTheme.of(tester.element(heart)).color,
+          strokeWidth: 2,
         ),
-        findsOneWidget,
       );
       await _tap(
         tester,

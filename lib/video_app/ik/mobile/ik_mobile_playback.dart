@@ -26,7 +26,6 @@ import '../../../l10n/ik_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
 import '../../../l10n/video_strings.dart';
 import '../../../models/platform_type.dart';
-import '../../../models/playlist.dart';
 import '../../../models/song.dart';
 import '../../../lyrics/models/lyrics_line.dart';
 import '../../../lyrics/lyrics_progress.dart';
@@ -47,6 +46,7 @@ import '../ik_playback_clock.dart';
 import '../ik_playback_progress.dart';
 import '../ik_timed_lyric_text.dart';
 import '../ik_player_lyrics_style.dart';
+import '../ik_queue_sheet.dart';
 import '../ik_quick_effects_button.dart';
 import '../ik_song_comments.dart';
 import '../ik_user_gain.dart';
@@ -2177,61 +2177,6 @@ Future<T?> _showSheet<T>(
   ),
 );
 
-class _MobileQueueTitle extends ConsumerWidget {
-  const _MobileQueueTitle();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (count, name) = ref.watch(
-      playerProvider.select((player) {
-        final songs = player.playlist;
-        return (songs.length, songs is PlaylistQueue ? songs.name : null);
-      }),
-    );
-    final theme = Theme.of(context);
-    final secondary = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) => Row(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: constraints.maxWidth * (name == null ? 1 : .66),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                children: [
-                  const Text(IkStrings.nextUp),
-                  const SizedBox(width: 8),
-                  Text(IkWorkspaceStrings.tracks(count), style: secondary),
-                ],
-              ),
-            ),
-          ),
-          if (name != null)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 12),
-                child: Tooltip(
-                  message: name,
-                  child: Text(
-                    name,
-                    textAlign: TextAlign.end,
-                    style: secondary,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 Future<void> showIkMobileQueue(
   BuildContext context, {
   ValueChanged<Song>? onSongMore,
@@ -2239,7 +2184,7 @@ Future<void> showIkMobileQueue(
   context,
   sheetKey: 'ik-mobile-queue-sheet',
   closeKey: 'ik-mobile-queue-close',
-  title: const _MobileQueueTitle(),
+  title: const IkQueueTitle(),
   child: Consumer(
     builder: (context, ref, _) {
       final player = ref.watch(playerProvider);

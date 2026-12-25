@@ -73,6 +73,74 @@ Future<void> showIkQueueRefined(
   ),
 );
 
+class IkQueueTitle extends ConsumerWidget {
+  const IkQueueTitle({super.key, this.titleStyle, this.detailSize});
+
+  final TextStyle? titleStyle;
+  final double? detailSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (count, name) = ref.watch(
+      playerProvider.select((player) {
+        final songs = player.playlist;
+        return (songs.length, songs is PlaylistQueue ? songs.name : null);
+      }),
+    );
+    final theme = Theme.of(context);
+    final secondary = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: detailSize,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final heading = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Text(IkStrings.nextUp, style: titleStyle),
+          const SizedBox(width: 8),
+          Text(IkWorkspaceStrings.tracks(count), style: secondary),
+        ],
+      ),
+    );
+    if (name == null) return heading;
+    final source = IkStrings.queueSource(name);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stacked =
+            constraints.maxWidth < MediaQuery.textScalerOf(context).scale(280);
+        final label = Tooltip(
+          message: source,
+          child: Text(
+            source,
+            textAlign: stacked ? TextAlign.start : TextAlign.end,
+            style: secondary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        );
+        if (stacked) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [heading, label],
+          );
+        }
+        return Row(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .66),
+              child: heading,
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: label),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _QueueContent extends ConsumerStatefulWidget {
   const _QueueContent();
 
@@ -96,9 +164,6 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
       context,
     );
     final colors = Theme.of(context).colorScheme;
-    final playlistName = player.playlist is PlaylistQueue
-        ? (player.playlist as PlaylistQueue).name
-        : null;
     return Column(
       children: [
         Padding(
@@ -106,42 +171,10 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
           child: Row(
             children: [
               Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        IkStrings.nextUp,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      IkWorkspaceStrings.tracks(player.playlist.length),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    if (playlistName != null) ...[
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: Text(
-                          playlistName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.end,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+                child: IkQueueTitle(
+                  titleStyle: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+                  detailSize: 12,
                 ),
               ),
               const SizedBox(width: 10),

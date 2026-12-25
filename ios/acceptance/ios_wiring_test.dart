@@ -10,10 +10,12 @@ import 'package:mconnect/core/platform/platform_utils.dart';
 import 'package:mconnect/features/local_music/data/local_music_repository.dart';
 import 'package:mconnect/features/player/data/playback_keep_alive_service.dart';
 import 'package:mconnect/features/player/data/playback_notification_service.dart';
+import 'package:mconnect/features/player/data/player_playback_memory_store.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/l10n/ik_source_recovery_strings.dart';
 import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/playlist.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/platform/base/music_platform.dart';
 import 'package:mconnect/video_app/built_in/catalog_coordinator.dart';
@@ -213,6 +215,44 @@ void main() {
       expect(harness.state.error, IkSourceRecoveryStrings.songUnavailable);
     });
   }
+
+  test('切到新歌单缓冲时进入后台，重启恢复新歌单和当前歌曲', () async {
+    final store = _PlaybackMemoryStore();
+    final resolving = Completer<void>();
+    final harness = _PlaybackHarness(
+      online: true,
+      playbackMemoryStore: store,
+      resolve: (_, _, _) {
+        resolving.complete();
+        return Completer<ResolvedSource>().future;
+      },
+    );
+    addTearDown(harness.close);
+    harness.player.enableAutomaticSourcePlayback();
+    final initial = harness.player.playPlaylist(const [first]);
+    harness.catalog.pending.single.complete();
+    await initial;
+    expect(harness.state.currentSong, first);
+    expect(harness.state.isPlaying, isTrue);
+
+    const queue = PlaylistQueue([second, online], '晚间歌单');
+    final pending = harness.player.playPlaylist(queue, startIndex: 1);
+    harness.catalog.pending.last.complete();
+    await resolving.future.timeout(const Duration(seconds: 3));
+    expect(harness.state.currentSong, online);
+    expect(harness.state.isTransitioning, isTrue);
+    await harness.player.flushPlaybackMemory();
+    harness.player.cancelSourceAttempts();
+    await pending.timeout(const Duration(seconds: 3));
+
+    final restored = _PlaybackHarness(online: true, playbackMemoryStore: store);
+    addTearDown(restored.close);
+    await Future<void>.delayed(Duration.zero);
+    expect(restored.state.currentSong, online);
+    expect(restored.state.currentIndex, 1);
+    expect(restored.state.playlist, queue);
+    expect((restored.state.playlist as PlaylistQueue).name, queue.name);
+  });
 
   test('自动换源等待中取消后不跨预算继续请求候选', () async {
     final started = Completer<void>();
@@ -731,10 +771,25 @@ class _Catalog implements IkSourceCatalogCoordinator {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _PlaybackMemoryStore extends NoopPlayerPlaybackMemoryStore {
+  Map<String, dynamic>? _data;
+
+  @override
+  Future<PlayerPlaybackMemory?> load() async =>
+      PlayerPlaybackMemory.fromJson(_data);
+
+  @override
+  Future<void> save(PlayerPlaybackMemory memory) async {
+    _data = memory.toJson();
+  }
+}
+
 class _PlaybackHarness {
   _PlaybackHarness({
     bool legacy = false,
     bool online = false,
+    PlayerPlaybackMemoryStore playbackMemoryStore =
+        const NoopPlayerPlaybackMemoryStore(),
     Duration quickResolveTimeout = const Duration(seconds: 3),
     MultiSourceResolve? resolve,
     void Function(SourcePlaybackView)? onProgress,
@@ -753,6 +808,7 @@ class _PlaybackHarness {
           )
         : IkCatalogPlayerNotifier.withAudioBackend(
             catalogCoordinator: catalog,
+            playbackMemoryStore: playbackMemoryStore,
             settings: settings,
             router: router,
             quickSourceRecovery: online,

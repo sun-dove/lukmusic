@@ -135,18 +135,27 @@ void main() {
         final sheet = find.byKey(const ValueKey('ik-mobile-queue-sheet'));
         Finder inQueue(String text) =>
             find.descendant(of: sheet, matching: find.text(text));
-        expect(inQueue(name), findsOneWidget);
+        final source = '来自 $name';
+        expect(inQueue(source), findsOneWidget);
+        expect(find.byTooltip(source), findsOneWidget);
         expect(inQueue('30 首'), findsOneWidget);
         final heading = tester.getRect(inQueue('接下来播放'));
-        for (final text in [name, '30 首']) {
+        expect(
+          tester.getCenter(inQueue('30 首')).dy,
+          inInclusiveRange(heading.top, heading.bottom),
+        );
+        final sourceRect = tester.getRect(inQueue(source));
+        if (scene.scale == 1) {
           expect(
-            tester.getCenter(inQueue(text)).dy,
+            sourceRect.center.dy,
             inInclusiveRange(heading.top, heading.bottom),
           );
+        } else {
+          expect(sourceRect.width, greaterThan(180));
         }
         await fixture.player.playPlaylist(_songs);
         await tester.pumpAndSettle();
-        expect(inQueue(name), findsNothing);
+        expect(inQueue(source), findsNothing);
         await fixture.player.playPlaylist(_songs.sublist(0, 2));
         await tester.pumpAndSettle();
         expect(inQueue('2 首'), findsOneWidget);
@@ -154,6 +163,17 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('ik-mobile-queue-close')));
         await tester.pumpAndSettle();
         expect(sheet, findsNothing);
+        fixture.router.go('/queue');
+        await tester.pumpAndSettle();
+        expect(find.text('播放队列'), findsOneWidget);
+        expect(find.text(source), findsNothing);
+        await fixture.player.playPlaylist(PlaylistQueue(_songs, name));
+        await tester.pumpAndSettle();
+        expect(find.text(source), findsOneWidget);
+        expect(find.byTooltip(source), findsOneWidget);
+        await fixture.player.playPlaylist(_songs);
+        await tester.pumpAndSettle();
+        expect(find.text(source), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       });

@@ -145,7 +145,8 @@ extension PlayerPlaybackMemoryOps on PlayerNotifier {
   /// 再销毁一次），第二次就会读到已失效的 `state` 并抛异常（widget 用例就是这样
   /// 被带崩的）。
   PlayerPlaybackMemory? _takePlaybackMemorySnapshot() {
-    final memory = _pendingPlaybackMemory ?? _buildPlaybackMemory();
+    // 换歌单时会先排队保存，音源解析期间当前曲目才更新。以切后台时的实际队列为准。
+    final memory = _buildPlaybackMemory() ?? _pendingPlaybackMemory;
     _pendingPlaybackMemory = null;
     _playbackMemoryTimer?.cancel();
     _playbackMemoryTimer = null;

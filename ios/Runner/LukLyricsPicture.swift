@@ -84,6 +84,14 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     // 保留 AVKit 的有尺寸、在窗内的视频源，切出播放器时系统可以继续自动弹出。
     if behindPlayer { container.insertSubview(canvas, at: 0) }
     else { container.addSubview(canvas) }
+    canvas.isHidden = false
+  }
+
+  static func desktopCanvasFrame(in safe: CGRect, size: CGSize, bottomAligned: Bool) -> CGRect {
+    let width = min(safe.width - 24, 400)
+    let height = width * size.height / size.width
+    return CGRect(x: safe.midX - width / 2, y: bottomAligned ? safe.maxY - height - 8 : safe.minY + 8,
+                  width: width, height: height)
   }
 
   private func prepareDesktop(from parent: UIViewController, inline: Bool) -> Bool {
@@ -102,12 +110,11 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
 #endif
     }
     let safe = window.bounds.inset(by: window.safeAreaInsets)
-    let width = min(safe.width - 24, 400)
-    let height = width * desktopFrameSize.height / desktopFrameSize.width
-    canvas.frame = CGRect(x: safe.midX - width / 2, y: inline ? safe.maxY - height - 8 : safe.minY + 8,
-                          width: width, height: height)
+    let bottomAligned = inline && !hiddenInline
+    canvas.frame = Self.desktopCanvasFrame(in: safe, size: desktopFrameSize, bottomAligned: bottomAligned)
     if inline {
-      canvas.autoresizingMask = [.flexibleTopMargin, .flexibleLeftMargin, .flexibleRightMargin]
+      canvas.autoresizingMask = [bottomAligned ? .flexibleTopMargin : .flexibleBottomMargin,
+                                 .flexibleLeftMargin, .flexibleRightMargin]
       canvas.layer.cornerRadius = 8
       canvas.clipsToBounds = true
     }
@@ -151,8 +158,14 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     return true
   }
 
+  static func shouldReturnOnForeground(hidden: Bool, state: UIScene.ActivationState) -> Bool {
+    // willEnterForeground 发出时场景仍可能处于后台，只有可见内嵌条需要等待激活。
+    hidden || state == .foregroundActive
+  }
+
   func returnToInline(in scene: UIWindowScene) {
-    guard inlineDesktop, canvas.window?.windowScene === scene, scene.activationState == .foregroundActive,
+    guard inlineDesktop, canvas.window?.windowScene === scene,
+          Self.shouldReturnOnForeground(hidden: hiddenInline, state: scene.activationState),
           let picture = controller, !closeRequested else { return }
     if hiddenInline { canvas.superview?.sendSubviewToBack(canvas) }
     guard active || starting || stopping || picture.isPictureInPictureActive else {
@@ -160,6 +173,9 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
       return
     }
     restoringInline = true
+    // AVKit 收窗期间临时撤掉可见的返回目标，didStop 后再恢复窗内视频源。
+    if hiddenInline { canvas.isHidden = true }
+    guard !stopping else { return }
     watchStop(picture)
     if picture.isPictureInPictureActive { picture.stopPictureInPicture() }
   }
@@ -278,6 +294,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     case .release:
       if hiddenInline && restore && stillActive {
         // 收窗回调迟到时保留系统会话，等待真正的 didStop，避免误关开关。
+        canvas.isHidden = false
         picture.canStartPictureInPictureAutomaticallyFromInline = true
         active = true; stopping = false; starting = false
         changed?(nil)
@@ -421,7 +438,7 @@ final class LukLyricsPicture: NSObject, AVPictureInPictureControllerDelegate, AV
     guard desktopLyrics else { return }
     let bottom = canvas.frame.maxY
     canvas.frame.size.height = canvas.frame.width * next.size.height / next.size.width
-    if inlineDesktop { canvas.frame.origin.y = bottom - canvas.frame.height }
+    if inlineDesktop && !hiddenInline { canvas.frame.origin.y = bottom - canvas.frame.height }
     lastImage = nil
     refresh()
     if inlineDesktop && !active { changed?(nil) }

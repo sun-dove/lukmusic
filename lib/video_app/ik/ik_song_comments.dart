@@ -60,7 +60,7 @@ class _CommentBubble extends CustomPainter {
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = 1.35;
+      ..strokeWidth = 2;
     canvas.drawPath(bubble, paint);
     paint.style = PaintingStyle.fill;
     for (final x in [7.5, 12.0, 16.5]) {

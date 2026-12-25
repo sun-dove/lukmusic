@@ -12,6 +12,13 @@ struct LukLyricsPublication {
   private var deadline: Date?
   private var retryAfter: Date?
 
+  static func displayDeadline(at date: Date, scheduled: Bool) -> Date {
+    // 排程可跨过播放器短时停更，保留至少 75 秒。时间分段避免每次采样都发布相同内容。
+    let step: TimeInterval = scheduled ? 15 : 10
+    let start = (date.timeIntervalSinceReferenceDate / step).rounded(.down) * step
+    return Date(timeIntervalSinceReferenceDate: start + (scheduled ? 90 : 30))
+  }
+
   mutating func request(_ next: Content, force: Bool = false) -> Int? {
     guard force || next != (pending ?? committed) else { return nil }
     generation += 1
@@ -145,6 +152,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIApplication.didEnterBackgroundNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneEnteredBackground(_:)),
       name: UIScene.didEnterBackgroundNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated(_:)),
+      name: UIScene.willEnterForegroundNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneActivated(_:)),
       name: UIScene.didActivateNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
@@ -586,7 +595,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func retire(_ old: Activity<LukLyricsActivity>) {
     guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
     Task { @MainActor [weak self] in
-      await old.end(nil, dismissalPolicy: .immediate)
+      await old.end(ActivityContent(state: .retired, staleDate: nil), dismissalPolicy: .immediate)
       guard let self else { return }
       self.retiring.remove(old.id)
       if self.resumeAfterUnlock && !self.waitingForUnlock && self.retiring.isEmpty {
@@ -635,6 +644,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       islandStart: cursor.map { $0 / step * step } ?? timeline.islandStart(for: row, at: now),
       islandCursor: cursor ?? timeline.islandCursor(for: row, at: now), islandMotion: motion)
     if #available(iOS 18.0, *), keepLyricsOnLock, state.playing {
+      // 压缩前计入新字段的大小，避免长歌超出实时活动的内容上限。
+      state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: true)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)
@@ -643,6 +654,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     } else {
       scheduleCache = LukActivityScheduleCache()
     }
+    if state.lyricSchedule == nil {
+      state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: false)
+    }
+    // 逐句截止仍用于补采播放器位置。长句、无歌词和暂停时也给系统一个收尾时机。
+    if let until = state.displayUntil { deadline = min(deadline ?? until, until) }
     return ActivityContent(state: state, staleDate: deadline)
   }
 

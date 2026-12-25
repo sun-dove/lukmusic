@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/widgets/async_state_view.dart';
+import '../../../../l10n/ik_strings.dart';
+import '../../../../models/playlist.dart';
 import '../../../../models/song.dart';
 import '../providers/player_provider.dart';
 
@@ -69,6 +71,7 @@ class QueuePage extends ConsumerWidget {
               header: _QueueSummary(
                 count: queue.length,
                 totalDuration: _totalDuration(queue),
+                playlistName: queue is PlaylistQueue ? queue.name : null,
               ),
               // `onReorderItem`（不是已弃用的 `onReorder`）已经替调用方
               // 修正过 `newIndex`，所以这里直接交给 `moveInQueue`，
@@ -134,10 +137,15 @@ class QueuePage extends ConsumerWidget {
 /// 单独一行而不是塞进 AppBar：队列长度会变（重排/删除/清空），标题栏里闪动的
 /// 数字既难读也会让标题宽度跳。
 class _QueueSummary extends StatelessWidget {
-  const _QueueSummary({required this.count, required this.totalDuration});
+  const _QueueSummary({
+    required this.count,
+    required this.totalDuration,
+    this.playlistName,
+  });
 
   final int count;
   final Duration totalDuration;
+  final String? playlistName;
 
   @override
   Widget build(BuildContext context) {
@@ -146,13 +154,26 @@ class _QueueSummary extends StatelessWidget {
       fontSize: 13,
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
+    final source = playlistName == null
+        ? null
+        : IkStrings.queueSource(playlistName!);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('共 $count 首', style: style),
-          const SizedBox(width: 12),
-          Text('总时长 ${formatQueueDuration(totalDuration)}', style: style),
+          if (source != null)
+            Tooltip(
+              message: source,
+              child: Text(source, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          Wrap(
+            spacing: 12,
+            children: [
+              Text('共 $count 首', style: style),
+              Text('总时长 ${formatQueueDuration(totalDuration)}', style: style),
+            ],
+          ),
         ],
       ),
     );

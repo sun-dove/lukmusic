@@ -21,6 +21,7 @@ abstract final class IkStrings {
   static const floating = '桌面歌词';
   static const tools = '音乐工具';
   static const nextUp = '接下来播放';
+  static String queueSource(String name) => '来自 $name';
   static const sourceDetails = '音源信息';
   static const searchHint = '搜索歌曲、歌手或专辑';
   static const searchIntro = '一次搜索，本地与三个平台分别呈现';

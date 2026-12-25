@@ -13,8 +13,7 @@ import '../../features/widget/widget_actions.dart';
 import '../../features/widget/widget_bridge.dart';
 import '../../features/widget/widget_state.dart';
 import '../../l10n/ik_strings.dart';
-import '../../l10n/ik_workspace_strings.dart';
-import '../../models/playlist.dart';
+import 'ik_queue_sheet.dart';
 import 'ik_catalog_pages.dart';
 import 'ik_desktop.dart';
 import 'ik_audio_runtime.dart';
@@ -204,37 +203,9 @@ class IkQueuePanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerProvider);
     final notifier = ref.read(playerProvider.notifier);
-    final playlistName = player.playlist is PlaylistQueue
-        ? (player.playlist as PlaylistQueue).name
-        : null;
-    final secondaryStyle = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Column(
       children: [
-        ListTile(
-          title: Row(
-            children: [
-              const Text(IkStrings.nextUp),
-              const SizedBox(width: 8),
-              Text(
-                IkWorkspaceStrings.tracks(player.playlist.length),
-                style: secondaryStyle,
-              ),
-              if (playlistName != null) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    playlistName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: secondaryStyle,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        const ListTile(title: IkQueueTitle()),
         if (player.playlist.isEmpty)
           const Padding(
             padding: EdgeInsets.all(16),

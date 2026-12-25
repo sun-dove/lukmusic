@@ -877,7 +877,7 @@ class IkPlaybackBar extends ConsumerWidget {
                     final sideButtonsWidth =
                         (likeButton == null ? 0 : 46) +
                         (commentsButton == null ? 0 : commentsGap + 40);
-                    final inlineLyricsWidth = 96 * songScale;
+                    final inlineLyricsWidth = 150 * songScale;
                     final supplementWidth = inlineLyrics && song != null
                         ? 12 + inlineLyricsWidth
                         : 0.0;

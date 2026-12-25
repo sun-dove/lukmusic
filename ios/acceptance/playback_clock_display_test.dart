@@ -13,11 +13,13 @@ import 'package:mconnect/features/player/presentation/providers/lyrics_provider.
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/playlist.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/video_app/ik/ik_impulse_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_playback_bar.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_playback_progress.dart';
+import 'package:mconnect/video_app/ik/ik_queue_sheet.dart';
 import 'package:mconnect/video_app/ik/ik_song_comments.dart';
 import 'package:mconnect/video_app/ik/ik_timed_lyric_text.dart';
 import 'package:mconnect/video_app/ik/ik_workspace.dart';
@@ -300,10 +302,52 @@ void main() {
       matching: find.byType(IkSongCommentIcon),
     );
     expect(comment, findsOneWidget);
+    final heart = find.descendant(
+      of: find.byKey(const ValueKey('ik-bar-like')),
+      matching: find.byIcon(Icons.favorite_border),
+    );
+    expect(tester.getSize(comment), tester.getSize(heart));
+    expect(
+      comment,
+      paints..path(
+        color: IconTheme.of(tester.element(heart)).color,
+        strokeWidth: 2,
+      ),
+    );
     await tester.tap(comment);
     expect(commented, _song);
     await tester.pumpWidget(const SizedBox());
     await clock.close();
+  });
+
+  testWidgets('Windows 普通与精致待播放队列显示歌单来源，临时列表清除来源', (tester) async {
+    final player = _Player();
+    const name = '夜晚回家路上的轻音乐与舒缓钢琴曲精选';
+    const source = '来自 $name';
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [playerProvider.overrideWith((ref) => player)],
+        child: const MaterialApp(home: Scaffold()),
+      ),
+    );
+    final context = tester.element(find.byType(Scaffold));
+    for (final show in [showIkQueue, showIkQueueRefined]) {
+      player.setQueue(PlaylistQueue([_song], name));
+      final closed = show(context);
+      await tester.pumpAndSettle();
+      expect(find.text('接下来播放'), findsOneWidget);
+      expect(find.text('1 首'), findsOneWidget);
+      expect(find.text(source), findsOneWidget);
+      expect(find.byTooltip(source), findsOneWidget);
+      player.setQueue([_song]);
+      await tester.pumpAndSettle();
+      expect(find.text(source), findsNothing);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await closed;
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   for (final (responsive, textScale, size) in [
@@ -478,6 +522,17 @@ void main() {
           }
           if (responsive && textScale == 1) {
             expect(fluidLayout, findsOneWidget);
+            if (!fullPage) {
+              expect(
+                tester
+                    .getRect(
+                      find.byKey(const ValueKey('ik-bar-current-lyrics')),
+                    )
+                    .width,
+                closeTo(150, .01),
+                reason: '主工作区内嵌歌词应有足够宽度显示当前歌词',
+              );
+            }
             expect(
               normalProgressRow.left - normalLeftContent.right,
               lessThan(32),
@@ -971,6 +1026,9 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
         ),
       );
   final replays = <Song>[];
+
+  void setQueue(List<Song> songs) => state = state.copyWith(playlist: songs);
+
   @override
   Future<void> playSong(Song song) async => replays.add(song);
 
