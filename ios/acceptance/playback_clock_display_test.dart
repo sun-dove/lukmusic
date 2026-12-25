@@ -306,14 +306,23 @@ void main() {
     await clock.close();
   });
 
-  for (final size in [
-    const Size(1280, 850),
-    const Size(1388, 741),
-    const Size(1920, 1032),
+  for (final (responsive, textScale, size) in [
+    (false, 1.0, const Size(1280, 850)),
+    (false, 1.0, const Size(1388, 741)),
+    (false, 1.0, const Size(1920, 1032)),
+    (false, 1.0, const Size(2560, 1440)),
+    (true, 1.0, const Size(1280, 850)),
+    (true, 1.0, const Size(1388, 741)),
+    (true, 1.0, const Size(1920, 1032)),
+    (true, 1.0, const Size(2560, 1440)),
+    (true, 2.0, const Size(1280, 850)),
+    (true, 2.0, const Size(1388, 741)),
+    (true, 2.0, const Size(1920, 1032)),
+    (true, 2.0, const Size(2560, 1440)),
   ]) {
     for (final fullPage in [false, true]) {
       testWidgets(
-        'Windows ${fullPage ? "全页播放器" : "主工作区"} ${size.width.toInt()} 缓冲与失败保持播放栏布局',
+        'Windows ${responsive ? "自适应" : "原"} ${fullPage ? "全页播放器" : "主工作区"} ${size.width.toInt()} ${(textScale * 100).round()}% 缓冲与失败保持播放栏布局',
         (tester) async {
           // ignore: invalid_use_of_visible_for_testing_member
           PlatformUtils.setDebugOverride(AppPlatform.windows);
@@ -349,17 +358,25 @@ void main() {
               container: container,
               child: MaterialApp(
                 theme: IkWorkspaceTheme.aligned(ThemeData.light()),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(textScale)),
+                  child: child!,
+                ),
                 home: Consumer(
                   builder: (context, ref, _) {
                     final state = ref.watch(playerProvider);
-                    final bar = IkPlaybackBar.seekPreview(
-                      key: const ValueKey('windows-layout-playback-bar'),
-                      onOpen: fullPage ? null : () {},
-                      onAudio: () {},
-                      onComments: fullPage ? (_) {} : null,
-                      contextualErrors: true,
-                      inlineLyrics: !fullPage,
-                    );
+                    final bar =
+                        (responsive
+                        ? IkPlaybackBar.responsive
+                        : IkPlaybackBar.seekPreview)(
+                          key: const ValueKey('windows-layout-playback-bar'),
+                          onOpen: fullPage ? null : () {},
+                          onAudio: () {},
+                          onComments: fullPage ? (_) {} : null,
+                          contextualErrors: true,
+                          inlineLyrics: !fullPage,
+                        );
                     if (fullPage) {
                       return WindowsPlayerPage(
                         song: _song,
@@ -408,6 +425,18 @@ void main() {
           );
           final normalControls = tester.getRect(controls);
           final normalBar = tester.getRect(bar);
+          final normalSeek = tester.getRect(
+            find.byKey(const ValueKey('ik-bar-seek')),
+          );
+          final transportButtons = find.descendant(
+            of: controls,
+            matching: find.byType(IconButton),
+          );
+          expect(transportButtons, findsNWidgets(5));
+          final normalTransport = [
+            for (var index = 0; index < 5; index++)
+              tester.getRect(transportButtons.at(index)),
+          ];
           final playButton = find.ancestor(
             of: find.descendant(
               of: controls,
@@ -435,14 +464,34 @@ void main() {
             await tester.pump(_ms(300));
             final currentControls = tester.getRect(controls);
             final currentBar = tester.getRect(bar);
+            final currentSeek = tester.getRect(
+              find.byKey(const ValueKey('ik-bar-seek')),
+            );
+            final currentTransport = [
+              for (var index = 0; index < 5; index++)
+                tester.getRect(transportButtons.at(index)),
+            ];
             if (error == null) {
               expect(
-                [currentControls, currentBar],
-                [normalControls, normalBar],
+                [currentControls, currentBar, currentSeek, currentTransport],
+                [normalControls, normalBar, normalSeek, normalTransport],
                 reason:
                     'centered controls or playback bar changed after preparing=$preparing',
               );
             } else {
+              expect(currentSeek.left, normalSeek.left);
+              expect(currentSeek.right, normalSeek.right);
+              expect(currentSeek.size, normalSeek.size);
+              for (var index = 0; index < 5; index++) {
+                expect(
+                  currentTransport[index].left,
+                  normalTransport[index].left,
+                );
+                expect(
+                  currentTransport[index].size,
+                  normalTransport[index].size,
+                );
+              }
               expect(currentControls.center.dx, normalControls.center.dx);
               expect(currentControls.left, normalControls.left);
               expect(currentControls.right, normalControls.right);
@@ -508,11 +557,93 @@ void main() {
           await checkLayout(preparing: false, error: '全部音源尝试失败');
           await checkLayout(preparing: true);
           await checkLayout(preparing: false);
+          if (responsive && size.width == 1280) {
+            final controlRects = <Rect>[];
+            final transportSpans = <double>[];
+            for (final resizedSize in [
+              const Size(1280, 850),
+              const Size(1388, 741),
+              const Size(1920, 1032),
+              const Size(2560, 1440),
+              const Size(1280, 850),
+            ]) {
+              tester.view.physicalSize = resizedSize;
+              await tester.pump();
+              await tester.pump(_ms(300));
+              final resizedControls = tester.getRect(controls);
+              final resizedSeek = tester.getRect(
+                find.byKey(const ValueKey('ik-bar-seek')),
+              );
+              final resizedTransport = [
+                for (var index = 0; index < 5; index++)
+                  tester.getRect(transportButtons.at(index)),
+              ];
+              controlRects.add(resizedControls);
+              transportSpans.add(
+                resizedTransport.last.center.dx -
+                    resizedTransport.first.center.dx,
+              );
+              expect(
+                resizedControls.center.dx,
+                closeTo(resizedSize.width / 2, .01),
+              );
+              expect(
+                resizedSeek.left,
+                greaterThanOrEqualTo(resizedControls.left),
+              );
+              expect(
+                resizedSeek.right,
+                lessThanOrEqualTo(resizedControls.right),
+              );
+              for (var index = 0; index < 5; index++) {
+                expect(
+                  resizedTransport[index].width,
+                  closeTo(normalTransport[index].width, .01),
+                );
+                expect(
+                  resizedTransport[index].height,
+                  closeTo(normalTransport[index].height, .01),
+                );
+                if (index > 0) {
+                  expect(
+                    resizedTransport[index].left,
+                    greaterThanOrEqualTo(resizedTransport[index - 1].right),
+                  );
+                }
+              }
+              if (resizedSize.width == 1920 && textScale == 1) {
+                expect(resizedControls.width, greaterThan(1000));
+                expect(resizedSeek.width, greaterThan(900));
+              }
+              expect(tester.takeException(), isNull);
+            }
+            expect(controlRects.first, normalControls);
+            expect(controlRects.last, normalControls);
+            expect(
+              transportSpans[2],
+              greaterThan(transportSpans.first),
+              reason: '最大化窗口应增加播放按钮间距并保持按钮本身尺寸',
+            );
+          }
           clock.publish(10000, status: IkPlaybackClockStatus.paused);
           await tester.pump();
           await tester.pumpWidget(const SizedBox());
           await tester.pump();
           await clock.close();
+          if (!responsive) {
+            expect(normalControls.width, lessThanOrEqualTo(680));
+          } else if (size.width >= 1920 && textScale == 1) {
+            expect(
+              normalControls.width,
+              greaterThan(1000),
+              reason: '最大化窗口的播放区应利用两侧内容之外的可用宽度',
+            );
+            expect(
+              normalSeek.width,
+              greaterThan(900),
+              reason: '最大化窗口的进度轨道应随可用宽度扩展',
+            );
+          }
         },
       );
     }

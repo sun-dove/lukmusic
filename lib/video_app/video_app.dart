@@ -140,7 +140,7 @@ IkPlaybackBar _workspacePlaybackBar({
     );
   }
   if (balancedLayout) {
-    return IkPlaybackBar.seekPreview(
+    return IkPlaybackBar.responsive(
       onOpen: onOpen,
       onAudio: onAudio,
       onComments: onComments,

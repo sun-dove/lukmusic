@@ -83,7 +83,8 @@ class IkPlaybackBar extends ConsumerWidget {
        _stableSeekSemantics = false,
        contentAdaptive = false,
        windowEdges = false,
-       contextualErrors = false;
+       contextualErrors = false,
+       _responsiveLayout = false;
   const IkPlaybackBar.aligned({
     super.key,
     required this.onOpen,
@@ -99,7 +100,8 @@ class IkPlaybackBar extends ConsumerWidget {
        seekSessionKey = null,
        noticeVisible = true,
        _anchorSongStart = false,
-       _stableSeekSemantics = true;
+       _stableSeekSemantics = true,
+       _responsiveLayout = false;
   const IkPlaybackBar.anchoredSong({
     super.key,
     required this.onOpen,
@@ -115,7 +117,8 @@ class IkPlaybackBar extends ConsumerWidget {
        _stableSeekSemantics = true,
        balancedLayout = true,
        contentAdaptive = true,
-       windowEdges = true;
+       windowEdges = true,
+       _responsiveLayout = false;
   const IkPlaybackBar.adaptiveAuxiliary({
     super.key,
     required this.onOpen,
@@ -131,7 +134,8 @@ class IkPlaybackBar extends ConsumerWidget {
        _stableSeekSemantics = true,
        balancedLayout = true,
        contentAdaptive = true,
-       windowEdges = true;
+       windowEdges = true,
+       _responsiveLayout = false;
   const IkPlaybackBar.seekPreview({
     super.key,
     required this.onOpen,
@@ -147,7 +151,25 @@ class IkPlaybackBar extends ConsumerWidget {
        _stableSeekSemantics = true,
        balancedLayout = true,
        contentAdaptive = true,
-       windowEdges = true;
+       windowEdges = true,
+       _responsiveLayout = false;
+  const IkPlaybackBar.responsive({
+    super.key,
+    required this.onOpen,
+    required this.onAudio,
+    this.onComments,
+    this.contextualErrors = false,
+    this.inlineLyrics = false,
+    this.noticeVisible = true,
+    this.seekSessionKey,
+  }) : _adaptiveAuxiliary = true,
+       _seekPreview = true,
+       _anchorSongStart = true,
+       _stableSeekSemantics = true,
+       balancedLayout = true,
+       contentAdaptive = true,
+       windowEdges = true,
+       _responsiveLayout = true;
   final VoidCallback? onOpen;
   final VoidCallback onAudio;
   final ValueChanged<Song>? onComments;
@@ -157,6 +179,7 @@ class IkPlaybackBar extends ConsumerWidget {
   final bool noticeVisible;
   final bool _anchorSongStart;
   final bool _stableSeekSemantics;
+  final bool _responsiveLayout;
   final bool contextualErrors;
   final bool inlineLyrics;
   final bool balancedLayout;
@@ -459,10 +482,31 @@ class IkPlaybackBar extends ConsumerWidget {
           color: player.repeatMode == RepeatMode.off ? null : scheme.primary,
         ),
     ];
-    final transport = Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: transportButtons,
-    );
+    final transport = _responsiveLayout
+        ? LayoutBuilder(
+            builder: (context, constraints) {
+              final spacing = ((constraints.maxWidth - 280) / 24)
+                  .clamp(0.0, 20.0)
+                  .toDouble();
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (
+                    var index = 0;
+                    index < transportButtons.length;
+                    index++
+                  ) ...[
+                    if (index > 0) SizedBox(width: spacing),
+                    transportButtons[index],
+                  ],
+                ],
+              );
+            },
+          )
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: transportButtons,
+          );
     final progress = IkPlaybackProgress(
       clock: ref.watch(ikPlaybackClockProvider),
       songKey: song == null ? null : '${song.platform.name}:${song.id}',
@@ -798,9 +842,12 @@ class IkPlaybackBar extends ConsumerWidget {
                   final contentWidth = contentAdaptive
                       ? size.maxWidth
                       : size.maxWidth.clamp(0.0, 1560.0).toDouble();
+                  final centerMaximum = _responsiveLayout
+                      ? contentWidth
+                      : 680.0;
                   var centerWidth =
                       (contentWidth - 2 * (roomyToolsWidth + groupGap))
-                          .clamp(0.0, 680.0)
+                          .clamp(0.0, centerMaximum)
                           .toDouble();
                   final minimumCenterWidth = 240 + 40 * scale;
                   if (centerWidth >= minimumCenterWidth) {
