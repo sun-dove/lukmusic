@@ -449,7 +449,35 @@ void main() {
             matching: find.byType(IconButton),
           );
           final normalButton = tester.getRect(playButton);
-          expect(normalControls.center.dx, closeTo(size.width / 2, .01));
+          Rect rightmostLeftContent() {
+            final rects = <Rect>[];
+            for (final key in [
+              const ValueKey('ik-bar-song-information'),
+              const ValueKey('ik-bar-like'),
+              const ValueKey('ik-bar-comments'),
+              const ValueKey('ik-bar-current-lyrics'),
+            ]) {
+              final finder = find.byKey(key);
+              if (finder.evaluate().isNotEmpty) {
+                rects.add(tester.getRect(finder));
+              }
+            }
+            return rects.reduce(
+              (left, right) => left.right >= right.right ? left : right,
+            );
+          }
+          final normalLeftContent = rightmostLeftContent();
+          final normalVolume = tester.getRect(volumeToggle);
+          final fluidLayout = find.byKey(
+            const ValueKey('ik-bar-fluid-layout'),
+          );
+          if (!responsive) {
+            expect(normalControls.center.dx, closeTo(size.width / 2, .01));
+          }
+          if (responsive && fluidLayout.evaluate().isNotEmpty) {
+            expect(normalSeek.left - normalLeftContent.right, lessThan(65));
+            expect(normalVolume.left - normalSeek.right, lessThan(65));
+          }
           expect(tester.takeException(), isNull);
 
           Future<void> checkLayout({
@@ -588,6 +616,10 @@ void main() {
                 find.byKey(const ValueKey('ik-bar-seek')),
               );
               final resizedVolumeToggle = tester.getRect(volumeToggle);
+              final resizedLeftContent = rightmostLeftContent();
+              final resizedFluidLayout = find.byKey(
+                const ValueKey('ik-bar-fluid-layout'),
+              );
               final resizedTransport = [
                 for (var index = 0; index < 5; index++)
                   tester.getRect(transportButtons.at(index)),
@@ -598,10 +630,6 @@ void main() {
                     resizedTransport.first.center.dx,
               );
               expect(
-                resizedControls.center.dx,
-                closeTo(resizedSize.width / 2, .01),
-              );
-              expect(
                 resizedSeek.left,
                 greaterThanOrEqualTo(resizedControls.left),
               );
@@ -609,14 +637,16 @@ void main() {
                 resizedSeek.right,
                 lessThanOrEqualTo(resizedControls.right),
               );
-              if (!fullPage &&
-                  size.width >= 1920 &&
-                  resizedSize.width >= 1920 &&
-                  textScale == 1) {
+              if (resizedFluidLayout.evaluate().isNotEmpty) {
+                expect(
+                  resizedSeek.left - resizedLeftContent.right,
+                  lessThan(65),
+                  reason: '左侧内容与进度条之间不应保留大块空白',
+                );
                 expect(
                   resizedVolumeToggle.left - resizedSeek.right,
                   lessThan(65),
-                  reason: '宽屏右侧工具组不应把多余空白全部留在进度条右侧',
+                  reason: '右侧工具组与进度条之间不应保留大块空白',
                 );
               }
               for (var index = 0; index < 5; index++) {

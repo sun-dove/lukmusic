@@ -283,6 +283,7 @@ class IkPlaybackBar extends ConsumerWidget {
         );
     final scheme = Theme.of(context).colorScheme;
     final songInformation = InkWell(
+      key: const ValueKey('ik-bar-song-information'),
       onTap: song == null ? null : onOpen,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
@@ -773,7 +774,8 @@ class IkPlaybackBar extends ConsumerWidget {
                 )
               : SizedBox(width: width, child: supplement);
           // 按同一窗口能容纳的最长歌手信息决定换行，避免切歌改变底栏高度。
-          final extraSongWidth = stableTools ? maximumSongWidth - songWidth : 0;
+          final extraSongWidth =
+              stableTools && !hugContent ? maximumSongWidth - songWidth : 0;
           if (availableSupplement >= supplementMinimum + extraSongWidth) {
             return Row(
               mainAxisSize: MainAxisSize.min,
@@ -858,15 +860,65 @@ class IkPlaybackBar extends ConsumerWidget {
                   final contentWidth = contentAdaptive
                       ? size.maxWidth
                       : size.maxWidth.clamp(0.0, 1560.0).toDouble();
-                  final centerMaximum = _responsiveLayout
-                      ? contentWidth
-                      : 680.0;
+                  final minimumCenterWidth = 240 + 40 * scale;
+                  if (_responsiveLayout) {
+                    final songScale =
+                        MediaQuery.textScalerOf(context).scale(13) / 13;
+                    final songWidth = naturalSongWidth(context)
+                        .clamp(64.0, 64 + 148 * songScale)
+                        .toDouble();
+                    final sideButtonsWidth =
+                        (likeButton == null ? 0 : 46) +
+                        (commentsButton == null ? 0 : commentsGap + 40);
+                    final supplementWidth = inlineLyrics && song != null
+                        ? 12 + 120 * songScale
+                        : 0.0;
+                    final leftWidth =
+                        songWidth + sideButtonsWidth + supplementWidth;
+                    final centerWidth =
+                        contentWidth -
+                        leftWidth -
+                        roomyToolsWidth -
+                        2 * groupGap;
+                    if (centerWidth >= minimumCenterWidth) {
+                      final left = leftSongAndLyrics(
+                        playbackNotice: compactNotice,
+                        hugContent: contentAdaptive,
+                      );
+                      return Center(
+                        child: SizedBox(
+                          width: contentWidth,
+                          child: Row(
+                            key: const ValueKey('ik-bar-fluid-layout'),
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              SizedBox(width: leftWidth, child: left),
+                              const SizedBox(width: groupGap),
+                              Expanded(
+                                key: const ValueKey(
+                                  'ik-bar-centered-controls',
+                                ),
+                                child: controls,
+                              ),
+                              const SizedBox(width: groupGap),
+                              SizedBox(
+                                width: roomyToolsWidth,
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: roomyTools(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                  }
                   var centerWidth =
                       (contentWidth - 2 * (roomyToolsWidth + groupGap))
-                          .clamp(0.0, centerMaximum)
+                          .clamp(0.0, 680.0)
                           .toDouble();
-                  final minimumCenterWidth = 240 + 40 * scale;
-                  if (centerWidth >= minimumCenterWidth) {
+                  if (!_responsiveLayout && centerWidth >= minimumCenterWidth) {
                     if (_adaptiveAuxiliary && inlineLyrics && song != null) {
                       final songScale =
                           MediaQuery.textScalerOf(context).scale(13) / 13;
