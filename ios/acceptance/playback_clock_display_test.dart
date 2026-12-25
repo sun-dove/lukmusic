@@ -428,6 +428,11 @@ void main() {
           final normalSeek = tester.getRect(
             find.byKey(const ValueKey('ik-bar-seek')),
           );
+          final volumeToggle = find.byKey(
+            const ValueKey('ik-bar-volume-toggle'),
+          );
+          expect(volumeToggle, findsOneWidget);
+          final normalVolumeToggle = tester.getRect(volumeToggle);
           final transportButtons = find.descendant(
             of: controls,
             matching: find.byType(IconButton),
@@ -467,14 +472,27 @@ void main() {
             final currentSeek = tester.getRect(
               find.byKey(const ValueKey('ik-bar-seek')),
             );
+            final currentVolumeToggle = tester.getRect(volumeToggle);
             final currentTransport = [
               for (var index = 0; index < 5; index++)
                 tester.getRect(transportButtons.at(index)),
             ];
             if (error == null) {
               expect(
-                [currentControls, currentBar, currentSeek, currentTransport],
-                [normalControls, normalBar, normalSeek, normalTransport],
+                [
+                  currentControls,
+                  currentBar,
+                  currentSeek,
+                  currentVolumeToggle,
+                  currentTransport,
+                ],
+                [
+                  normalControls,
+                  normalBar,
+                  normalSeek,
+                  normalVolumeToggle,
+                  normalTransport,
+                ],
                 reason:
                     'centered controls or playback bar changed after preparing=$preparing',
               );
@@ -482,6 +500,7 @@ void main() {
               expect(currentSeek.left, normalSeek.left);
               expect(currentSeek.right, normalSeek.right);
               expect(currentSeek.size, normalSeek.size);
+              expect(currentVolumeToggle, normalVolumeToggle);
               for (var index = 0; index < 5; index++) {
                 expect(
                   currentTransport[index].left,
@@ -557,6 +576,15 @@ void main() {
           await checkLayout(preparing: false, error: '全部音源尝试失败');
           await checkLayout(preparing: true);
           await checkLayout(preparing: false);
+          if (fullPage) {
+            final like = tester.getRect(
+              find.byKey(const ValueKey('ik-bar-like')),
+            );
+            final comments = tester.getRect(
+              find.byKey(const ValueKey('ik-bar-comments')),
+            );
+            expect(comments.left - like.right, closeTo(8, .01));
+          }
           if (responsive && size.width == 1280) {
             final controlRects = <Rect>[];
             final transportSpans = <double>[];
@@ -574,6 +602,7 @@ void main() {
               final resizedSeek = tester.getRect(
                 find.byKey(const ValueKey('ik-bar-seek')),
               );
+              final resizedVolumeToggle = tester.getRect(volumeToggle);
               final resizedTransport = [
                 for (var index = 0; index < 5; index++)
                   tester.getRect(transportButtons.at(index)),
@@ -595,6 +624,13 @@ void main() {
                 resizedSeek.right,
                 lessThanOrEqualTo(resizedControls.right),
               );
+              if (!fullPage) {
+                expect(
+                  resizedVolumeToggle.left - resizedSeek.right,
+                  lessThan(65),
+                  reason: '宽屏右侧工具组不应把多余空白全部留在进度条右侧',
+                );
+              }
               for (var index = 0; index < 5; index++) {
                 expect(
                   resizedTransport[index].width,

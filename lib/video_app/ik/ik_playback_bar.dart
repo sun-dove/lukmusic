@@ -325,6 +325,7 @@ class IkPlaybackBar extends ConsumerWidget {
     final likeButton = song == null
         ? null
         : IconButton(
+            key: const ValueKey('ik-bar-like'),
             tooltip: liked ? VideoStrings.unlike : VideoStrings.like,
             onPressed: likeAction.busy
                 ? null
@@ -343,11 +344,15 @@ class IkPlaybackBar extends ConsumerWidget {
             onPressed: () => onComments!(song),
             icon: const IkSongCommentIcon(size: 19),
           );
+    const commentsGap = 8.0;
     final title = Row(
       children: [
         Expanded(child: songInformation),
         ?likeButton,
-        ?commentsButton,
+        if (commentsButton != null) ...[
+          const SizedBox(width: commentsGap),
+          commentsButton,
+        ],
       ],
     );
     Widget wideTitle() => !inlineLyrics || song == null
@@ -379,7 +384,10 @@ class IkPlaybackBar extends ConsumerWidget {
                   ),
                   const SizedBox(width: 8),
                   ?likeButton,
-                  ?commentsButton,
+                  if (commentsButton != null) ...[
+                    const SizedBox(width: commentsGap),
+                    commentsButton,
+                  ],
                 ],
               );
             },
@@ -555,6 +563,7 @@ class IkPlaybackBar extends ConsumerWidget {
       child: Row(
         children: [
           IconButton(
+            key: const ValueKey('ik-bar-volume-toggle'),
             tooltip:
                 '${IkWorkspaceStrings.volume} ${(gain.gain * 100).round()}%',
             onPressed: () => ref.read(ikUserGainProvider.notifier).toggleMute(),
@@ -696,7 +705,11 @@ class IkPlaybackBar extends ConsumerWidget {
           final commentsWidth = commentsButton == null ? 0.0 : 40.0;
           final naturalWidth = naturalSongWidth(context);
           final maximumSongWidth =
-              (size.maxWidth - heartWidth - heartGap - commentsWidth)
+              (size.maxWidth -
+                      heartWidth -
+                      heartGap -
+                      (commentsButton == null ? 0 : commentsGap) -
+                      commentsWidth)
                   .clamp(64.0, 64 + 148 * scale)
                   .toDouble();
           final songWidth = naturalWidth < maximumSongWidth
@@ -710,12 +723,14 @@ class IkPlaybackBar extends ConsumerWidget {
                 SizedBox(width: heartGap),
                 SizedBox(width: heartWidth, height: 40, child: likeButton),
               ],
-              if (commentsButton != null)
+              if (commentsButton != null) ...[
+                const SizedBox(width: commentsGap),
                 SizedBox(
                   width: commentsWidth,
                   height: 40,
                   child: commentsButton,
                 ),
+              ],
             ],
           );
           final Widget? supplement =
@@ -745,6 +760,7 @@ class IkPlaybackBar extends ConsumerWidget {
               songWidth -
               heartWidth -
               heartGap -
+              (commentsButton == null ? 0 : commentsGap) -
               commentsWidth -
               12;
           final supplementMinimum =
@@ -862,6 +878,7 @@ class IkPlaybackBar extends ConsumerWidget {
                       final requiredLeft =
                           songWidth +
                           (likeButton == null ? 0 : 46) +
+                          (commentsButton == null ? 0 : commentsGap) +
                           (commentsButton == null ? 0 : 40) +
                           12 +
                           120 * songScale +
@@ -921,7 +938,9 @@ class IkPlaybackBar extends ConsumerWidget {
                             Expanded(
                               child: contentAdaptive
                                   ? Align(
-                                      alignment: stableTools
+                                      alignment: _responsiveLayout && inlineLyrics
+                                          ? Alignment.center
+                                          : stableTools
                                           ? Alignment.centerRight
                                           : Alignment(2 * outward - 1, 0),
                                       child: roomyTools(),
