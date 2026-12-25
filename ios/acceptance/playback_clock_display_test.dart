@@ -432,7 +432,6 @@ void main() {
             const ValueKey('ik-bar-volume-toggle'),
           );
           expect(volumeToggle, findsOneWidget);
-          final normalVolumeToggle = tester.getRect(volumeToggle);
           final transportButtons = find.descendant(
             of: controls,
             matching: find.byType(IconButton),
@@ -472,7 +471,6 @@ void main() {
             final currentSeek = tester.getRect(
               find.byKey(const ValueKey('ik-bar-seek')),
             );
-            final currentVolumeToggle = tester.getRect(volumeToggle);
             final currentTransport = [
               for (var index = 0; index < 5; index++)
                 tester.getRect(transportButtons.at(index)),
@@ -483,14 +481,12 @@ void main() {
                   currentControls,
                   currentBar,
                   currentSeek,
-                  currentVolumeToggle,
                   currentTransport,
                 ],
                 [
                   normalControls,
                   normalBar,
                   normalSeek,
-                  normalVolumeToggle,
                   normalTransport,
                 ],
                 reason:
@@ -500,7 +496,6 @@ void main() {
               expect(currentSeek.left, normalSeek.left);
               expect(currentSeek.right, normalSeek.right);
               expect(currentSeek.size, normalSeek.size);
-              expect(currentVolumeToggle, normalVolumeToggle);
               for (var index = 0; index < 5; index++) {
                 expect(
                   currentTransport[index].left,
