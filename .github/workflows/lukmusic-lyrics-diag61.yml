@@ -1,0 +1,117 @@
+name: LukMusic 61 灵动岛终止诊断
+on:
+  push:
+    branches: [codex/diag61-lyrics-26dec-01a2afac]
+
+permissions:
+  contents: read
+
+env:
+  PUB_HOSTED_URL: https://pub.flutter-io.cn
+  FLUTTER_XCODE_OTHER_SWIFT_FLAGS: '$(inherited) -D LUK_PERSONAL_LYRICS -D LUK_LYRICS_DIAGNOSTICS'
+
+jobs:
+  diagnostic:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: device
+            runner: xcode-27
+            xcode: '27.2'
+          - target: simulator
+            runner: macos-15
+            xcode: '26.2'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 核对工具链和个人版配置
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          flutter --version
+          flutter config --no-enable-swift-package-manager
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          python3 scripts/verify_public_source_inputs.py
+          cp pubspec.lock "$RUNNER_TEMP/hosted.lock"
+          python3 scripts/prepare_ios_effects.py
+          flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("依赖不匹配") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio" && a == b' "$RUNNER_TEMP/hosted.lock"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          version = json.loads(Path('lukmusic-version.json').read_text())
+          assert version['version'] == '0.6.7' and int(version['build']) == 61
+          flags = json.loads(Path('ios/lukmusic-defines.json').read_text())
+          flags.update(IK_IOS_EFFECTS=True, IK_CLEAR_IMPULSE_PREVIEW=True)
+          (Path(os.environ['RUNNER_TEMP']) / 'defines.json').write_text(json.dumps(flags))
+          PY
+      - name: 编译 arm64 诊断宿主并检查标记
+        if: matrix.target == 'device'
+        run: |
+          set -euo pipefail
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart             --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name 0.6.7 --build-number 61
+          python3 - <<'PY'
+          from pathlib import Path
+          runner = Path('build/ios/iphoneos/Runner.app/Runner').read_bytes()
+          for key in (b'inlineDesktopLyrics', b'LukMusic.LyricsHandoff', b'LukMusic.LyricsDiag61',
+                      b'plugin.willTerminate', b'activity.end.return', b'scene.discard.session',
+                      b'scene.disconnected', b'retire.task.begin', b'retire.submitted'):
+              assert key in runner, key
+          PY
+          shasum -a 256 build/ios/iphoneos/Runner.app/Runner
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'device'
+        with:
+          name: LyricsDiag61-arm64
+          path: build/ios/iphoneos/Runner.app/Runner
+          if-no-files-found: error
+          retention-days: 1
+      - name: 运行音频和系统歌词专项 Flutter 验收
+        if: matrix.target == 'simulator'
+        run: |
+          set -euo pipefail
+          flutter test --no-pub --reporter expanded --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart
+          flutter test --no-pub --reporter expanded --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_system_lyrics_test.dart
+      - name: 执行全部 LukSystemLyricsTests
+        if: matrix.target == 'simulator'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          catalog = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))
+          rows = [(rt, d) for rt, group in catalog['devices'].items() if '.iOS-' in rt for d in group if d['name'].startswith('iPhone 1')]
+          runtime, device = max(rows, key=lambda pair: (pair[0].endswith('iOS-26-2'), pair[1]['state']=='Booted', pair[1]['name']=='iPhone 17', pair[0]))
+          print(device['name'], runtime, flush=True)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True, timeout=720)
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              print('IOS_DEVICE=' + device['udid'], file=f)
+          PY
+          mkdir -p build/ios/lukmusic-pcm-fixtures
+          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name 0.6.7 --build-number 61
+      - name: 核对系统歌词用例执行数与结果
+        if: matrix.target == 'simulator'
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug             -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Lyrics.xcresult"             -only-testing:RunnerTests/LukSystemLyricsTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios"             OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Lyrics.xcresult" --format json > "$RUNNER_TEMP/summary.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          n = len(re.findall(r'\bfunc test\w+\s*\(', Path('ios/RunnerTests/LukSystemLyricsTests.swift').read_text()))
+          s = json.loads((Path(os.environ['RUNNER_TEMP']) / 'summary.json').read_text())
+          print({k:s[k] for k in ('totalTestCount','passedTests','skippedTests','failedTests')})
+          assert n > 0 and s['totalTestCount'] == s['passedTests'] == n and not s['skippedTests'] and not s['failedTests']
+          PY

@@ -2,6 +2,27 @@ import ActivityKit
 import AVKit
 import Flutter
 import WidgetKit
+#if LUK_LYRICS_DIAGNOSTICS
+import OSLog
+
+enum LukLyricsTrace {
+  private static let log = Logger(subsystem: "app.videomusic.player", category: "LukMusic.LyricsDiag61")
+
+  // 直接写入统一日志。进程结束后，用同一活动 ID 对照系统服务的移除记录。
+  static func record(_ phase: String, _ item: Activity<LukLyricsActivity>? = nil,
+                     scene: UISceneSession? = nil, detail: String = "") {
+    let uptime = DispatchTime.now().uptimeNanoseconds
+    var fields = "\(phase) t=\(uptime) process=\(LukSystemLyricsPlugin.activitySession)"
+    if let item {
+      fields += " id=\(item.id) owner=\(item.attributes.session) state=\(item.activityState)"
+    }
+    if let scene {
+      fields += " scene=\(scene.persistentIdentifier) role=\(scene.role.rawValue)"
+    }
+    log.notice("LukMusic.LyricsDiag61 \(fields, privacy: .public) \(detail, privacy: .public)")
+  }
+}
+#endif
 
 struct LukLyricsPublication {
   typealias Content = LukLyricsActivity.ContentState
@@ -158,6 +179,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIScene.didActivateNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
       name: UIApplication.willTerminateNotification, object: nil)
+#if LUK_LYRICS_DIAGNOSTICS
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneDisconnected(_:)),
+      name: UIScene.didDisconnectNotification, object: nil)
+    LukLyricsTrace.record("plugin.observer.ready")
+#endif
 #if LUK_PERSONAL_LYRICS
     NotificationCenter.default.addObserver(self, selector: #selector(leavingPlayer(_:)),
       name: UIApplication.willResignActiveNotification, object: nil)
@@ -382,6 +408,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       if timeline.key.isEmpty {
         if picture.prepared { picture.stop() }
         resumeAfterUnlock = false
+#if LUK_LYRICS_DIAGNOSTICS
+        LukLyricsTrace.record("end.emptyQueue", activity)
+#endif
         endActivity()
       } else {
         picture.refresh(force: args["discontinuity"] as? Bool == true)
@@ -438,6 +467,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           }
           let new = try Activity.request(attributes: LukLyricsActivity(session: Self.activitySession),
             content: currentContent(at: Date()), pushType: nil)
+#if LUK_LYRICS_DIAGNOSTICS
+          LukLyricsTrace.record("activity.request.created", new)
+#endif
           observe(new); notify()
         } else {
           publish(force: true)
@@ -446,6 +478,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       } catch { result(failure("live_failed", error.localizedDescription)) }
     case "stopLock":
       resumeAfterUnlock = false
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("end.stopLock", activity)
+#endif
       endActivity(); result(state)
     default: result(FlutterMethodNotImplemented)
     }
@@ -470,6 +505,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     if let current = activity {
       resumeAfterUnlock = !dismissed && (current.activityState == .active || current.activityState == .stale)
     }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("end.lockPolicy", activity)
+#endif
     endActivity()
   }
 
@@ -488,17 +526,32 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   @objc private func enteredBackground(_ notification: Notification) {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("application.background", activity)
+#endif
     guard ready, activity != nil else { return }
     publish(force: true)
   }
 
   @objc private func terminating(_ notification: Notification) {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("plugin.willTerminate")
+#endif
     ready = false
     resumeAfterUnlock = false
     endActivity()
   }
 
+#if LUK_LYRICS_DIAGNOSTICS
+  @objc private func sceneDisconnected(_ notification: Notification) {
+    LukLyricsTrace.record("scene.disconnected", activity, scene: (notification.object as? UIScene)?.session)
+  }
+
+#endif
   @objc private func sceneEnteredBackground(_ notification: Notification) {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.background", activity, scene: (notification.object as? UIScene)?.session)
+#endif
     // 画中画仍在前台时，播放器所在场景可先于应用进入后台。
     guard desktopActive || picture.desktopLyrics, let scene = notification.object as? UIWindowScene,
           scene.session.role == .windowApplication else { return }
@@ -507,6 +560,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func sceneActivated(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.foreground", activity, scene: scene.session, detail: notification.name.rawValue)
+#endif
     picture.returnToInline(in: scene)
   }
 
@@ -544,6 +600,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func retirePreviousProcessActivities() {
     // 新进程没有继续播放旧会话；保留同进程前后台切换时仍在使用的活动。
     for item in Activity<LukLyricsActivity>.activities where Self.shouldRetireActivity(session: item.attributes.session) {
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("end.previousProcess", item)
+#endif
       retire(item)
     }
   }
@@ -557,6 +616,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     observation?.cancel()
     observation = Task { @MainActor [weak self] in
       for await status in current.activityStateUpdates {
+#if LUK_LYRICS_DIAGNOSTICS
+        LukLyricsTrace.record("activity.state", current, detail: "event=\(status)")
+#endif
         guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
         if status == .ended || status == .dismissed {
           self.dismissed = status == .dismissed
@@ -581,21 +643,40 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func endActivity() {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("end.local", activity)
+#endif
     // 系统枚举和本地句柄可能暂时不一致，两边都要收回。retire 按活动 ID 去重。
     if let current = activity {
       detachActivity()
       retire(current)
     }
     for item in Activity<LukLyricsActivity>.activities {
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("end.enumerated", item)
+#endif
       retire(item)
     }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("end.enumerationComplete")
+#endif
     notify()
   }
 
   private func retire(_ old: Activity<LukLyricsActivity>) {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("retire.candidate", old, detail: "inFlight=\(retiring.contains(old.id))")
+#endif
     guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
     Task { @MainActor [weak self] in
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("retire.task.begin", old)
+      LukLyricsTrace.record("activity.end.call", old)
+#endif
       await old.end(ActivityContent(state: .retired, staleDate: nil), dismissalPolicy: .immediate)
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("activity.end.return", old)
+#endif
       guard let self else { return }
       self.retiring.remove(old.id)
       if self.resumeAfterUnlock && !self.waitingForUnlock && self.retiring.isEmpty {
@@ -603,6 +684,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         self.channel.invokeMethod("refresh", arguments: [:])
       }
     }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("retire.submitted", old)
+#endif
   }
 
   private func schedule() {
@@ -677,11 +761,17 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     publication?.cancel()
     publication = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.activity?.id == current.id else { return }
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
+#endif
       if #available(iOS 17.2, *) {
         await current.update(content, timestamp: timestamp)
       } else {
         await current.update(content)
       }
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("activity.update.return", current, detail: "ticket=\(ticket)")
+#endif
       guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
       self.updates.finish(ticket)
       self.publication = nil
