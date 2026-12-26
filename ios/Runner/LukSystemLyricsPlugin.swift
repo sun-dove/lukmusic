@@ -2,6 +2,74 @@ import ActivityKit
 import AVKit
 import Flutter
 import WidgetKit
+#if LUK_LYRICS_SCENE_DISCARD
+// 单窗口下，只有本进程实际进入过前台的主场景可以留下断开快照。
+struct LukLyricsSceneDiscard {
+  typealias Item = (id: String, session: UUID, state: ActivityKit.ActivityState)
+
+  private let processSession: UUID
+  private var activeScene: String?
+  private var pending: (scene: String, ids: Set<String>)?
+
+  init(processSession: UUID) {
+    self.processSession = processSession
+  }
+
+  mutating func willConnect(role: UISceneSession.Role) {
+    guard role == .windowApplication else { return }
+    pending = nil
+    activeScene = nil
+  }
+
+  mutating func activate(_ id: String, role: UISceneSession.Role) {
+    guard role == .windowApplication else { return }
+    pending = nil
+    activeScene = id
+  }
+
+  mutating func disconnect(_ id: String, role: UISceneSession.Role, ids: Set<String>) {
+    guard role == .windowApplication, activeScene == id else { return }
+    activeScene = nil
+    pending = (id, ids)
+  }
+
+  mutating func take(_ id: String, role: UISceneSession.Role, current: Set<String>) -> Set<String> {
+    guard role == .windowApplication, let pending, pending.scene == id else { return [] }
+    self.pending = nil
+    return pending.ids.intersection(current)
+  }
+
+  func ids(local: Item?, listed: [Item], retiring: Set<String>) -> Set<String> {
+    var result = Set<String>()
+    func append(_ item: Item) {
+      guard item.session == processSession,
+            item.state == .active || item.state == .stale,
+            !retiring.contains(item.id) else { return }
+      result.insert(item.id)
+    }
+    if let local { append(local) }
+    for item in listed where item.id != local?.id { append(item) }
+    return result
+  }
+}
+
+// UIKit 在主线程同步转交通知。重复注册时各插件分离自己的句柄，同一 ID 只提交一次。
+final class LukLyricsDiscardEvent {
+  static let notification = Notification.Name("LukMusic.LyricsSceneDiscard")
+  let id: String
+  let role: UISceneSession.Role
+  private var claimed = Set<String>()
+
+  init(id: String, role: UISceneSession.Role) {
+    self.id = id
+    self.role = role
+  }
+
+  func claim(_ activityID: String) -> Bool {
+    claimed.insert(activityID).inserted
+  }
+}
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
 import OSLog
 
@@ -125,6 +193,9 @@ struct LukLyricsHandoff {
 
 final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   static let activitySession = UUID()
+#if LUK_LYRICS_SCENE_DISCARD
+  private var sceneDiscard = LukLyricsSceneDiscard(processSession: LukSystemLyricsPlugin.activitySession)
+#endif
 
   private let channel: FlutterMethodChannel
   private let picture = LukLyricsPicture()
@@ -179,9 +250,20 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: UIScene.didActivateNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
       name: UIApplication.willTerminateNotification, object: nil)
-#if LUK_LYRICS_DIAGNOSTICS
+#if LUK_LYRICS_DIAGNOSTICS || LUK_LYRICS_SCENE_DISCARD
     NotificationCenter.default.addObserver(self, selector: #selector(sceneDisconnected(_:)),
       name: UIScene.didDisconnectNotification, object: nil)
+#endif
+#if LUK_LYRICS_SCENE_DISCARD
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneConnecting(_:)),
+      name: UIScene.willConnectNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneDiscarded(_:)),
+      name: LukLyricsDiscardEvent.notification, object: nil)
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.discard.observer.ready")
+#endif
+#endif
+#if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("plugin.observer.ready")
 #endif
 #if LUK_PERSONAL_LYRICS
@@ -542,9 +624,51 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     endActivity()
   }
 
-#if LUK_LYRICS_DIAGNOSTICS
+#if LUK_LYRICS_DIAGNOSTICS || LUK_LYRICS_SCENE_DISCARD
   @objc private func sceneDisconnected(_ notification: Notification) {
+#if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.disconnected", activity, scene: (notification.object as? UIScene)?.session)
+#endif
+#if LUK_LYRICS_SCENE_DISCARD
+    guard let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication else { return }
+    let ids = sceneActivityIDs(Activity<LukLyricsActivity>.activities)
+    sceneDiscard.disconnect(scene.session.persistentIdentifier, role: scene.session.role, ids: ids)
+#endif
+  }
+
+#endif
+#if LUK_LYRICS_SCENE_DISCARD
+  @objc private func sceneConnecting(_ notification: Notification) {
+    guard let scene = notification.object as? UIWindowScene else { return }
+    sceneDiscard.willConnect(role: scene.session.role)
+  }
+
+  private func sceneActivityIDs(_ listed: [Activity<LukLyricsActivity>]) -> Set<String> {
+    func item(_ value: Activity<LukLyricsActivity>) -> LukLyricsSceneDiscard.Item {
+      (value.id, value.attributes.session, value.activityState)
+    }
+    return sceneDiscard.ids(local: activity.map(item), listed: listed.map(item), retiring: retiring)
+  }
+
+  @objc private func sceneDiscarded(_ notification: Notification) {
+    guard let event = notification.object as? LukLyricsDiscardEvent, event.role == .windowApplication else { return }
+    let listed = Activity<LukLyricsActivity>.activities
+    let currentIDs = sceneActivityIDs(listed)
+    var matched = sceneDiscard.take(event.id, role: event.role, current: currentIDs)
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.discard.checked", activity, detail: "scene=\(event.id) matched=\(matched.count)")
+#endif
+    guard !matched.isEmpty else { return }
+    // 只撤销匹配句柄的观察和发布。新句柄及其解锁恢复意图继续由原流程管理。
+    if let current = activity, matched.remove(current.id) != nil {
+      resumeAfterUnlock = false
+      detachActivity()
+      if event.claim(current.id) { retire(current) }
+      notify()
+    }
+    for item in listed where matched.contains(item.id) && event.claim(item.id) {
+      retire(item)
+    }
   }
 
 #endif
@@ -560,6 +684,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func sceneActivated(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
+#if LUK_LYRICS_SCENE_DISCARD
+    sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role)
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.foreground", activity, scene: scene.session, detail: notification.name.rawValue)
 #endif

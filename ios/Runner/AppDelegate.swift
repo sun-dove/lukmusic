@@ -3,11 +3,17 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-#if LUK_LYRICS_DIAGNOSTICS
+#if LUK_LYRICS_DIAGNOSTICS || LUK_LYRICS_SCENE_DISCARD
   // Flutter 3.47.5 的父代理没有实现这个可选方法。场景断开仍走 FlutterSceneDelegate。
   override func application(_ application: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
     for session in sessions {
+#if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("scene.discard.session", scene: session)
+#endif
+#if LUK_LYRICS_SCENE_DISCARD
+      let event = LukLyricsDiscardEvent(id: session.persistentIdentifier, role: session.role)
+      NotificationCenter.default.post(name: LukLyricsDiscardEvent.notification, object: event)
+#endif
     }
   }
 

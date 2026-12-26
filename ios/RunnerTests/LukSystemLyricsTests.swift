@@ -1,3 +1,6 @@
+#if LUK_LYRICS_SCENE_DISCARD
+import ActivityKit
+#endif
 import Foundation
 import SwiftUI
 import UIKit
@@ -26,6 +29,138 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertFalse(LukSystemLyricsPlugin.shouldRetireActivity(session: nextProcess, processSession: nextProcess))
   }
 
+#if LUK_LYRICS_SCENE_DISCARD
+  func testSceneDiscardRetiresLocalStaleActivityOnceWithEmptyEnumeration() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    let ids = gate.ids(local: ("local", process, .stale), listed: [], retiring: [])
+    XCTAssertEqual(ids, ["local"])
+    gate.activate("main", role: .windowApplication)
+    gate.disconnect("main", role: .windowApplication, ids: ids)
+    XCTAssertTrue(gate.take("other", role: .windowApplication, current: ids).isEmpty)
+    XCTAssertEqual(gate.take("main", role: .windowApplication, current: ids), ids)
+    XCTAssertTrue(gate.take("main", role: .windowApplication, current: ids).isEmpty)
+  }
+
+  func testSceneDiscardRequiresForegroundAndMatchingDisconnect() {
+    var gate = LukLyricsSceneDiscard(processSession: UUID())
+    gate.disconnect("main", role: .windowApplication, ids: ["a"])
+    XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+    gate.activate("main", role: .windowApplication)
+    gate.disconnect("other", role: .windowApplication, ids: ["a"])
+    XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+  }
+
+  func testSceneDiscardAfterReconnectOrReplacementKeepsCurrentActivity() {
+    var gate = LukLyricsSceneDiscard(processSession: UUID())
+    for next in [nil, "main", "replacement"] as [String?] {
+      gate.activate("main", role: .windowApplication)
+      gate.disconnect("main", role: .windowApplication, ids: ["a"])
+      if let next { gate.activate(next, role: .windowApplication) }
+      else { gate.willConnect(role: .windowApplication) }
+      XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+    }
+  }
+
+  func testSceneDiscardReplayCannotRetireNewProcessActivity() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.activate("new", role: .windowApplication)
+    let ids = gate.ids(local: ("newSong", process, .active), listed: [("oldSong", UUID(), .stale)], retiring: [])
+    XCTAssertEqual(ids, ["newSong"])
+    XCTAssertTrue(gate.take("previous", role: .windowApplication, current: ids).isEmpty)
+    gate.disconnect("new", role: .windowApplication, ids: ids)
+    XCTAssertTrue(gate.take("previous", role: .windowApplication, current: ids).isEmpty)
+    XCTAssertEqual(gate.take("new", role: .windowApplication, current: ids), ["newSong"])
+  }
+
+  func testSceneDiscardIgnoresPictureAndKeyboardEventsAtEveryStage() {
+    var gate = LukLyricsSceneDiscard(processSession: UUID())
+    for name in ["PGPictureInPictureSceneSessionRole", "Keyboard"] {
+      let role = UISceneSession.Role(rawValue: name)
+      gate.activate("main", role: role)
+      gate.disconnect("main", role: .windowApplication, ids: ["a"])
+      XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+      gate.activate("main", role: .windowApplication)
+      gate.disconnect("main", role: role, ids: ["a"])
+      XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+      gate.disconnect("main", role: .windowApplication, ids: ["a"])
+      gate.willConnect(role: role)
+      gate.activate("auxiliary", role: role)
+      XCTAssertTrue(gate.take("main", role: role, current: ["a"]).isEmpty)
+      XCTAssertEqual(gate.take("main", role: .windowApplication, current: ["a"]), ["a"])
+    }
+  }
+
+  func testSceneDiscardFreezesFirstDisconnectEvenWhenEmpty() {
+    var gate = LukLyricsSceneDiscard(processSession: UUID())
+    for first in [[], ["old"]] as [Set<String>] {
+      gate.activate("main", role: .windowApplication)
+      gate.disconnect("main", role: .windowApplication, ids: first)
+      gate.disconnect("main", role: .windowApplication, ids: ["new"])
+      XCTAssertEqual(gate.take("main", role: .windowApplication, current: ["old", "new"]), first)
+    }
+  }
+
+  func testSceneDiscardRechecksOwnershipAndKeepsNewHandle() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.activate("main", role: .windowApplication)
+    let bound = gate.ids(local: ("a", process, .active), listed: [
+      ("a", process, .active), ("b", process, .stale), ("c", process, .active), ("d", process, .active),
+    ], retiring: [])
+    XCTAssertEqual(bound, ["a", "b", "c", "d"])
+    gate.disconnect("main", role: .windowApplication, ids: bound)
+    let current = gate.ids(local: ("new", process, .active), listed: [
+      ("a", process, .stale), ("b", UUID(), .active), ("c", process, .ended), ("d", process, .dismissed),
+    ], retiring: [])
+    XCTAssertEqual(current, ["a", "new"])
+    XCTAssertEqual(gate.take("main", role: .windowApplication, current: current), ["a"])
+  }
+
+  func testSceneDiscardUsesListedActivityWhenLocalHandleIsMissing() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.activate("main", role: .windowApplication)
+    let ids = gate.ids(local: nil, listed: [("a", process, .active), ("b", process, .stale)], retiring: ["b"])
+    gate.disconnect("main", role: .windowApplication, ids: ids)
+    XCTAssertEqual(gate.take("main", role: .windowApplication, current: ["a", "b"]), ["a"])
+  }
+
+  func testSceneDiscardRespectsTerminalLocalHandleDespiteLaggingEnumeration() {
+    let process = UUID()
+    let gate = LukLyricsSceneDiscard(processSession: process)
+    let ids = gate.ids(local: ("a", process, .dismissed), listed: [("a", process, .active)], retiring: [])
+    XCTAssertTrue(ids.isEmpty)
+  }
+
+  func testSceneDiscardDefersToStopOrTerminateAlreadyInFlight() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.activate("main", role: .windowApplication)
+    gate.disconnect("main", role: .windowApplication, ids: ["a"])
+    let listed: [LukLyricsSceneDiscard.Item] = [("a", process, .active)]
+    let current = gate.ids(local: nil, listed: listed, retiring: ["a"])
+    XCTAssertTrue(gate.take("main", role: .windowApplication, current: current).isEmpty)
+    XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["a"]).isEmpty)
+  }
+
+  func testSceneDiscardClaimsEachIDOnceAcrossObserversAndLaterTermination() {
+    let event = LukLyricsDiscardEvent(id: "main", role: .windowApplication)
+    var retiring = Set<String>()
+    for _ in 0..<2 {
+      var gate = LukLyricsSceneDiscard(processSession: UUID())
+      gate.activate("main", role: .windowApplication)
+      gate.disconnect("main", role: .windowApplication, ids: ["a", "b"])
+      for id in gate.take(event.id, role: event.role, current: ["a", "b"]) where event.claim(id) {
+        XCTAssertTrue(retiring.insert(id).inserted)
+      }
+    }
+    XCTAssertEqual(retiring, ["a", "b"])
+    XCTAssertFalse(retiring.insert("a").inserted)
+  }
+
+#endif
   func testLyricsExpireWithoutFurtherCallbacksAndRenewOnTheNextPublication() throws {
     let anchor = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let plan = LukLyricsSchedule(anchorDate: anchor, anchorPosition: 0, speed: 1, offset: 0,
