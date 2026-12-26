@@ -16,11 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: device
-            runner: xcode-27
-            xcode: '27.2'
           - target: simulator
-            runner: macos-15
+            runner: macos-15-intel
             xcode: '26.2'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
