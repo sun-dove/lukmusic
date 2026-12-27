@@ -3,6 +3,7 @@ name: LukMusic G10 灵动岛模拟器画面验收
 on:
   push:
     branches: [codex/g10-lyrics-61-27dec-01a2b4e5]
+    paths: ['ios/Shared/LukLyricsActivity.swift']
 
 permissions:
   contents: read

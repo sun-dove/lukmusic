@@ -461,7 +461,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G10_TRACE
       if let activity {
         LukIslandTrace.record("sample", state: activity.content.state,
-          detail: "rev=\(timeline.revision) position=\(timeline.position) speed=\(timeline.speed)")
+          detail: "rev=\(timeline.revision) position=\(timeline.position) speed=\(timeline.speed) "
+            + timeline.islandTimingTrace())
       }
 #endif
 #if LUK_PERSONAL_LYRICS

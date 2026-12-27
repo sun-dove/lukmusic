@@ -189,6 +189,21 @@ struct LukLyricsTimeline {
 }
 
 extension LukLyricsTimeline {
+#if LUK_G10_TRACE
+  func islandTimingTrace() -> String {
+    let time = lyricTime(position)
+    let next = firstIndex(after: time)
+    let clock = "measured=\(measuredLyrics) offset=\(offset) lyricTime=\(time) sampleRow=\(next - 1)"
+    guard next > 0 else { return clock }
+    let line = lines[next - 1]
+    let end = next < lines.count ? lines[next].time : duration + offset
+    guard end.isFinite, end > line.time else { return clock }
+    let interval = line.scrollRange(until: end)
+    return clock + " rowStart=\(line.time) rowEnd=\(end) first=\(interval.lowerBound) last=\(interval.upperBound)"
+      + " characters=\(LukLyricsActivity.ContentState.islandText(line.text).count)"
+  }
+#endif
+
   // 只在已选中的本句内计算横移。实测模式下，即使计时器晚到也不能跨句。
   func islandMotion(for row: LukLyricsDisplay, at now: Double) -> LukLyricsActivity.IslandMotion? {
     let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
