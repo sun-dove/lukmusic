@@ -868,15 +868,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     if state.lyricSchedule == nil {
       state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: false)
     }
-#if LUK_G10_FIX
-    if #available(iOS 18.0, *), keepLyricsOnLock {
-      state.attachIslandInterval(from: timeline, at: now)
-      // 近期视图按换句截止补取。播放器停送后，已有定时器交付整份排程。
-      if let live = state.liveSamples {
-        deadline = live ? timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) } : state.displayUntil
-      }
-    }
-#endif
     // 逐句截止仍用于补采播放器位置。长句、无歌词和暂停时也给系统一个收尾时机。
     if let until = state.displayUntil { deadline = min(deadline ?? until, until) }
     return ActivityContent(state: state, staleDate: deadline)

@@ -88,9 +88,6 @@ struct LukLyricsTimeline {
   private(set) var position = 0.0
   private var desktopPosition = 0.0
   private var islandEntryPosition = 0.0
-#if LUK_G10_FIX
-  private var lastIslandSpeed: Double?
-#endif
   private(set) var observedAt = 0.0
   private var sampleRequested = false
   private var offset = 0.0
@@ -103,9 +100,6 @@ struct LukLyricsTimeline {
     let resetMotion = revision < 0 || song != key || values["discontinuity"] as? Bool == true
       || now - observedAt > 0.45
     revision = next
-#if LUK_G10_FIX
-    if song != key { lastIslandSpeed = nil }
-#endif
     if song != key { lines.removeAll(); desktopRenderMode = nil; key = song }
     if let input = values["lines"] as? [[String: Any]] {
       desktopRenderMode = (values["desktopRenderMode"] as? String).flatMap(DesktopRenderMode.init(rawValue:))
@@ -122,9 +116,6 @@ struct LukLyricsTimeline {
     desktopPosition = values["desktopPosition"] as? Double ?? position
     duration = max(0, values["duration"] as? Double ?? 0)
     speed = max(0, values["speed"] as? Double ?? 0)
-#if LUK_G10_FIX
-    if speed.isFinite, speed > 0 { lastIslandSpeed = speed }
-#endif
     playing = values["playing"] as? Bool ?? (speed > 0)
     measuredLyrics = values["measuredLyrics"] as? Bool ?? false
     if let appearance = values["style"] as? [String: Any] { style = LukLyricsStyle(appearance) }
@@ -198,36 +189,6 @@ struct LukLyricsTimeline {
 }
 
 extension LukLyricsTimeline {
-#if LUK_G10_FIX
-  fileprivate func islandInterval(for index: Int) -> ClosedRange<Double>? {
-    guard lines.indices.contains(index) else { return nil }
-    let end = index + 1 < lines.count ? lines[index + 1].time : duration + offset
-    guard end.isFinite, end > lines[index].time else { return nil }
-    return lines[index].scrollRange(until: end)
-  }
-
-  fileprivate func islandPresentation(for index: Int, range: ClosedRange<Double>) -> LukLyricsActivity.IslandMotion? {
-    guard measuredLyrics, let rate = lastIslandSpeed,
-          LukLyricsActivity.ContentState.islandText(lines[index].text).count > 2 else { return nil }
-    let span = (range.upperBound - range.lowerBound) / rate
-    let hold = min(0.18, span * 0.1)
-    let moving = span - 2 * hold
-    guard moving.isFinite, moving > 0 else { return nil }
-    let elapsed = (lyricTime(position) - range.lowerBound) / rate
-    let progress = min(1, max(0, (elapsed - hold) / moving))
-    let entry = ((lyricTime(islandEntryPosition) - range.lowerBound) / rate - hold) / moving
-    if speed == 0 || elapsed < 0 || (entry >= 1 && progress >= 1) {
-      return .init(fraction: progress, duration: 0, lineIndex: index)
-    }
-    // 行首停留与第一段共用一次提交。每个段内保持稳定，只在重入时从实测位置接上。
-    let steps = max(2, ceil(moving / 1.95))
-    let target = min(steps, floor(progress * steps) + 1)
-    let start = max((target - 1) / steps, min(entry, progress))
-    return .init(fraction: target / steps, duration: (target / steps - start) * moving,
-                 startFraction: start, lineIndex: index)
-  }
-#endif
-
   // 只在已选中的本句内计算横移。实测模式下，即使计时器晚到也不能跨句。
   func islandMotion(for row: LukLyricsDisplay, at now: Double) -> LukLyricsActivity.IslandMotion? {
     let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
@@ -400,29 +361,6 @@ extension LukLyricsTimeline {
     return end - time > 15 * speed || time < (schedule.lines.dropFirst().first?.time ?? end)
   }
 }
-
-#if LUK_G10_FIX
-extension LukLyricsActivity.ContentState {
-  mutating func attachIslandInterval(from timeline: LukLyricsTimeline, at uptime: Double? = nil) {
-    guard timeline.measuredLyrics else { return }
-    var updated = self
-    if let index = islandMotion?.lineIndex, let interval = timeline.islandInterval(for: index) {
-      if playing { updated.islandInterval = interval }
-      if let motion = timeline.islandPresentation(for: index, range: interval) {
-        updated.islandMotion = motion
-        let cursor = Int(motion.fraction * Double(max(0, line.count - 1)))
-        updated.islandCursor = cursor
-        updated.islandStart = cursor / Self.islandStep * Self.islandStep
-      }
-    }
-    if !playing { self = updated; return }
-    guard let lyricSchedule else { return }
-    // 先保留原来能压入的全部行，两个可选字段一起校验容量。
-    if let uptime { updated.liveSamples = uptime - timeline.observedAt <= 0.8 }
-    if LukLyricsSchedule.fits(lyricSchedule, in: updated) { self = updated }
-  }
-}
-#endif
 
 struct LukActivityScheduleCache {
   private var schedule: LukLyricsSchedule?

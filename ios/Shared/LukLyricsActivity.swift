@@ -27,10 +27,6 @@ struct LukLyricsActivity: ActivityAttributes {
     var islandMotion: IslandMotion?
     var lyricSchedule: Data? = nil
     var displayUntil: Date? = nil
-#if LUK_G10_FIX
-    var islandInterval: ClosedRange<Double>?
-    var liveSamples: Bool?
-#endif
 
     static let retired = Self(title: "", artist: "", line: "", detail: "", playing: false, displayUntil: .distantPast)
 
@@ -438,86 +434,7 @@ extension LukLyricsActivity.ContentState {
     var end: Date?
     // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
     let fraction: Double?
-#if LUK_G10_FIX
-    var presentation: LukLyricsActivity.IslandMotion?
-#endif
   }
-
-#if LUK_G10_FIX
-  func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
-    let parts = displaySegments(at: date, columns: columns, isStale: isStale)
-#if LUK_G11_FIX
-    // 系统可能一直显示首次归档。整行和岛上都必须保留已经排好的每一次换句。
-    guard liveSamples == true, playing, !isStale, islandInterval != nil,
-          let columns, columns > 0, let displayUntil, parts.last?.start == displayUntil else { return parts }
-    return refinedIslandSteps(parts, columns: columns)
-#else
-    guard liveSamples == true, !isStale, playing, let displayUntil,
-          let terminal = parts.last, terminal.start == displayUntil else { return parts }
-    // 只在换句点切开。预排中的同文重唱也从零开始，保留下一句和已开始的全部位置。
-    let horizon = date.addingTimeInterval(6)
-    let rows = parts.indices.dropFirst().filter { parts[$0].fraction == 0 }
-    guard let cut = rows.dropFirst().first(where: { (parts[$0].start ?? date) > horizon }),
-          cut < parts.count - 1 else { return parts }
-    var near = Array(parts.prefix(cut))
-    near[cut - 1].end = displayUntil
-    near.append(terminal)
-    return near
-#endif
-  }
-
-#if LUK_G11_FIX
-  private func refinedIslandSteps(_ parts: [DisplaySegment], columns: Int) -> [DisplaySegment] {
-    // 零进度标记新行，即使文字相同也单独计时。尾部被截断的行沿用原来的全部位置。
-    let starts = parts.indices.dropFirst().filter { parts[$0].fraction == 0 }
-    let rows = zip(starts, starts.dropFirst()).compactMap { first, next -> Range<Int>? in
-      guard parts[first].text.count > columns, parts[next - 1].fraction == 1,
-            parts[first].start != nil, parts[next].start != displayUntil else { return nil }
-      return first..<next
-    }
-    guard let near = rows.first, let start = parts[near.lowerBound].start,
-          let end = parts[near.upperBound].start else { return parts }
-    let span = end.timeIntervalSince(start)
-    let moving = span - 2 * min(0.18, span * 0.1)
-    let distance = parts[near.lowerBound].text.count - columns
-    let desired = min(48, max(distance, Int(ceil(min(moving, 12) / 0.4))))
-    let extra = desired - (near.count - 1)
-    guard extra > 0 else { return parts }
-
-    // 先用空位，再从最远的完整行借出可合并的中间位置。每步仍至少有一窗可读。
-    var available = max(0, 48 - parts.count)
-    var result = parts
-    func replaceSteps(in row: Range<Int>, with steps: Int) {
-      let text = parts[row.lowerBound].text
-      guard let origin = parts[row.lowerBound].start, let end = parts[row.upperBound].start else { return }
-      let span = end.timeIntervalSince(origin)
-      let hold = min(0.18, span * 0.1)
-      var start = origin
-      var replacement = [DisplaySegment]()
-      for step in 0...steps {
-        let fraction = Double(step) / Double(steps)
-        let next = Double(step + 1) / Double(steps)
-        let stop = step == steps ? end : origin.addingTimeInterval(hold + (span - 2 * hold) * next)
-        replacement.append(.init(text: text, start: start, end: stop, fraction: fraction))
-        start = stop
-      }
-      result.replaceSubrange(row, with: replacement)
-    }
-    for row in rows.dropFirst().reversed() {
-      if available >= extra { break }
-      let steps = row.count - 1
-      let minimum = (parts[row.lowerBound].text.count - 1) / columns
-      let saved = min(extra - available, steps - minimum)
-      if saved > 0 {
-        replaceSteps(in: row, with: steps - saved)
-        available += saved
-      }
-    }
-    if available > 0 { replaceSteps(in: near, with: min(desired, near.count - 1 + available)) }
-    return result
-  }
-#endif
-#endif
 
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
     let placeholder = columns == nil ? "打开播放器" : "♫"
@@ -527,11 +444,6 @@ extension LukLyricsActivity.ContentState {
     var parts: [DisplaySegment]
     if playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 {
       parts = schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
-#if LUK_G10_FIX
-      if let columns, let islandInterval {
-        schedule.completeIslandLine(&parts, columns: columns, interval: islandInterval)
-      }
-#endif
     } else {
       parts = [DisplaySegment(text: lyricLabel, start: nil, end: nil, fraction: nil)]
     }
@@ -546,50 +458,6 @@ extension LukLyricsActivity.ContentState {
 }
 
 extension LukLyricsSchedule {
-#if LUK_G10_FIX
-  private func movementDates(_ interval: ClosedRange<Double>) -> ClosedRange<Date>? {
-    let span = (interval.upperBound - interval.lowerBound) / speed
-    guard span.isFinite, span > 0 else { return nil }
-    let origin = anchorDate.addingTimeInterval((interval.lowerBound - offset - anchorPosition) / speed)
-    let hold = min(0.18, span * 0.1)
-    let start = origin.addingTimeInterval(hold)
-    let stop = origin.addingTimeInterval(span - hold)
-    guard start < stop else { return nil }
-    return start...stop
-  }
-
-  // 实时活动可能合并数次提交。用组件取得本句的时刻衔接，动画最多覆盖接下来的两秒。
-  private func presentation(of motion: LukLyricsActivity.IslandMotion, in window: ClosedRange<Date>,
-                            at date: Date) -> LukLyricsActivity.IslandMotion {
-    let moving = window.upperBound.timeIntervalSince(window.lowerBound)
-    let elapsed = date.timeIntervalSince(window.lowerBound)
-    let start = min(1, max(motion.startFraction ?? 0, elapsed / moving))
-    let remaining = max(0, window.upperBound.timeIntervalSince(date))
-    let target = remaining <= 2 ? 1 : min(1, start + (2 + min(0, elapsed)) / moving)
-    return .init(fraction: target, duration: min(2, remaining), startFraction: start, lineIndex: motion.lineIndex)
-  }
-
-  // 在原排程生成之后插入动画尚未覆盖的部分，保留下一行至原截止的全部位置。
-  fileprivate func completeIslandLine(_ parts: inout [LukLyricsActivity.ContentState.DisplaySegment],
-                                      columns: Int, interval: ClosedRange<Double>) {
-    guard columns > 0, let first = parts.first, first.text.count > columns,
-          let phase = first.presentation, phase.fraction < 1,
-          let window = movementDates(interval), let end = first.end, window.upperBound < end else { return }
-    let duration = window.upperBound.timeIntervalSince(window.lowerBound)
-    let distance = 1 - phase.fraction
-    let stops = min(48, max(first.text.count - columns, Int(ceil(min(duration, 12) / 0.4))))
-    let remaining = max(1, Int(ceil(distance * Double(stops))))
-    var tail = [LukLyricsActivity.ContentState.DisplaySegment]()
-    for step in 1...remaining {
-      let fraction = 1 - distance * Double(remaining - step) / Double(remaining)
-      let boundary = window.lowerBound.addingTimeInterval(duration * fraction)
-      if tail.isEmpty { parts[0].end = boundary } else { tail[tail.count - 1].end = boundary }
-      tail.append(.init(text: first.text, start: boundary, end: end, fraction: fraction))
-    }
-    parts.insert(contentsOf: tail, at: 1)
-  }
-#endif
-
   fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)
     -> [LukLyricsActivity.ContentState.DisplaySegment] {
     typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
@@ -612,9 +480,6 @@ extension LukLyricsSchedule {
       // 当前整行由 SwiftUI 平移。系统标记过期后才从已送达的位置接续，避免倒退或抢切。
       let useMotion = !isStale && (motion?.duration ?? 0) > 0
       var fraction: Double? = useMotion ? nil : motion?.fraction ?? 0
-#if LUK_G10_FIX
-      let window = motion != nil && columns != nil ? live.islandInterval.flatMap(movementDates) : nil
-#endif
       if !useMotion, let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
          let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
          let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
@@ -624,33 +489,9 @@ extension LukLyricsSchedule {
         // 长句在首尾之间补足中间位置，每两秒至多再细分两步。
         let pairs = min((text.count - columns) / 2, Int(min(span, 48) / 2))
         let stops = max(minimumStops, 2 * pairs)
-#if LUK_G10_FIX
-        let hold = min(0.18, span * 0.1)
-        let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
-        let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
-#if LUK_G11_FIX
-        // 旧状态在下一句中途重取，不能再以旧预排的上一个整步作为起点。
-        if parts.isEmpty, motion == nil, live.liveSamples == true, let timing {
-          let elapsed = current.timeIntervalSince(timing.lowerBound)
-          let moving = timing.upperBound.timeIntervalSince(timing.lowerBound)
-          if moving > 0 { fraction = min(1, max(0, elapsed / moving)) }
-        }
-#endif
-        if isStale, let motion, let window {
-          let phase = presentation(of: motion, in: window, at: current)
-          fraction = phase.startFraction ?? 0
-        }
-#endif
         for step in 1...stops {
           let target = Double(step) / Double(stops)
-#if LUK_G10_FIX
-          // 同文换行也从零开始。备用位置不得早于实时运动抵达相同位置的时刻。
-          let boundary = timing.map {
-            $0.lowerBound.addingTimeInterval($0.upperBound.timeIntervalSince($0.lowerBound) * target)
-          } ?? origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
-#else
           let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
-#endif
           if boundary <= current {
             fraction = max(fraction ?? 0, target)
           } else if target > (fraction ?? 0), parts.count + 1 < limit {
@@ -661,11 +502,6 @@ extension LukLyricsSchedule {
         }
       }
       parts.append(Segment(text: text, start: start, end: end, fraction: fraction))
-#if LUK_G10_FIX
-      if useMotion, let motion, let window {
-        parts[0].presentation = presentation(of: motion, in: window, at: current)
-      }
-#endif
       guard let end else { return parts }
       current = end
       start = end
@@ -714,11 +550,7 @@ struct LukTimedLyrics<Content: View>: View {
   @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
   var body: some View {
-#if LUK_G10_FIX
-    let segments = state.renderSegments(at: .now, columns: columns, isStale: isStale)
-#else
     let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)
-#endif
     if segments.count == 1, let only = segments.first {
       content(only)
     } else {
@@ -761,11 +593,7 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-#if LUK_G10_FIX
-    let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
-#else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
-#endif
     ZStack {
       if let current = segments.first {
         currentLine(current, viewport: viewport)
@@ -774,24 +602,7 @@ struct LukIslandPage: View {
         ForEach(segments.dropFirst(), id: \.start) { part in
           scheduledLine(part, viewport: viewport)
             .background(Color.black)
-#if LUK_G10_FIX
-            .mask {
-              if state.islandInterval != nil, let start = part.start {
-                ProgressView(timerInterval: start.addingTimeInterval(-0.05)...start, countsDown: false) {
-                  EmptyView()
-                } currentValueLabel: { EmptyView() }
-                  .progressViewStyle(.linear)
-                  .tint(.white)
-                  .contrast(30)
-                  .luminanceToAlpha()
-                  .scaleEffect(x: 120, y: 40)
-              } else {
-                LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120)
-              }
-            }
-#else
             .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
-#endif
             .transition(.identity)
         }
       }
@@ -808,14 +619,8 @@ struct LukIslandPage: View {
     let text = part.text
     let distance = overflow(text, viewport: viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
-#if LUK_G10_FIX
-    let submitted = part.presentation ?? state.islandMotion
-    let fraction = min(1, max(0, part.fraction ?? submitted?.fraction ?? legacy))
-    let motion = state.playing && !isStale && part.fraction == nil ? submitted : nil
-#else
     let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
     let motion = state.playing && !isStale && part.fraction == nil ? state.islandMotion : nil
-#endif
     let duration = motion?.duration ?? 0
     // 正常样本复用排程锚点。暂停及拖动会更换锚点，重入时从新位置继续平移。
     let travel = distance * CGFloat(fraction - (motion?.startFraction ?? fraction))
@@ -824,18 +629,10 @@ struct LukIslandPage: View {
     let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSinceReferenceDate ?? 0
     let track = state.playback?.trackID ?? "\(state.title):\(state.artist)"
     let row = state.islandMotion?.lineIndex ?? -1
-#if LUK_G10_FIX
-    let segment = part.presentation == nil ? "" : ":\(state.islandMotion?.fraction ?? 0)"
-#endif
     return lyricText(text)
       .offset(x: -distance * CGFloat(fraction))
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
-#if LUK_G10_FIX
-      // 系统按视图身份触发入场位移。同一动画段的重复归档保持身份稳定。
-      .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)\(segment)")
-#else
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")
-#endif
       .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
   }
