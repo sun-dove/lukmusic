@@ -9,6 +9,72 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
+#if LUK_G11_FIX
+  private let recordingStart = Date(timeIntervalSinceReferenceDate: 900_000_000)
+  private let secondLine = "清风吹过山谷 白云飞向远海边"
+
+  private func firstRecordingState() throws -> LukLyricsActivity.ContentState {
+    let rows: [LukLyricsSchedule.Line] = [
+      .init(time: 0, text: "一二三四五六七八九十"), .init(time: 7.10, text: secondLine),
+      .init(time: 10.32, text: "青松"), .init(time: 13.54, text: "小舟"), .init(time: 16.76, text: "星河"),
+    ]
+    var schedule = LukLyricsSchedule(anchorDate: recordingStart, anchorPosition: 0, speed: 1, offset: 0,
+      duration: 22, initialLine: rows[0].text, title: "验收", artist: "", lines: rows)
+    schedule.firstLineIndex = 0
+    var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: rows[0].text, detail: "",
+      playing: true, islandMotion: .init(fraction: 0.25, duration: 1.685, startFraction: 0, lineIndex: 0),
+      displayUntil: recordingStart.addingTimeInterval(80))
+    state.islandInterval = 0...7.10
+    state.liveSamples = true
+    state.lyricSchedule = try XCTUnwrap(schedule.compressedData(for: state))
+    return state
+  }
+
+  func testFirstLiveArchiveChangesLinesWithoutAnotherDelivery() throws {
+    let state = try firstRecordingState()
+    for columns in [nil, 2, 3, 4] as [Int?] {
+      let first = state.renderSegments(at: recordingStart, columns: columns, isStale: false)
+      let times = [0.0, 7.10, 10.319, 10.32, 13.54, 16.76, 22, 79.99, 80]
+      let shown = times.map { seconds -> [String] in
+        let date = recordingStart.addingTimeInterval(seconds)
+        return first.filter { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) }.map(\.text)
+      }
+      XCTAssertEqual(shown, [[state.line], [secondLine], [secondLine], ["青松"], ["小舟"], ["星河"],
+                             ["验收"], ["验收"], [columns == nil ? "打开播放器" : "♫"]], "列数 \(columns ?? 0)")
+      for (part, next) in zip(first, first.dropFirst()) { XCTAssertEqual(part.end, next.start) }
+    }
+  }
+
+  func testNextLineStepsAndLateRedrawUseOneClock() throws {
+    let state = try firstRecordingState()
+    for columns in 2...4 {
+      let first = state.renderSegments(at: recordingStart, columns: columns, isStale: false)
+      let row = first.filter { $0.text == secondLine }
+      XCTAssertEqual(row.first?.fraction, 0)
+      XCTAssertEqual(row.last?.fraction, 1)
+      let steps = max(1, row.count - 1)
+      let distance = Double(secondLine.count - columns) / Double(steps)
+      let delay = 2.86 / Double(steps)
+      print("下一行 \(columns) 列，\(steps) 步，每步 \(distance) 字、\(delay) 秒")
+      XCTAssertLessThanOrEqual(distance, 1)
+      XCTAssertLessThan(delay, 0.5)
+      for (index, part) in row.dropFirst().enumerated() {
+        let position = Double(index + 1) / Double(steps)
+        XCTAssertEqual(try XCTUnwrap(part.fraction), position, accuracy: 0.000001)
+        let start = try XCTUnwrap(part.start).timeIntervalSince(recordingStart)
+        XCTAssertEqual(start, 7.28 + position * 2.86, accuracy: 0.000001)
+      }
+      let redraw = recordingStart.addingTimeInterval(8.70)
+      for stale in [false, true] {
+        let late = state.renderSegments(at: redraw, columns: columns, isStale: stale)
+        XCTAssertEqual(late.first?.text, secondLine)
+        XCTAssertEqual(try XCTUnwrap(late.first?.fraction), 1.42 / 2.86, accuracy: 0.000001)
+        XCTAssertEqual(late.last { $0.text == secondLine }?.end, recordingStart.addingTimeInterval(10.32))
+      }
+    }
+  }
+#endif
+
   func testLiveIslandKeepsTheLastIncludedRowCompleteAndResumesTheFullSchedule() throws {
     let text = "一二三四五六七八九十"
     let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
