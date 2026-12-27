@@ -228,21 +228,6 @@ extension LukLyricsTimeline {
   }
 #endif
 
-#if LUK_G10_TRACE
-  func islandTimingTrace() -> String {
-    let time = lyricTime(position)
-    let next = firstIndex(after: time)
-    let clock = "measured=\(measuredLyrics) offset=\(offset) lyricTime=\(time) sampleRow=\(next - 1)"
-    guard next > 0 else { return clock }
-    let line = lines[next - 1]
-    let end = next < lines.count ? lines[next].time : duration + offset
-    guard end.isFinite, end > line.time else { return clock }
-    let interval = line.scrollRange(until: end)
-    return clock + " rowStart=\(line.time) rowEnd=\(end) first=\(interval.lowerBound) last=\(interval.upperBound)"
-      + " characters=\(LukLyricsActivity.ContentState.islandText(line.text).count)"
-  }
-#endif
-
   // 只在已选中的本句内计算横移。实测模式下，即使计时器晚到也不能跨句。
   func islandMotion(for row: LukLyricsDisplay, at now: Double) -> LukLyricsActivity.IslandMotion? {
     let time = lyricTime(seconds(at: measuredLyrics ? observedAt : now))
@@ -418,27 +403,22 @@ extension LukLyricsTimeline {
 
 #if LUK_G10_FIX
 extension LukLyricsActivity.ContentState {
-  mutating func attachIslandInterval(from timeline: LukLyricsTimeline, at uptime: Double) {
-    attachIslandInterval(from: timeline)
-    guard playing, timeline.measuredLyrics, let lyricSchedule else { return }
-    liveSamples = uptime - timeline.observedAt <= 0.8
-    if !LukLyricsSchedule.fits(lyricSchedule, in: self) { liveSamples = nil }
-  }
-
-  mutating func attachIslandInterval(from timeline: LukLyricsTimeline) {
-    guard timeline.measuredLyrics, let index = islandMotion?.lineIndex,
-          let interval = timeline.islandInterval(for: index) else { return }
+  mutating func attachIslandInterval(from timeline: LukLyricsTimeline, at uptime: Double? = nil) {
+    guard timeline.measuredLyrics else { return }
     var updated = self
-    if let motion = timeline.islandPresentation(for: index, range: interval) {
-      updated.islandMotion = motion
-      let cursor = Int(motion.fraction * Double(max(0, line.count - 1)))
-      updated.islandCursor = cursor
-      updated.islandStart = cursor / Self.islandStep * Self.islandStep
+    if let index = islandMotion?.lineIndex, let interval = timeline.islandInterval(for: index) {
+      if playing { updated.islandInterval = interval }
+      if let motion = timeline.islandPresentation(for: index, range: interval) {
+        updated.islandMotion = motion
+        let cursor = Int(motion.fraction * Double(max(0, line.count - 1)))
+        updated.islandCursor = cursor
+        updated.islandStart = cursor / Self.islandStep * Self.islandStep
+      }
     }
     if !playing { self = updated; return }
     guard let lyricSchedule else { return }
-    // 先保留原来能压入的全部行，剩余空间足够才附带当前句的原始首尾词时。
-    updated.islandInterval = interval
+    // 先保留原来能压入的全部行，两个可选字段一起校验容量。
+    if let uptime { updated.liveSamples = uptime - timeline.observedAt <= 0.8 }
     if LukLyricsSchedule.fits(lyricSchedule, in: updated) { self = updated }
   }
 }

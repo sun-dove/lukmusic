@@ -169,12 +169,16 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertTrue(LukLyricsSchedule.fits(data, in: state))
     state.attachIslandInterval(from: timeline)
     XCTAssertNil(state.islandInterval)
+    state.attachIslandInterval(from: timeline, at: 100)
+    XCTAssertNil(state.islandInterval)
+    XCTAssertNil(state.liveSamples)
     XCTAssertEqual(state.lyricSchedule, data)
     XCTAssertTrue(LukLyricsSchedule.fits(data, in: state))
   }
 
   @MainActor
   func testIslandEndpointsWithAndWithoutDesktopRenderingAcrossWidths() throws {
+    let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let texts = ["短句", "一二三四五六七八九十", "晴天 Music 12:30", "再唱一次这句歌词", "春e\u{301}天👨‍👩‍👧‍👦远方的家"]
     let sizes: [LukIslandPage.SizeClass] = [.limited, .minimal, .compact]
     for text in texts {
@@ -197,7 +201,19 @@ final class LukSystemLyricsTests: XCTestCase {
             if desktop { packet["desktopPosition"] = position }
             XCTAssertTrue(timeline.update(packet, now: now))
             let row = timeline.activityDisplay(at: now)
-            let motion = try XCTUnwrap(timeline.islandMotion(for: row, at: now))
+            if tick % 10 != 0 && tick != 39 { continue }
+            var state = LukLyricsActivity.ContentState(title: "", artist: "", line: row.line, detail: "", playing: true,
+              islandMotion: timeline.islandMotion(for: row, at: now), displayUntil: date.addingTimeInterval(80))
+            let plan = try XCTUnwrap(timeline.activitySchedule(at: now, date: date))
+            state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
+            state.attachIslandInterval(from: timeline, at: now)
+            XCTAssertEqual(state.liveSamples, true)
+            let parts = state.renderSegments(at: date, columns: size.scheduledColumns, isStale: false)
+            let current = try XCTUnwrap(parts.first)
+            XCTAssertEqual(current.text, text)
+            // 固定取景时刻，按实际分段给出的屏幕位置绘图，避免渲染时间影响两次截图比较。
+            let reading = try XCTUnwrap(current.presentation?.startFraction ?? current.fraction)
+            let motion = LukLyricsActivity.IslandMotion(fraction: reading, duration: 0, lineIndex: state.islandMotion?.lineIndex)
             if motion == last { continue }
             if let picture {
               let visible = timeline.desktopDisplay(at: now)
@@ -208,9 +224,9 @@ final class LukSystemLyricsTests: XCTestCase {
               }
               XCTAssertNotNil(image.cgImage)
             }
-            let state = LukLyricsActivity.ContentState(title: "", artist: "", line: row.line,
-              detail: "", playing: true, islandMotion: motion)
-            let page = LukIslandPage(state: state, sizeClass: size)
+            let frozen = LukLyricsActivity.ContentState(title: "", artist: "", line: row.line,
+              detail: "", playing: false, islandMotion: motion)
+            let page = LukIslandPage(state: frozen, sizeClass: size)
             let renderer = ImageRenderer(content: page.foregroundStyle(.white))
             renderer.scale = 3
             let pixels = try XCTUnwrap(renderer.uiImage?.pngData())
@@ -218,13 +234,13 @@ final class LukSystemLyricsTests: XCTestCase {
               XCTAssertEqual(motion.lineIndex, 1)
               XCTAssertEqual(pixels, frames.first, "同文重唱应回到首字")
             } else if let previous = last {
-              XCTAssertEqual(motion.startFraction, previous.fraction)
+              XCTAssertGreaterThan(motion.fraction, previous.fraction)
               XCTAssertNotEqual(pixels, frames.last, text)
             }
             frames.append(pixels)
             last = motion
           }
-          XCTAssertEqual(frames.count, text == texts[0] ? 1 : (repeatLine ? 7 : 6))
+          XCTAssertEqual(frames.count, text == texts[0] ? 1 : (repeatLine ? 6 : 5))
           if desktop { XCTAssertEqual(frames, baseline, text) } else { baseline = frames }
         }
       }
@@ -254,7 +270,10 @@ final class LukSystemLyricsTests: XCTestCase {
     var state = LukLyricsActivity.ContentState(title: "", artist: "", line: words, detail: "",
       playing: true, islandMotion: live, displayUntil: anchor.addingTimeInterval(80))
     state.lyricSchedule = try XCTUnwrap(schedule.compressedData(for: state))
-    state.attachIslandInterval(from: timeline)
+    state.attachIslandInterval(from: timeline, at: 100.2)
+    XCTAssertEqual(state.liveSamples, true)
+    state.attachIslandInterval(from: timeline, at: 101)
+    XCTAssertEqual(state.liveSamples, false)
     let resumed = try sample(5.8, at: 102.4)
     for width in 2...4 {
       let parts = state.displaySegments(at: anchor.addingTimeInterval(2.35), columns: width, isStale: true)

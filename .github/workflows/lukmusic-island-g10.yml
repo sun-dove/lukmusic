@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      G10_FLAGS: LUK_G10_TRACE LUK_G10_FIX
+      G10_FLAGS: LUK_G10_FIX
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +71,7 @@ jobs:
             var mode = "live"
             var interrupted = false
             var checkedCapacity = false
+            var controlPhase = -1
             var running = false
             var audio: AVAudioPlayer?
             var pulse: Timer?
@@ -131,7 +132,8 @@ jobs:
                 return
               }
               let position = audio.currentTime
-              if mode != "long" && position >= (["live", "compact", "solo"].contains(mode) ? 20 : 12) {
+              let limit = mode == "control" ? 29.0 : (["live", "warm", "compact", "solo"].contains(mode) ? 20.0 : 12.0)
+              if mode != "long" && position >= limit {
                 pulse?.invalidate()
                 return
               }
@@ -149,6 +151,25 @@ jobs:
               var packet: [String: Any] = ["owner": "tester", "key": "local:sample", "title": "验收", "revision": revision,
                 "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": position]
               if revision == 1 || interrupted { packet["lines"] = lines() }
+              if mode == "control" {
+                let phase = [5.0, 12, 16, 20, 24].filter { position >= $0 }.count
+                let positions: [Double] = [position, 5, position - 7, position - 13.5, 6.5 + (position - 20) * 2, position - 24]
+                let mapped = positions[phase]
+                packet["position"] = mapped
+                packet["speed"] = phase == 1 ? 0.0 : (phase == 4 ? 2.0 : 1.0)
+                packet["playing"] = phase != 1
+                if phase == 5 {
+                  packet["title"] = "新曲"
+                  packet["key"] = "local:changed"
+                  if controlPhase != phase { packet["lines"] = [["time": 0.0, "text": "新曲"], ["time": 7.0, "text": "终点"]] }
+                }
+                if controlPhase != phase {
+                  packet["forcePublish"] = true
+                  packet["discontinuity"] = true
+                  controlPhase = phase
+                  log("控制 \(phase) 播放位置 \(mapped) 计时 \(position)")
+                }
+              }
               if interrupted {
                 log("恢复 \(revision) 播放位置 \(position)")
                 packet["forcePublish"] = true
@@ -477,6 +498,8 @@ jobs:
                       raise RuntimeError('停送或恢复时媒体时钟与录屏计时偏离超过一秒')
                   if name == 'resume' and (len(resumes) != 1 or abs(resumes[0] - 7.2) > .6):
                       raise RuntimeError('缺少目标句内恢复信号')
+                  if name == 'control' and [int(row[2]) for row in lines if row[1] == '控制'] != list(range(6)):
+                      raise RuntimeError('控制样本缺失')
                   required = stop_at if name in ('early', 'long') else finish
                   if samples[-1] < required - .7:
                       raise RuntimeError('最后一次实测位置未达目标')
@@ -509,7 +532,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
+                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12), ('warm', 20, None), ('control', 29, None)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)
