@@ -418,16 +418,11 @@ extension LukLyricsTimeline {
 
 #if LUK_G10_FIX
 extension LukLyricsActivity.ContentState {
-  func isCoveredSample(after previous: Self) -> Bool {
-    guard playing, previous.playing, islandInterval != nil, previous.islandInterval != nil,
-          title == previous.title, artist == previous.artist, playback == previous.playback,
-          cardLyrics == previous.cardLyrics, let lyricSchedule, lyricSchedule == previous.lyricSchedule,
-          let index = islandMotion?.lineIndex, let prior = previous.islandMotion?.lineIndex,
-          index == prior || index == prior + 1,
-          let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.lines.count >= 12,
-          let first = schedule.firstLineIndex, index >= first, schedule.lines.indices.contains(index - first)
-          else { return false }
-    return schedule.lines[index - first].text == line
+  mutating func attachIslandInterval(from timeline: LukLyricsTimeline, at uptime: Double) {
+    attachIslandInterval(from: timeline)
+    guard playing, timeline.measuredLyrics, let lyricSchedule else { return }
+    liveSamples = uptime - timeline.observedAt <= 0.8
+    if !LukLyricsSchedule.fits(lyricSchedule, in: self) { liveSamples = nil }
   }
 
   mutating func attachIslandInterval(from timeline: LukLyricsTimeline) {

@@ -45,6 +45,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var displayUntil: Date? = nil
 #if LUK_G10_FIX
     var islandInterval: ClosedRange<Double>?
+    var liveSamples: Bool?
 #endif
 
     static let retired = Self(title: "", artist: "", line: "", detail: "", playing: false, displayUntil: .distantPast)
@@ -458,6 +459,23 @@ extension LukLyricsActivity.ContentState {
 #endif
   }
 
+#if LUK_G10_FIX
+  func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
+    let parts = displaySegments(at: date, columns: columns, isStale: isStale)
+    guard liveSamples == true, !isStale, playing, let displayUntil,
+          let terminal = parts.last, terminal.start == displayUntil else { return parts }
+    // 只在换句点切开。预排中的同文重唱也从零开始，保留下一句和已开始的全部位置。
+    let horizon = date.addingTimeInterval(6)
+    let rows = parts.indices.dropFirst().filter { parts[$0].fraction == 0 }
+    guard let cut = rows.dropFirst().first(where: { (parts[$0].start ?? date) > horizon }),
+          cut < parts.count - 1 else { return parts }
+    var near = Array(parts.prefix(cut))
+    near[cut - 1].end = displayUntil
+    near.append(terminal)
+    return near
+  }
+#endif
+
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
     let placeholder = columns == nil ? "打开播放器" : "♫"
     if let displayUntil, date >= displayUntil {
@@ -521,8 +539,7 @@ extension LukLyricsSchedule {
     var tail = [LukLyricsActivity.ContentState.DisplaySegment]()
     for step in 1...remaining {
       let fraction = 1 - distance * Double(remaining - step) / Double(remaining)
-      let lead = min(0.50, distance * duration * 0.25)
-      let boundary = window.lowerBound.addingTimeInterval(duration * fraction - lead * Double(step) / Double(remaining))
+      let boundary = window.lowerBound.addingTimeInterval(duration * fraction)
       if tail.isEmpty { parts[0].end = boundary } else { tail[tail.count - 1].end = boundary }
       tail.append(.init(text: first.text, start: boundary, end: end, fraction: fraction))
     }
@@ -566,7 +583,7 @@ extension LukLyricsSchedule {
         let stops = max(minimumStops, 2 * pairs)
 #if LUK_G10_FIX
         let hold = min(0.18, span * 0.1)
-        let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-min(span * 0.15, 0.68))
+        let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
         let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
         if isStale, let motion, let window {
           let phase = presentation(of: motion, in: window, at: current)
@@ -646,7 +663,11 @@ struct LukTimedLyrics<Content: View>: View {
   @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
   var body: some View {
+#if LUK_G10_FIX
+    let segments = state.renderSegments(at: .now, columns: columns, isStale: isStale)
+#else
     let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)
+#endif
     if segments.count == 1, let only = segments.first {
       content(only)
     } else {
@@ -690,7 +711,7 @@ struct LukIslandPage: View {
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
 #if LUK_G10_FIX
-    let segments = islandSegments(at: .now)
+    let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #endif
@@ -737,29 +758,6 @@ struct LukIslandPage: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
-
-#if LUK_G10_FIX
-  func islandSegments(at now: Date) -> [LukLyricsActivity.ContentState.DisplaySegment] {
-    let columns = sizeClass.scheduledColumns
-    let parts = state.displaySegments(at: now, columns: columns, isStale: isStale)
-    guard state.islandInterval != nil, parts.count > 32 else { return parts }
-    var result = [LukLyricsActivity.ContentState.DisplaySegment]()
-    for part in parts {
-      // 远期只合并仍能在相邻两个窗口内完整读出的中间位置，首尾及换行边界独立保留。
-      if let start = part.start, start.timeIntervalSince(now) > 10,
-         let current = part.fraction, current > 0, let last = result.last,
-         let previous = last.fraction, previous > 0, previous < current,
-         let earlier = result.dropLast().last?.fraction, earlier < previous,
-         last.text == part.text,
-         (current - earlier) * Double(part.text.count - columns) <= Double(columns) {
-        result.removeLast()
-        result[result.count - 1].end = start
-      }
-      result.append(part)
-    }
-    return result
-  }
-#endif
 
 #if LUK_G10_TRACE
   private func trace(_ parts: [LukLyricsActivity.ContentState.DisplaySegment], viewport: CGFloat) {

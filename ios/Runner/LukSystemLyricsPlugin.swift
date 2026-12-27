@@ -205,9 +205,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var observation: Task<Void, Never>?
   private var publication: Task<Void, Never>?
   private var updates = LukLyricsPublication()
-#if LUK_G10_FIX
-  private var nextIslandRefresh = Date.distantPast
-#endif
   private var retiring = Set<String>()
   private var dismissed = false
   private var keepLyricsOnLock = false
@@ -747,9 +744,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func observe(_ current: Activity<LukLyricsActivity>) {
     publication?.cancel(); publication = nil
     updates.restore(current.content.state, staleDate: current.content.staleDate)
-#if LUK_G10_FIX
-    nextIslandRefresh = .distantPast
-#endif
     dismissed = false
     resumeAfterUnlock = false
     activity = current
@@ -883,9 +877,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
 #if LUK_G10_FIX
     if #available(iOS 18.0, *), keepLyricsOnLock {
-      state.attachIslandInterval(from: timeline)
-      // 首份视图自带本句余下位置和后续句，逐句补采仍由 takeSampleRequest 触发。
-      if state.islandInterval != nil { deadline = state.displayUntil }
+      state.attachIslandInterval(from: timeline, at: now)
+      // 近期视图按换句截止补取。播放器停送后，已有定时器交付整份排程。
+      if let live = state.liveSamples {
+        deadline = live ? timeline.activityDeadline(at: now).map { timestamp.addingTimeInterval($0 - now) } : state.displayUntil
+      }
     }
 #endif
     // 逐句截止仍用于补采播放器位置。长句、无歌词和暂停时也给系统一个收尾时机。
@@ -903,13 +899,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     let timestamp = Date()
     let content = currentContent(at: timestamp)
     let reported = current.content
-#if LUK_G10_FIX
-    // 满载视图在系统归档期间再次更新会取消前一份。只合并排程已覆盖的普通播放样本。
-    if !force, timestamp < nextIslandRefresh, let previous = updates.committed,
-       previous == reported.state, previous != content.state, content.state.isCoveredSample(after: previous) {
-      return
-    }
-#endif
 #if LUK_G10_TRACE
     let traceTicket = updates.request(content.state, staleDate: content.staleDate, reported: reported.state,
                                       reportedDate: reported.staleDate, now: timestamp, force: force)
@@ -923,9 +912,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #else
     guard let ticket = updates.request(content.state, staleDate: content.staleDate,
       reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force) else { return }
-#endif
-#if LUK_G10_FIX
-    nextIslandRefresh = timestamp.addingTimeInterval(3.8)
 #endif
     publication?.cancel()
     publication = Task { @MainActor [weak self] in

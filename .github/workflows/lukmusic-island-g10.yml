@@ -216,6 +216,8 @@ jobs:
                       let parts = sample.displaySegments(at: date, columns: columns, isStale: created.activityState == .stale)
                       let planned = parts.filter { $0.text != sample.title && $0.text != "♫" }
                       self.log("预排 \(columns) 段数 \(planned.count) 末段 \(planned.last?.end?.timeIntervalSince(self.base) ?? -1)")
+                      let shown = sample.renderSegments(at: date, columns: columns, isStale: created.activityState == .stale)
+                      self.log("视图 \(columns) 段数 \(shown.count) 最后文字起点 \(shown.dropLast().last?.start?.timeIntervalSince(self.base) ?? -1)")
                     }
                   }
                 }
