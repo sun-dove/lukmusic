@@ -446,6 +446,12 @@ extension LukLyricsActivity.ContentState {
 #if LUK_G10_FIX
   func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
     let parts = displaySegments(at: date, columns: columns, isStale: isStale)
+#if LUK_G11_FIX
+    // 系统可能一直显示首次归档。整行和岛上都必须保留已经排好的每一次换句。
+    guard liveSamples == true, playing, !isStale, islandInterval != nil,
+          let columns, columns > 0, let displayUntil, parts.last?.start == displayUntil else { return parts }
+    return refinedIslandSteps(parts, columns: columns)
+#else
     guard liveSamples == true, !isStale, playing, let displayUntil,
           let terminal = parts.last, terminal.start == displayUntil else { return parts }
     // 只在换句点切开。预排中的同文重唱也从零开始，保留下一句和已开始的全部位置。
@@ -457,7 +463,60 @@ extension LukLyricsActivity.ContentState {
     near[cut - 1].end = displayUntil
     near.append(terminal)
     return near
+#endif
   }
+
+#if LUK_G11_FIX
+  private func refinedIslandSteps(_ parts: [DisplaySegment], columns: Int) -> [DisplaySegment] {
+    // 零进度标记新行，即使文字相同也单独计时。尾部被截断的行沿用原来的全部位置。
+    let starts = parts.indices.dropFirst().filter { parts[$0].fraction == 0 }
+    let rows = zip(starts, starts.dropFirst()).compactMap { first, next -> Range<Int>? in
+      guard parts[first].text.count > columns, parts[next - 1].fraction == 1,
+            parts[first].start != nil, parts[next].start != displayUntil else { return nil }
+      return first..<next
+    }
+    guard let near = rows.first, let start = parts[near.lowerBound].start,
+          let end = parts[near.upperBound].start else { return parts }
+    let span = end.timeIntervalSince(start)
+    let moving = span - 2 * min(0.18, span * 0.1)
+    let distance = parts[near.lowerBound].text.count - columns
+    let desired = min(48, max(distance, Int(ceil(min(moving, 12) / 0.4))))
+    let extra = desired - (near.count - 1)
+    guard extra > 0 else { return parts }
+
+    // 先用空位，再从最远的完整行借出可合并的中间位置。每步仍至少有一窗可读。
+    var available = max(0, 48 - parts.count)
+    var result = parts
+    func replaceSteps(in row: Range<Int>, with steps: Int) {
+      let text = parts[row.lowerBound].text
+      guard let origin = parts[row.lowerBound].start, let end = parts[row.upperBound].start else { return }
+      let span = end.timeIntervalSince(origin)
+      let hold = min(0.18, span * 0.1)
+      var start = origin
+      var replacement = [DisplaySegment]()
+      for step in 0...steps {
+        let fraction = Double(step) / Double(steps)
+        let next = Double(step + 1) / Double(steps)
+        let stop = step == steps ? end : origin.addingTimeInterval(hold + (span - 2 * hold) * next)
+        replacement.append(.init(text: text, start: start, end: stop, fraction: fraction))
+        start = stop
+      }
+      result.replaceSubrange(row, with: replacement)
+    }
+    for row in rows.dropFirst().reversed() {
+      if available >= extra { break }
+      let steps = row.count - 1
+      let minimum = (parts[row.lowerBound].text.count - 1) / columns
+      let saved = min(extra - available, steps - minimum)
+      if saved > 0 {
+        replaceSteps(in: row, with: steps - saved)
+        available += saved
+      }
+    }
+    if available > 0 { replaceSteps(in: near, with: min(desired, near.count - 1 + available)) }
+    return result
+  }
+#endif
 #endif
 
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
@@ -569,6 +628,14 @@ extension LukLyricsSchedule {
         let hold = min(0.18, span * 0.1)
         let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
         let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
+#if LUK_G11_FIX
+        // 旧状态在下一句中途重取，不能再以旧预排的上一个整步作为起点。
+        if parts.isEmpty, motion == nil, live.liveSamples == true, let timing {
+          let elapsed = current.timeIntervalSince(timing.lowerBound)
+          let moving = timing.upperBound.timeIntervalSince(timing.lowerBound)
+          if moving > 0 { fraction = min(1, max(0, elapsed / moving)) }
+        }
+#endif
         if isStale, let motion, let window {
           let phase = presentation(of: motion, in: window, at: current)
           fraction = phase.startFraction ?? 0

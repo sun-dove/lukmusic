@@ -1,4 +1,4 @@
-name: LukMusic G10 同时序画面对照
+name: LukMusic G11 灵动岛模拟器画面验收
 
 on:
   push:
@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      G10_FLAGS: LUK_G10_FIX
+      G10_FLAGS: LUK_G10_FIX LUK_G11_FIX
     steps:
       - uses: actions/checkout@v4
         with:
@@ -565,7 +565,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('normal', 22, None), ('pause', 30, None), ('live', 20, None), ('control', 29, None)]:
+                  for name, seconds, stop_at in [('normal', 22, None), ('pause', 30, None), ('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12), ('warm', 20, None), ('control', 29, None)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)
@@ -594,7 +594,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: LukMusic-G10-Reference
+          name: LukMusic-G11-Simulator
           path: recordings/
           if-no-files-found: warn
           retention-days: 1

@@ -73,6 +73,44 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
   }
+
+  func testLiveSamplesFreezeAndResumeAtTheRecordedPosition() throws {
+    let source = try firstRecordingState()
+    let plan = try XCTUnwrap(LukLyricsSchedule.decode(source.lyricSchedule))
+    var timeline = LukLyricsTimeline()
+    var cache = LukActivityScheduleCache()
+    for tick in 0...145 {
+      let elapsed = Double(tick) / 5
+      let paused = (20..<60).contains(tick)
+      let position = paused ? 4 : (tick < 20 ? elapsed : elapsed - 8)
+      let date = recordingStart.addingTimeInterval(elapsed)
+      var packet: [String: Any] = ["key": "同曲", "revision": tick, "measuredLyrics": true,
+        "position": position, "speed": paused ? 0.0 : 1.0, "duration": plan.duration,
+        "discontinuity": tick == 20 || tick == 60]
+      if tick == 0 { packet["lines"] = plan.lines.map { ["time": $0.time, "text": $0.text] as [String: Any] } }
+      XCTAssertTrue(timeline.update(packet, now: elapsed))
+      let row = timeline.activityDisplay(at: elapsed)
+      var state = LukLyricsActivity.ContentState(title: plan.title, artist: "", line: row.line, detail: "",
+        playing: !paused, islandMotion: timeline.islandMotion(for: row, at: elapsed),
+        displayUntil: date.addingTimeInterval(80))
+      if paused {
+        cache = LukActivityScheduleCache()
+      } else {
+        cache.attach(to: &state, timeline: timeline, uptime: elapsed, date: date)
+      }
+      state.attachIslandInterval(from: timeline, at: elapsed)
+      let parts = state.renderSegments(at: date, columns: 3, isStale: false)
+      XCTAssertEqual(parts.first?.text, plan.line(at: recordingStart.addingTimeInterval(position)))
+      if paused {
+        XCTAssertEqual(state.islandMotion?.duration, 0)
+        XCTAssertEqual(try XCTUnwrap(state.islandMotion?.fraction), 3.82 / 6.74, accuracy: 0.000001)
+      } else if row.line == secondLine {
+        let motion = try XCTUnwrap(parts.first?.presentation)
+        let expected = min(1, max(0, (position - 7.28) / 2.86))
+        XCTAssertEqual(try XCTUnwrap(motion.startFraction), expected, accuracy: 0.000001)
+      }
+    }
+  }
 #endif
 
   func testLiveIslandKeepsTheLastIncludedRowCompleteAndResumesTheFullSchedule() throws {
@@ -93,11 +131,23 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertEqual(first.renderSegments(at: date, columns: columns, isStale: false).count, full.count)
       first.liveSamples = true
       let parts = first.renderSegments(at: date, columns: columns, isStale: false)
+#if LUK_G11_FIX
+      let boundaries = full.filter { $0.fraction == 0 }.compactMap(\.start)
+      XCTAssertEqual(parts.filter { $0.fraction == 0 }.compactMap(\.start), boundaries)
+      XCTAssertEqual(parts.dropLast().last?.text, full.dropLast().last?.text)
+      XCTAssertEqual(parts.last?.text, full.last?.text)
+      for (part, next) in zip(parts, parts.dropFirst()) { XCTAssertEqual(part.end, next.start) }
+#else
       XCTAssertLessThan(parts.count, full.count)
+#endif
       XCTAssertEqual(parts.last?.start, first.displayUntil)
       XCTAssertTrue(parts.contains { $0.start == date.addingTimeInterval(1) && $0.text == text })
       if columns != nil {
+#if LUK_G11_FIX
+        XCTAssertEqual(parts.last { ($0.start ?? date) < date.addingTimeInterval(9) }?.fraction, 1)
+#else
         XCTAssertEqual(parts.dropLast().last?.fraction, 1)
+#endif
         XCTAssertEqual(parts.first { $0.start == date.addingTimeInterval(1) }?.fraction, 0)
       }
       let stale = first.renderSegments(at: date, columns: columns, isStale: true)
