@@ -9,6 +9,64 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
+  @MainActor
+  func testIslandEndpointsWithAndWithoutDesktopRenderingAcrossWidths() throws {
+    let texts = ["短句", "一二三四五六七八九十", "晴天 Music 12:30", "再唱一次这句歌词", "春e\u{301}天👨‍👩‍👧‍👦远方的家"]
+    let sizes: [LukIslandPage.SizeClass] = [.limited, .minimal, .compact]
+    for text in texts {
+      let repeatLine = text == texts[3]
+      let lines: [[String: Any]] = [["time": 0.0, "text": text],
+                                   ["time": 8.0, "text": repeatLine ? text : "下一句"]]
+      for size in sizes {
+        var baseline: [Data] = []
+        for desktop in [false, true] {
+          var timeline = LukLyricsTimeline()
+          let picture = desktop ? LukLyricsPicture() : nil
+          var frames: [Data] = []
+          var last: LukLyricsActivity.IslandMotion?
+          for tick in 0...(repeatLine ? 40 : 39) {
+            let position = Double(tick) / 5
+            let now = 100 + position
+            var packet: [String: Any] = ["key": "同曲", "revision": tick, "position": position,
+              "measuredLyrics": true, "speed": 1.0, "duration": 16.0]
+            if tick == 0 { packet["lines"] = lines }
+            if desktop { packet["desktopPosition"] = position }
+            XCTAssertTrue(timeline.update(packet, now: now))
+            let row = timeline.activityDisplay(at: now)
+            let motion = try XCTUnwrap(timeline.islandMotion(for: row, at: now))
+            if motion == last { continue }
+            if let picture {
+              let visible = timeline.desktopDisplay(at: now)
+              let cursor = timeline.islandCursor(for: visible, at: now)
+              XCTAssertEqual(picture.desktopText(visible, cursor: cursor).string, text)
+              let image = UIGraphicsImageRenderer(size: picture.desktopFrameSize).image { _ in
+                picture.drawDesktopRow(visible, cursor: cursor, in: CGRect(origin: .zero, size: picture.desktopFrameSize))
+              }
+              XCTAssertNotNil(image.cgImage)
+            }
+            let state = LukLyricsActivity.ContentState(title: "", artist: "", line: row.line,
+              detail: "", playing: true, islandMotion: motion)
+            let page = LukIslandPage(state: state, sizeClass: size)
+            let renderer = ImageRenderer(content: page.foregroundStyle(.white))
+            renderer.scale = 3
+            let pixels = try XCTUnwrap(renderer.uiImage?.pngData())
+            if tick == 40 {
+              XCTAssertEqual(motion.lineIndex, 1)
+              XCTAssertEqual(pixels, frames.first, "同文重唱应回到首字")
+            } else if let previous = last {
+              XCTAssertEqual(motion.startFraction, previous.fraction)
+              XCTAssertNotEqual(pixels, frames.last, text)
+            }
+            frames.append(pixels)
+            last = motion
+          }
+          XCTAssertEqual(frames.count, text == texts[0] ? 1 : (repeatLine ? 7 : 6))
+          if desktop { XCTAssertEqual(frames, baseline, text) } else { baseline = frames }
+        }
+      }
+    }
+  }
+
   func testIslandResumesAfterStaleWithoutReplayingThePreviousStep() throws {
     let anchor = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let words = "一二三四五六七八九十"

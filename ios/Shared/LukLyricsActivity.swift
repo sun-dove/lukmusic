@@ -553,6 +553,12 @@ private struct LukLyricBoundary: View {
         EmptyView()
       }
       .progressViewStyle(.linear)
+#if LUK_G10_FIX
+      .tint(.white)
+      .contrast(30)
+      .luminanceToAlpha()
+      .scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)
+#else
       .labelsHidden()
       .tint(.white)
       .background(Color.black)
@@ -563,6 +569,7 @@ private struct LukLyricBoundary: View {
       .scaleEffect(x: countsDown ? -horizontalScale : horizontalScale, y: 40)
       .id(date)
       .transition(.identity)
+#endif
     } else {
       Color.white
     }
@@ -677,11 +684,11 @@ struct LukIslandPage: View {
       .foregroundStyle(!state.playing ? Color.white : (duration > 0 ? Color.cyan : Color.orange))
 #endif
       .offset(x: -distance * CGFloat(fraction))
+      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
 #if LUK_G10_FIX
       // 系统按视图身份触发入场位移。同一动画段的重复归档保持身份稳定。
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale):\(fraction)")
 #else
-      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")
 #endif
       .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
