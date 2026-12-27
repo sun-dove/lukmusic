@@ -1,15 +1,14 @@
-name: LukMusic G10 系统歌词定向验收与隔离构建
+name: LukMusic 61 主场景丢弃隔离验证
 on:
   push:
-    branches: [codex/g10-lyrics-61-27dec-01a2b4e5]
-    paths: ['.github/workflows/lukmusic-lyrics-diag61.yml']
+    branches: [codex/fix61-lyrics-26dec-01a2afe6]
 
 permissions:
   contents: read
 
 env:
   PUB_HOSTED_URL: https://pub.flutter-io.cn
-  FLUTTER_XCODE_OTHER_SWIFT_FLAGS: '$(inherited) -D LUK_PERSONAL_LYRICS -D LUK_LYRICS_DIAGNOSTICS -D LUK_LYRICS_SCENE_DISCARD -D LUK_G10_FIX'
+  FLUTTER_XCODE_OTHER_SWIFT_FLAGS: '$(inherited) -D LUK_PERSONAL_LYRICS -D LUK_LYRICS_DIAGNOSTICS -D LUK_LYRICS_SCENE_DISCARD'
 
 jobs:
   diagnostic:
@@ -63,43 +62,22 @@ jobs:
         run: |
           set -euo pipefail
           test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
-          cat >> ios/Flutter/Extensions.xcconfig <<'FLAGS'
-
-          OTHER_SWIFT_FLAGS = $(inherited) -D LUK_G10_FIX
-          FLAGS
-          cat >> ios/Shared/LukLyricsActivity.swift <<'CHECK'
-
-          #if !LUK_G10_FIX
-          #error("G10 条件未生效")
-          #endif
-          CHECK
-          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name 0.6.7 --build-number 61
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart             --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name 0.6.7 --build-number 61
           python3 - <<'PY'
           from pathlib import Path
           runner = Path('build/ios/iphoneos/Runner.app/Runner').read_bytes()
-          widget = Path('build/ios/iphoneos/Runner.app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets').read_bytes()
-          for binary in (runner, widget):
-              assert b'LukMusic.G10' not in binary and b'islandInterval' in binary
           for key in (b'inlineDesktopLyrics', b'LukMusic.LyricsHandoff', b'LukMusic.LyricsDiag61',
                       b'plugin.willTerminate', b'activity.end.return', b'scene.discard.session',
                       b'scene.disconnected', b'retire.task.begin', b'retire.submitted',
                       b'scene.discard.observer.ready', b'scene.discard.checked', b'LukMusic.LyricsSceneDiscard'):
               assert key in runner, key
           PY
-          app=build/ios/iphoneos/Runner.app
-          widget="$app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets"
-          test -s "$widget"
-          xcrun lipo "$widget" -verify_arch arm64
-          xcrun lipo "$app/Runner" -verify_arch arm64
-          xcrun dwarfdump --uuid "$widget" "$app/Runner"
-          shasum -a 256 "$app/Runner" "$widget"
+          shasum -a 256 build/ios/iphoneos/Runner.app/Runner
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'device'
         with:
-          name: LyricsG10-arm64
-          path: |
-            build/ios/iphoneos/Runner.app/Runner
-            build/ios/iphoneos/Runner.app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets
+          name: LyricsScene61-arm64
+          path: build/ios/iphoneos/Runner.app/Runner
           if-no-files-found: error
           retention-days: 1
       - name: 运行音频和系统歌词专项 Flutter 验收
@@ -128,7 +106,7 @@ jobs:
         if: matrix.target == 'simulator'
         run: |
           set -euo pipefail
-          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Lyrics.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug             -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Lyrics.xcresult"             -only-testing:RunnerTests/LukSystemLyricsTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios"             OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Lyrics.xcresult" --format json > "$RUNNER_TEMP/summary.json"
           python3 - <<'PY'
           import json, os, re
@@ -136,5 +114,5 @@ jobs:
           n = len(re.findall(r'\bfunc test\w+\s*\(', Path('ios/RunnerTests/LukSystemLyricsTests.swift').read_text()))
           s = json.loads((Path(os.environ['RUNNER_TEMP']) / 'summary.json').read_text())
           print({k:s[k] for k in ('totalTestCount','passedTests','skippedTests','failedTests')})
-          assert n == 83 and s['totalTestCount'] == s['passedTests'] == n and not s['skippedTests'] and not s['failedTests']
+          assert n == 74 and s['totalTestCount'] == s['passedTests'] == n and not s['skippedTests'] and not s['failedTests']
           PY

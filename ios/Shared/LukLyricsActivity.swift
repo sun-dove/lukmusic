@@ -451,29 +451,11 @@ extension LukLyricsActivity.ContentState {
     // 只在换句点切开。预排中的同文重唱也从零开始，保留下一句和已开始的全部位置。
     let horizon = date.addingTimeInterval(6)
     let rows = parts.indices.dropFirst().filter { parts[$0].fraction == 0 }
-    var near = parts
-    if let cut = rows.dropFirst().first(where: { (parts[$0].start ?? date) > horizon }),
-       cut < parts.count - 1 {
-      near = Array(parts.prefix(cut))
-      near[cut - 1].end = displayUntil
-      near.append(terminal)
-    }
-    // 下一句的实时画面可能还在归档。沿第一段原轨迹补几个位置，保留其余边界。
-    guard columns != nil, islandInterval != nil, let row = rows.first, row + 1 < near.count - 1,
-          let start = near[row].start, let boundary = near[row + 1].start,
-          let target = near[row + 1].fraction, target > 0 else { return near }
-    let origin = start.addingTimeInterval(0.18)
-    let duration = boundary.timeIntervalSince(origin)
-    guard duration > 0.4 else { return near }
-    let count = Int(min(4, ceil(duration / 0.4)))
-    for step in 1..<count {
-      let ratio = Double(step) / Double(count)
-      let time = origin.addingTimeInterval(duration * ratio)
-      let index = row + step
-      let next = DisplaySegment(text: near[row].text, start: time, end: boundary, fraction: target * ratio)
-      near[index - 1].end = time
-      near.insert(next, at: index)
-    }
+    guard let cut = rows.dropFirst().first(where: { (parts[$0].start ?? date) > horizon }),
+          cut < parts.count - 1 else { return parts }
+    var near = Array(parts.prefix(cut))
+    near[cut - 1].end = displayUntil
+    near.append(terminal)
     return near
   }
 #endif
