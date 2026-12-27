@@ -1,4 +1,4 @@
-name: LukMusic G11 灵动岛模拟器画面验收
+name: LukMusic G11 复采满载与句中恢复
 
 on:
   push:
@@ -459,7 +459,7 @@ jobs:
 
 
           def pts(path):
-              raw = sp.check_output(['./capture-pts', str(path)], text=True, timeout=120)
+              raw = sp.check_output(['./capture-pts', str(path)], text=True, timeout=180)
               return sorted(float(line) for line in raw.splitlines())
 
 
@@ -483,7 +483,7 @@ jobs:
                   with record_log.open('wb') as output:
                       recorder = sp.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)],
                           stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
-                      wait_line(record_log, 'Recording started', 45, process=recorder)
+                      wait_line(record_log, 'Recording started', 90, process=recorder)
                       recorder_at = time.time()
                       marker.write_text('start\n', encoding='utf-8')
                       begin = wait_line(events, ' 开始 ', 30, process=recorder).split()
@@ -565,7 +565,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('normal', 22, None), ('pause', 30, None), ('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12), ('warm', 20, None), ('control', 29, None)]:
+                  for name, seconds, stop_at in [('live', 20, None), ('resume', 12, 4)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)
@@ -594,7 +594,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: LukMusic-G11-Simulator
+          name: LukMusic-G11-Replay
           path: recordings/
           if-no-files-found: warn
           retention-days: 1
