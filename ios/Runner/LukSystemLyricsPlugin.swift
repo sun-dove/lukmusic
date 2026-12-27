@@ -865,6 +865,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       // 压缩前计入新字段的大小，避免长歌超出实时活动的内容上限。
       state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: true)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
+#if LUK_G10_FIX
+      state.attachIslandInterval(from: timeline)
+#endif
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)
         deadline = min(deadline ?? due, due)

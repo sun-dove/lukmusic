@@ -244,43 +244,6 @@ jobs:
           cat > CaptureClock.swift <<'SWIFT'
           import Foundation
           import SwiftUI
-          import UIKit
-
-          private struct PaintClock: View {
-            let from = Date()
-            private let paint: ImagePaint = {
-              let size = CGSize(width: 130, height: 4)
-              let format = UIGraphicsImageRendererFormat()
-              format.scale = 3
-              let pattern = UIGraphicsImageRenderer(size: size, format: format).image { layer in
-                for (i,color) in [UIColor.red, .yellow, .blue, .white, .green, .cyan, .orange].enumerated() {
-                  color.setFill()
-                  layer.fill(CGRect(x: CGFloat(i * 17), y: 0, width: 14, height: 4))
-                }
-              }
-              return ImagePaint(image: Image(uiImage: pattern))
-            }()
-            var body: some View {
-              let interval = from.addingTimeInterval(-34)...from.addingTimeInterval(100)
-              VStack(spacing: 30) {
-                ProgressView(timerInterval: interval, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                  .tint(paint)
-                  .scaleEffect(x: 1, y: 5)
-                ProgressView(timerInterval: interval, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                  .tint(paint)
-                  .environment(\.layoutDirection, .rightToLeft)
-                  .scaleEffect(x: 1, y: 5)
-                ProgressView(timerInterval: interval, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
-                  .tint(LinearGradient(colors: [.yellow,.blue,.red], startPoint: .leading, endPoint: .trailing))
-                  .scaleEffect(x: 1, y: 5)
-              }
-              .progressViewStyle(.linear)
-              .labelsHidden()
-              .background(Color.black)
-              .frame(width: 350, height: 160)
-              .offset(y: 190)
-            }
-          }
 
           @main struct CaptureClockApp: App {
             var body: some Scene {
@@ -295,7 +258,6 @@ jobs:
                   .background(Color.white)
                   .foregroundStyle(Color.black)
                 }
-                .overlay { PaintClock() }
               }
             }
           }
@@ -386,7 +348,7 @@ jobs:
           if ! command -v ffprobe >/dev/null; then
             xcrun --sdk macosx swiftc CapturePTS.swift -o capture-pts
           fi
-      - name: 单长句、同文重唱、满载排程及提前停送对照
+      - name: 完整排程、同文重唱、提前停送、恢复与长序列对照
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -541,7 +503,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('compact', 20, None), ('solo', 20, None), ('live', 20, None), ('early', 12, 1.2)]:
+                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)

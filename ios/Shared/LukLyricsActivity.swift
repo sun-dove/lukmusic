@@ -43,6 +43,9 @@ struct LukLyricsActivity: ActivityAttributes {
     var islandMotion: IslandMotion?
     var lyricSchedule: Data? = nil
     var displayUntil: Date? = nil
+#if LUK_G10_FIX
+    var islandInterval: ClosedRange<Double>?
+#endif
 
     static let retired = Self(title: "", artist: "", line: "", detail: "", playing: false, displayUntil: .distantPast)
 
@@ -450,6 +453,9 @@ extension LukLyricsActivity.ContentState {
     var end: Date?
     // nil 保留播放器发送的整行平移，只有后续没有新样本时才按预排位置接续。
     let fraction: Double?
+#if LUK_G10_FIX
+    var presentation: LukLyricsActivity.IslandMotion?
+#endif
   }
 
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
@@ -474,6 +480,30 @@ extension LukLyricsActivity.ContentState {
 }
 
 extension LukLyricsSchedule {
+#if LUK_G10_FIX
+  private func movementDates(_ interval: ClosedRange<Double>) -> ClosedRange<Date>? {
+    let span = (interval.upperBound - interval.lowerBound) / speed
+    guard span.isFinite, span > 0 else { return nil }
+    let origin = anchorDate.addingTimeInterval((interval.lowerBound - offset - anchorPosition) / speed)
+    let hold = min(0.18, span * 0.1)
+    let start = origin.addingTimeInterval(hold)
+    let stop = origin.addingTimeInterval(span - hold)
+    guard start < stop else { return nil }
+    return start...stop
+  }
+
+  // 实时活动可能合并数次提交。用组件取得本句的时刻衔接，动画最多覆盖接下来的两秒。
+  private func presentation(of motion: LukLyricsActivity.IslandMotion, in window: ClosedRange<Date>,
+                            at date: Date) -> LukLyricsActivity.IslandMotion {
+    let moving = window.upperBound.timeIntervalSince(window.lowerBound)
+    let elapsed = date.timeIntervalSince(window.lowerBound)
+    let start = min(1, max(motion.startFraction ?? 0, elapsed / moving))
+    let remaining = (1 - start) * moving
+    let target = remaining <= 2 ? 1 : start + 2 / moving
+    return .init(fraction: target, duration: min(2, remaining), startFraction: start, lineIndex: motion.lineIndex)
+  }
+#endif
+
   fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)
     -> [LukLyricsActivity.ContentState.DisplaySegment] {
     typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
@@ -496,6 +526,9 @@ extension LukLyricsSchedule {
       // 当前整行由 SwiftUI 平移。系统标记过期后才从已送达的位置接续，避免倒退或抢切。
       let useMotion = !isStale && (motion?.duration ?? 0) > 0
       var fraction: Double? = useMotion ? nil : motion?.fraction ?? 0
+#if LUK_G10_FIX
+      let window = motion != nil && columns != nil ? live.islandInterval.flatMap(movementDates) : nil
+#endif
       if !useMotion, let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
          let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
          let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
@@ -506,15 +539,18 @@ extension LukLyricsSchedule {
         let pairs = min((text.count - columns) / 2, Int(min(span, 48) / 2))
         let stops = max(minimumStops, 2 * pairs)
 #if LUK_G10_FIX
-        // 当前句停送时，预排位置到达同一横移进度后再显示，避免恢复后退回前一步。
-        let hold = min(0.18, span * 0.1)
+        if isStale, let motion, let window {
+          let phase = presentation(of: motion, in: window, at: current)
+          fraction = max(motion.fraction, phase.startFraction ?? 0)
+        }
 #endif
         for step in 1...stops {
           let target = Double(step) / Double(stops)
 #if LUK_G10_FIX
-          let boundary = origin.addingTimeInterval(motion == nil
-            ? span * Double(step) / Double(stops + 1)
-            : hold + (span - 2 * hold) * target)
+          // 当前句的备用步进与实时段共用首尾词时，后续行继续使用原预排。
+          let boundary = window.map {
+            $0.lowerBound.addingTimeInterval($0.upperBound.timeIntervalSince($0.lowerBound) * target)
+          } ?? origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
 #else
           let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
 #endif
@@ -528,6 +564,11 @@ extension LukLyricsSchedule {
         }
       }
       parts.append(Segment(text: text, start: start, end: end, fraction: fraction))
+#if LUK_G10_FIX
+      if useMotion, let motion, let window {
+        parts[0].presentation = presentation(of: motion, in: window, at: current)
+      }
+#endif
       guard let end else { return parts }
       current = end
       start = end
@@ -661,6 +702,13 @@ struct LukIslandPage: View {
     let detail = "anchor=\(anchor) viewport=\(viewport) overflow=\(overflow(current.text, viewport: viewport)) "
       + "stale=\(isStale) pos=\(current.fraction ?? -1) count=\(parts.count) "
       + "end=\(current.end?.timeIntervalSince1970 ?? 0)"
+#if LUK_G10_FIX
+    if let motion = current.presentation {
+      LukIslandTrace.record("view", state: state, detail: detail + " enter=\(motion.startFraction ?? -1) "
+        + "exit=\(motion.fraction) travel=\(motion.duration)")
+      return
+    }
+#endif
     LukIslandTrace.record("view", state: state, detail: detail)
   }
 #endif
@@ -669,8 +717,14 @@ struct LukIslandPage: View {
     let text = part.text
     let distance = overflow(text, viewport: viewport)
     let legacy = Double(state.islandCursor ?? state.islandStart ?? 0) / Double(max(1, text.count - 1))
+#if LUK_G10_FIX
+    let submitted = part.presentation ?? state.islandMotion
+    let fraction = min(1, max(0, part.fraction ?? submitted?.fraction ?? legacy))
+    let motion = state.playing && !isStale && part.fraction == nil ? submitted : nil
+#else
     let fraction = min(1, max(0, part.fraction ?? state.islandMotion?.fraction ?? legacy))
     let motion = state.playing && !isStale && part.fraction == nil ? state.islandMotion : nil
+#endif
     let duration = motion?.duration ?? 0
     // 正常样本复用排程锚点。暂停及拖动会更换锚点，重入时从新位置继续平移。
     let travel = distance * CGFloat(fraction - (motion?.startFraction ?? fraction))
@@ -679,6 +733,9 @@ struct LukIslandPage: View {
     let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSinceReferenceDate ?? 0
     let track = state.playback?.trackID ?? "\(state.title):\(state.artist)"
     let row = state.islandMotion?.lineIndex ?? -1
+#if LUK_G10_FIX
+    let segment = motion == nil ? 0 : (state.islandMotion?.fraction ?? 0)
+#endif
     return lyricText(text)
 #if LUK_G10_TRACE
       .foregroundStyle(!state.playing ? Color.white : (duration > 0 ? Color.cyan : Color.orange))
@@ -687,7 +744,7 @@ struct LukIslandPage: View {
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
 #if LUK_G10_FIX
       // 系统按视图身份触发入场位移。同一动画段的重复归档保持身份稳定。
-      .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale):\(fraction)")
+      .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale):\(segment)")
 #else
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")
 #endif

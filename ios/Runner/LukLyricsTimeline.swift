@@ -189,6 +189,15 @@ struct LukLyricsTimeline {
 }
 
 extension LukLyricsTimeline {
+#if LUK_G10_FIX
+  fileprivate func islandInterval(for index: Int) -> ClosedRange<Double>? {
+    guard lines.indices.contains(index) else { return nil }
+    let end = index + 1 < lines.count ? lines[index + 1].time : duration + offset
+    guard end.isFinite, end > lines[index].time else { return nil }
+    return lines[index].scrollRange(until: end)
+  }
+#endif
+
 #if LUK_G10_TRACE
   func islandTimingTrace() -> String {
     let time = lyricTime(position)
@@ -382,6 +391,18 @@ extension LukLyricsTimeline {
     return end - time > 15 * speed || time < (schedule.lines.dropFirst().first?.time ?? end)
   }
 }
+
+#if LUK_G10_FIX
+extension LukLyricsActivity.ContentState {
+  mutating func attachIslandInterval(from timeline: LukLyricsTimeline) {
+    guard playing, let lyricSchedule, let index = islandMotion?.lineIndex,
+          let interval = timeline.islandInterval(for: index) else { return }
+    // 先保留原来能压入的全部行，剩余空间足够才附带当前句的原始首尾词时。
+    islandInterval = interval
+    if !LukLyricsSchedule.fits(lyricSchedule, in: self) { islandInterval = nil }
+  }
+}
+#endif
 
 struct LukActivityScheduleCache {
   private var schedule: LukLyricsSchedule?
