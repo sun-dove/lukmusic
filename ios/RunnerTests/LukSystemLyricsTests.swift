@@ -9,6 +9,48 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
+  func testIslandStopsUsingLiveLayersWhenThePlayerStopsReporting() throws {
+    let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let line = "一二三四五六七八九十"
+    var rows: [[String: Any]] = [["time": 0.0, "text": "起点"], ["time": 2.0, "text": line],
+                                ["time": 10.0, "text": line], ["time": 18.0, "text": "终点"]]
+    for i in 0..<55 { rows.append(["time": Double(22 + 3 * i), "text": "第\(i)句后续歌词"]) }
+    var timeline = LukLyricsTimeline()
+    XCTAssertTrue(timeline.update(["key": "同曲", "revision": 1, "speed": 1.0,
+      "position": 1.1, "duration": 244.0, "measuredLyrics": true, "lines": rows], now: 100))
+    let schedule = try XCTUnwrap(timeline.activitySchedule(at: 100, date: date))
+    var state = LukLyricsActivity.ContentState(title: "歌名", artist: "", line: "起点", detail: "", playing: true,
+      islandMotion: timeline.islandMotion(for: timeline.activityDisplay(at: 100), at: 100),
+      displayUntil: date.addingTimeInterval(80))
+    let original = try XCTUnwrap(schedule.compressedData(for: state))
+    state.lyricSchedule = original
+    var fresh = state
+    fresh.attachIslandInterval(from: timeline, uptime: 100.2)
+    var stale = state
+    stale.attachIslandInterval(from: timeline, uptime: 100.7)
+    XCTAssertEqual(fresh.liveSamples, true)
+    XCTAssertEqual(stale.liveSamples, false)
+    XCTAssertEqual(fresh.lyricSchedule, original)
+    XCTAssertEqual(stale.lyricSchedule, original)
+    for columns in [nil, 2, 3, 4] as [Int?] {
+      let moment = date.addingTimeInterval(0.7)
+      let normal = fresh.renderSegments(at: moment, columns: columns, isStale: false)
+      let delivered = stale.renderSegments(at: moment, columns: columns, isStale: false)
+      let expired = fresh.renderSegments(at: moment, columns: columns, isStale: true)
+      let original = state.displaySegments(at: moment, columns: columns, isStale: true)
+      XCTAssertLessThan(normal.count, original.count)
+      XCTAssertEqual(normal.last?.start, state.displayUntil)
+      XCTAssertTrue(normal.contains { $0.text == line && $0.fraction == 0 })
+      for fallback in [delivered, expired, state.renderSegments(at: moment, columns: columns, isStale: false)] {
+        XCTAssertEqual(fallback.map(\.text), original.map(\.text))
+        XCTAssertEqual(fallback.map(\.start), original.map(\.start))
+        XCTAssertEqual(fallback.map(\.end), original.map(\.end))
+        XCTAssertEqual(fallback.map(\.fraction), original.map(\.fraction))
+        XCTAssertTrue(fallback.contains { $0.text == "终点" })
+      }
+    }
+  }
+
   func testLateIslandEntryStartsAtTheRowClockAndFinishesBeforeTheNextLine() throws {
     let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let text = "一二三四五六七八九十"

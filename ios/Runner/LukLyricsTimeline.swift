@@ -394,6 +394,13 @@ extension LukLyricsTimeline {
 
 #if LUK_G10_FIX
 extension LukLyricsActivity.ContentState {
+  mutating func attachIslandInterval(from timeline: LukLyricsTimeline, uptime: Double) {
+    guard playing, timeline.measuredLyrics, let lyricSchedule else { return }
+    attachIslandInterval(from: timeline)
+    liveSamples = uptime - timeline.observedAt <= 0.6
+    if !LukLyricsSchedule.fits(lyricSchedule, in: self) { liveSamples = nil }
+  }
+
   mutating func attachIslandInterval(from timeline: LukLyricsTimeline) {
     guard playing, let lyricSchedule, let index = islandMotion?.lineIndex,
           let interval = timeline.islandInterval(for: index) else { return }

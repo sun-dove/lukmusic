@@ -866,7 +866,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: true)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
 #if LUK_G10_FIX
-      state.attachIslandInterval(from: timeline)
+      state.attachIslandInterval(from: timeline, uptime: now)
 #endif
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)

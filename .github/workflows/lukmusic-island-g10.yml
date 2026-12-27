@@ -208,7 +208,7 @@ jobs:
                   let motion = sample.islandMotion
                   let bytes = sample.lyricSchedule?.count ?? 0
                   let due = content.staleDate?.timeIntervalSince(self.base) ?? -1
-                  self.log("回执 \(motion?.lineIndex ?? -1) 目标 \(motion?.fraction ?? -1) 时长 \(motion?.duration ?? -1) 排程 \(bytes) 过期 \(due)")
+                  self.log("回执 \(motion?.lineIndex ?? -1) 目标 \(motion?.fraction ?? -1) 时长 \(motion?.duration ?? -1) 排程 \(bytes) 过期 \(due) 近期 \(String(describing: sample.liveSamples))")
                   if bytes > 0 && !self.checkedCapacity {
                     self.checkedCapacity = true
                     let date = Date()
@@ -489,7 +489,11 @@ jobs:
                           recorder.wait()
                   if events.exists():
                       shutil.copyfile(events, out / (name + '.log'))
-                  sim('terminate', device, bundle, check=False, timeout=30)
+                  try:
+                      sim('terminate', device, bundle, check=False, timeout=50)
+                  except sp.TimeoutExpired:
+                      print(name, '宿主结束超时，重新请求结束')
+                      sim('terminate', device, bundle, check=False, timeout=50)
 
 
           # 在录屏前启动带过滤的统一日志流，两端使用相同的 G10 类别。

@@ -45,6 +45,7 @@ struct LukLyricsActivity: ActivityAttributes {
     var displayUntil: Date? = nil
 #if LUK_G10_FIX
     var islandInterval: ClosedRange<Double>?
+    var liveSamples: Bool?
 #endif
 
     static let retired = Self(title: "", artist: "", line: "", detail: "", playing: false, displayUntil: .distantPast)
@@ -458,6 +459,23 @@ extension LukLyricsActivity.ContentState {
 #endif
   }
 
+#if LUK_G10_FIX
+  // 系统过期和宿主检测到停送都能独立恢复全量。旧活动始终沿用完整排程。
+  func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
+    let fallback = isStale || liveSamples == false
+    let parts = displaySegments(at: date, columns: columns, isStale: fallback)
+    guard liveSamples == true, !fallback, playing, let displayUntil,
+          let terminal = parts.last, terminal.start == displayUntil, parts.count > 3 else { return parts }
+    let horizon = max(date.addingTimeInterval(9), parts[1].start ?? date)
+    guard let cut = parts.firstIndex(where: { ($0.start ?? date) > horizon }),
+          cut < parts.count - 1 else { return parts }
+    var near = Array(parts.prefix(cut))
+    near[cut - 1].end = displayUntil
+    near.append(terminal)
+    return near
+  }
+#endif
+
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
     let placeholder = columns == nil ? "打开播放器" : "♫"
     if let displayUntil, date >= displayUntil {
@@ -624,7 +642,11 @@ struct LukTimedLyrics<Content: View>: View {
   @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
   var body: some View {
+#if LUK_G10_FIX
+    let segments = state.renderSegments(at: .now, columns: columns, isStale: isStale)
+#else
     let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)
+#endif
     if segments.count == 1, let only = segments.first {
       content(only)
     } else {
@@ -667,7 +689,11 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
+#if LUK_G10_FIX
+    let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+#else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+#endif
 #if LUK_G10_TRACE
     let _ = trace(segments, viewport: viewport)
 #endif
