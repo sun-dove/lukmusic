@@ -1,9 +1,9 @@
-name: LukMusic G10 强退版无标记七组对照
+name: LukMusic G10 灵动岛模拟器画面验收
 
 on:
   push:
     branches: [codex/g10-lyrics-61-27dec-01a2b4e5]
-    paths: ['.github/workflows/lukmusic-island-g10.yml']
+    paths: ['ios/Shared/LukLyricsActivity.swift']
 
 permissions:
   contents: read
@@ -14,11 +14,10 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      G10_FLAGS: ''
+      G10_FLAGS: LUK_G10_FIX
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 4a71a57346e53646f97b681a300725854f2b893d
           persist-credentials: false
       - name: 用本次提交的插件和组件构建隔离宿主
         run: |
@@ -26,7 +25,6 @@ jobs:
           xcodebuild -version
           test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
           git rev-parse HEAD
-          test "$(git rev-parse HEAD:ios)" = 85b890c4e35db16482314471a60e57935577f2ac
           if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
             gem install --user-install xcodeproj --no-document
           fi
@@ -239,6 +237,8 @@ jobs:
                       let parts = sample.displaySegments(at: date, columns: columns, isStale: created.activityState == .stale)
                       let planned = parts.filter { $0.text != sample.title && $0.text != "♫" }
                       self.log("预排 \(columns) 段数 \(planned.count) 末段 \(planned.last?.end?.timeIntervalSince(self.base) ?? -1)")
+                      let shown = sample.renderSegments(at: date, columns: columns, isStale: created.activityState == .stale)
+                      self.log("视图 \(columns) 段数 \(shown.count) 最后文字起点 \(shown.dropLast().last?.start?.timeIntervalSince(self.base) ?? -1)")
                     }
                   }
                 }
