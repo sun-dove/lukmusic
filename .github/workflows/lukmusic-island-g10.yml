@@ -3,7 +3,7 @@ name: LukMusic G10 灵动岛模拟器画面验收
 on:
   push:
     branches: [codex/g10-lyrics-61-27dec-01a2b4e5]
-    paths: ['.github/workflows/lukmusic-island-g10.yml']
+    paths: ['ios/Shared/LukLyricsActivity.swift']
 
 permissions:
   contents: read
@@ -28,86 +28,6 @@ jobs:
           if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
             gem install --user-install xcodeproj --no-document
           fi
-          python3 -m pip install --quiet --no-compile --target "$RUNNER_TEMP/g10fonts" 'fonttools==4.69.1'
-          PYTHONPATH="$RUNNER_TEMP/g10fonts" python3 - <<'PY'
-          from fontTools.fontBuilder import FontBuilder
-          from fontTools.pens.ttGlyphPen import TTGlyphPen
-          from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
-          font=FontBuilder(300,isTTF=True)
-          widths={'.notdef':0, 'sp':0, 'separator':0, 'point':0}
-          classes={'d':300,'t':3000,'a':30,'b':3,'m':0}
-          for tag,scale in classes.items():
-              widths.update({tag+str(i):scale*i for i in range(10)})
-          font.setupGlyphOrder(list(widths))
-          font.setupCharacterMap({32:'sp',58:'separator',46:'point',44:'point',**{48+i:'d'+str(i) for i in range(10)}})
-          font.setupGlyf({key:TTGlyphPen(None).glyph() for key in widths})
-          font.setupHorizontalMetrics({key:(width,0) for key,width in widths.items()})
-          font.setupHorizontalHeader(ascent=150,descent=-30)
-          font.setupNameTable({'familyName':'LukMetric','styleName':'Regular','fullName':'LukMetric Regular',
-                               'psName':'LukMetric-Regular','uniqueFontIdentifier':'LukMetric Regular 1.0'})
-          font.setupOS2(sTypoAscender=150,sTypoDescender=-30,usWinAscent=150,usWinDescent=30)
-          font.setupPost()
-          font.setupMaxp()
-          fea='\n'.join('@'+tag+' = ['+' '.join(tag+str(i) for i in range(10))+'];' for tag in classes)
-          addOpenTypeFeaturesFromString(font.font, 'languagesystem DFLT dflt;\nlanguagesystem latn dflt;\n'+fea+"""
-          feature rlig {
-              sub @d' separator by @m;
-              sub @d' @d point by @t;
-              sub point @d' by @a;
-              sub point @a @d' by @b;
-          } rlig;
-          """)
-          font.save('LukMetric.ttf')
-          PY
-          cat > Metric.swift <<'SWIFT'
-          import SwiftUI
-          import UIKit
-          import OSLog
-
-          @available(iOS 18.0, *)
-          struct MetricProbe: View {
-            let base: Date
-
-            var body: some View {
-              let lower = base.addingTimeInterval(2.18)
-              let upper = base.addingTimeInterval(9.82)
-              let format = SystemFormatStyle.Timer(countingDownIn: lower..<upper, maxFieldCount: 4, maxPrecision: .milliseconds(10))
-              let meter = Text(.currentDate, format: format).font(.custom("LukMetric-Regular", fixedSize: 53 / 7.64))
-              let line = Text(verbatim: "一二三四五六七八九十").font(.system(size: 9.5, weight: .medium))
-              let _ = check(format)
-              ZStack {
-                (meter + line)
-                  .foregroundColor(.cyan)
-                  .fixedSize()
-                  .offset(x: -53)
-                  .frame(width: 42, height: 13, alignment: .leading)
-                  .clipped()
-                Text(.currentDate, format: format)
-                  .font(.system(size: 7)).monospacedDigit().fixedSize().foregroundStyle(.yellow)
-                  .offset(y: 11.5)
-                Text(.currentDate, format: .stopwatch(startingAt: base, maxPrecision: .milliseconds(10)))
-                  .font(.system(size: 7)).monospacedDigit().fixedSize().foregroundStyle(.orange)
-                  .offset(y: -11.5)
-              }
-              .environment(\.locale, Locale(identifier: "en_US_POSIX"))
-              .contentTransition(.identity)
-              .frame(width: 46, height: 36)
-            }
-
-            private func check(_ format: SystemFormatStyle.Timer) {
-              let log = Logger(subsystem: "app.videomusic.player", category: "LukMusic.G10")
-              guard let font = UIFont(name: "LukMetric-Regular", size: 53 / 7.64) else {
-                log.notice("LukMusic.G10 字距标尺不可用")
-                return
-              }
-              for seconds in [0.0, 2.5, 3.8, 7.0, 9.88] {
-                let text = String(format.format(base.addingTimeInterval(seconds)).characters)
-                let width = (text as NSString).size(withAttributes: [.font:font]).width
-                log.notice("LukMusic.G10 秒表 \(text, privacy: .public) 步宽 \(width)")
-              }
-            }
-          }
-          SWIFT
           cat > Probe.swift <<'SWIFT'
           import SwiftUI
           import ActivityKit
@@ -196,7 +116,7 @@ jobs:
                 rows = [(0, "起点"), (2, target), (10, target), (18, "终点")]
               }
               var result: [[String: Any]] = rows.map { ["time": $0.0, "text": $0.1] }
-              if mode == "compact" || mode == "solo" { return result }
+              if mode == "compact" || mode == "solo" || mode == "delay" { return result }
               for i in 0..<55 {
                 let start = (mode == "long" ? 78.0 : 22.0) + Double(i) * 3
                 result.append(["time": start, "text": "第\(i)句后续歌词"])
@@ -215,7 +135,7 @@ jobs:
                 pulse?.invalidate()
                 return
               }
-              if (mode == "early" && position >= 1.2) || (mode == "long" && position >= 12) {
+              if (["early", "delay"].contains(mode) && position >= 1.2) || (mode == "long" && position >= 12) {
                 pulse?.invalidate()
                 log("停送 \(revision) 播放位置 \(position)")
                 return
@@ -228,6 +148,7 @@ jobs:
               revision += 1
               var packet: [String: Any] = ["owner": "tester", "key": "local:sample", "title": "验收", "revision": revision,
                 "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": position]
+              if mode == "delay" { packet["title"] = "延迟验收" }
               if revision == 1 || interrupted { packet["lines"] = lines() }
               if interrupted {
                 log("恢复 \(revision) 播放位置 \(position)")
@@ -288,7 +209,7 @@ jobs:
                   let motion = sample.islandMotion
                   let bytes = sample.lyricSchedule?.count ?? 0
                   let due = content.staleDate?.timeIntervalSince(self.base) ?? -1
-                  self.log("回执 \(motion?.lineIndex ?? -1) 目标 \(motion?.fraction ?? -1) 时长 \(motion?.duration ?? -1) 排程 \(bytes) 过期 \(due) 近期 \(String(describing: sample.liveSamples))")
+                  self.log("回执 \(motion?.lineIndex ?? -1) 目标 \(motion?.fraction ?? -1) 时长 \(motion?.duration ?? -1) 排程 \(bytes) 过期 \(due)")
                   if bytes > 0 && !self.checkedCapacity {
                     self.checkedCapacity = true
                     let date = Date()
@@ -371,18 +292,6 @@ jobs:
           info['UILaunchScreen'] = {}
           info['UIApplicationSceneManifest'] = {'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}}
           Path('Probe.plist').write_bytes(plistlib.dumps(info))
-          widget_info = plistlib.loads(Path('ios/LukMusicWidgets/Info.plist').read_bytes())
-          widget_info['UIAppFonts'] = ['LukMetric.ttf']
-          Path('WidgetProbe.plist').write_bytes(plistlib.dumps(widget_info))
-          widget = Path('ios/LukMusicWidgets/LukMusicWidgets.swift').read_text()
-          key = 'IslandLyrics(state: context.state, sizeClass: .compact, isStale: context.isStale)'
-          assert widget.count(key)==1
-          Path('WidgetProbe.swift').write_text(widget.replace(key, """
-                if #available(iOS 18.0, *), let plan = LukLyricsSchedule.decode(context.state.lyricSchedule) {
-                  MetricProbe(base: plan.anchorDate)
-                } else {
-                  Text("待测")
-                }"""))
           # 仅用静音 PCM 驱动 AVAudioPlayer 的媒体时钟。
           with wave.open('clock.wav', 'wb') as audio:
               audio.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
@@ -407,7 +316,7 @@ jobs:
               settings['TARGETED_DEVICE_FAMILY'] = '1'
               settings['FLUTTER_BUILD_NAME'] = '0.6.7'
               settings['FLUTTER_BUILD_NUMBER'] = '61'
-              settings['INFOPLIST_FILE'] = target == app ? 'Probe.plist' : 'WidgetProbe.plist'
+              settings['INFOPLIST_FILE'] = target == app ? 'Probe.plist' : 'ios/LukMusicWidgets/Info.plist'
               mode = target == app ? 'LUK_PERSONAL_LYRICS' : 'LUK_WIDGET_EXTENSION'
               settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = ['$(inherited)', mode, ENV.fetch('G10_FLAGS')].join(' ')
               settings['SWIFT_OBJC_BRIDGING_HEADER'] = 'Probe.h' if target == app
@@ -415,8 +324,7 @@ jobs:
             end
           end
           app.add_file_references(%w[Probe.swift Native.swift ios/Runner/LukLyricsTimeline.swift ios/Runner/LukLyricsPicture.swift].map { |name| proj.main_group.new_file(name) })
-          ext.add_file_references(%w[WidgetProbe.swift Metric.swift].map { |name| proj.main_group.new_file(name) })
-          ext.resources_build_phase.add_file_reference(proj.main_group.new_file('LukMetric.ttf'))
+          ext.add_file_references([proj.main_group.new_file('ios/LukMusicWidgets/LukMusicWidgets.swift')])
           app.resources_build_phase.add_file_reference(proj.main_group.new_file('clock.wav'))
           clock = proj.new_target(:application, 'CaptureClock', :ios, '17.0')
           clock.add_file_references([proj.main_group.new_file('CaptureClock.swift')])
@@ -441,7 +349,7 @@ jobs:
           if ! command -v ffprobe >/dev/null; then
             xcrun --sdk macosx swiftc CapturePTS.swift -o capture-pts
           fi
-      - name: 单独核对系统时间文字的实际更新频率和字距
+      - name: 完整排程、同文重唱、提前停送、恢复与长序列对照
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -600,7 +508,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('early', 12, 1.2), ('compact', 20, None)]:
+                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12), ('delay', 12, 1.2)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)

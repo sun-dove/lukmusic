@@ -865,9 +865,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       // 压缩前计入新字段的大小，避免长歌超出实时活动的内容上限。
       state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: true)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
-#if LUK_G10_FIX
-      state.attachIslandInterval(from: timeline, uptime: now)
-#endif
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)
         deadline = min(deadline ?? due, due)
@@ -878,6 +875,13 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     if state.lyricSchedule == nil {
       state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: false)
     }
+#if LUK_G10_FIX
+    if #available(iOS 18.0, *), keepLyricsOnLock {
+      state.attachIslandInterval(from: timeline)
+      // 首份视图自带本句余下位置和后续句，逐句补采仍由 takeSampleRequest 触发。
+      if state.islandInterval != nil { deadline = state.displayUntil }
+    }
+#endif
     // 逐句截止仍用于补采播放器位置。长句、无歌词和暂停时也给系统一个收尾时机。
     if let until = state.displayUntil { deadline = min(deadline ?? until, until) }
     return ActivityContent(state: state, staleDate: deadline)
