@@ -452,22 +452,6 @@ extension LukLyricsActivity.ContentState {
     let fraction: Double?
   }
 
-#if LUK_G10_FIX
-  // 实时更新只归档近期要显示的图层。断更由系统过期视图接回同一份完整排程。
-  func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
-    let parts = displaySegments(at: date, columns: columns, isStale: isStale)
-    guard !isStale, playing, let displayUntil, parts.count > 3,
-          let terminal = parts.last, terminal.start == displayUntil else { return parts }
-    let horizon = max(date.addingTimeInterval(5), parts[1].start ?? date)
-    guard let cut = parts.firstIndex(where: { ($0.start ?? date) > horizon }),
-          cut < parts.count - 1 else { return parts }
-    var window = Array(parts.prefix(cut))
-    window[cut - 1].end = displayUntil
-    window.append(terminal)
-    return window
-  }
-#endif
-
   func displaySegments(at date: Date, columns: Int? = nil, isStale: Bool = false) -> [DisplaySegment] {
     let placeholder = columns == nil ? "打开播放器" : "♫"
     if let displayUntil, date >= displayUntil {
@@ -521,9 +505,19 @@ extension LukLyricsSchedule {
         // 长句在首尾之间补足中间位置，每两秒至多再细分两步。
         let pairs = min((text.count - columns) / 2, Int(min(span, 48) / 2))
         let stops = max(minimumStops, 2 * pairs)
+#if LUK_G10_FIX
+        // 当前句停送时，预排位置到达同一横移进度后再显示，避免恢复后退回前一步。
+        let hold = min(0.18, span * 0.1)
+#endif
         for step in 1...stops {
           let target = Double(step) / Double(stops)
+#if LUK_G10_FIX
+          let boundary = origin.addingTimeInterval(motion == nil
+            ? span * Double(step) / Double(stops + 1)
+            : hold + (span - 2 * hold) * target)
+#else
           let boundary = origin.addingTimeInterval(span * Double(step) / Double(stops + 1))
+#endif
           if boundary <= current {
             fraction = max(fraction ?? 0, target)
           } else if target > (fraction ?? 0), parts.count + 1 < limit {
@@ -582,11 +576,7 @@ struct LukTimedLyrics<Content: View>: View {
   @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
   var body: some View {
-#if LUK_G10_FIX
-    let segments = state.renderSegments(at: .now, columns: columns, isStale: isStale)
-#else
     let segments = state.displaySegments(at: .now, columns: columns, isStale: isStale)
-#endif
     if segments.count == 1, let only = segments.first {
       content(only)
     } else {
@@ -629,11 +619,7 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-#if LUK_G10_FIX
-    let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
-#else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
-#endif
 #if LUK_G10_TRACE
     let _ = trace(segments, viewport: viewport)
 #endif
@@ -691,8 +677,13 @@ struct LukIslandPage: View {
       .foregroundStyle(!state.playing ? Color.white : (duration > 0 ? Color.cyan : Color.orange))
 #endif
       .offset(x: -distance * CGFloat(fraction))
+#if LUK_G10_FIX
+      // 系统按视图身份触发入场位移。同一动画段的重复归档保持身份稳定。
+      .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale):\(fraction)")
+#else
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")
+#endif
       .transition(AnyTransition.asymmetric(insertion: entry, removal: .identity))
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
   }

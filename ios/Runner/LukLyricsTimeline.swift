@@ -222,6 +222,12 @@ extension LukLyricsTimeline {
     let duration = target < steps ? min(1.9, interval + min(0.15, interval * 0.15)) : interval
     // 定位或断更恢复可能落在一段的中间。固定这次进入的位置，同段后续采样沿用它。
     let entry = (lyricTime(islandEntryPosition) - range.lowerBound) / speed - hold
+#if LUK_G10_FIX
+    // 重入已过尾字的间奏时直接停在尾字，正常播放中的末段仍按原速走完。
+    if entry >= moving, progress >= moving {
+      return .init(fraction: 1, duration: 0, lineIndex: index)
+    }
+#endif
     let missed = entry - (target - 1) * interval
     if missed > 0.25, entry <= progress, missed <= interval {
       return .init(fraction: target / steps, duration: max(0, duration - missed),

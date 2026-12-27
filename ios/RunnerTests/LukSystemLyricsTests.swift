@@ -9,7 +9,61 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
-  func testLiveRenderingKeepsTheNearFutureAndRestoresEveryScheduledPositionWhenStale() throws {
+  func testIslandResumesAfterStaleWithoutReplayingThePreviousStep() throws {
+    let anchor = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let words = "一二三四五六七八九十"
+    let lines = [["time": 0.0, "text": words], ["time": 8.0, "text": words]]
+    var timeline = LukLyricsTimeline()
+    func sample(_ position: Double, at uptime: Double, seek: Bool = false) throws -> LukLyricsActivity.IslandMotion {
+      var packet: [String: Any] = ["key": "同曲", "measuredLyrics": true, "revision": timeline.revision + 1,
+        "speed": 1.0, "position": position, "duration": 16.0, "discontinuity": seek]
+      if timeline.revision < 0 { packet["lines"] = lines }
+      XCTAssertTrue(timeline.update(packet, now: uptime))
+      return try XCTUnwrap(timeline.islandMotion(for: timeline.activityDisplay(at: uptime), at: uptime))
+    }
+    let live = try sample(3.4, at: 100)
+    let schedule = try XCTUnwrap(timeline.activitySchedule(at: 100, date: anchor))
+    var state = LukLyricsActivity.ContentState(title: "", artist: "", line: words, detail: "",
+      playing: true, islandMotion: live, displayUntil: anchor.addingTimeInterval(80))
+    state.lyricSchedule = try XCTUnwrap(schedule.compressedData(for: state))
+    let resumed = try sample(5.8, at: 102.4)
+    for width in 2...4 {
+      let parts = state.displaySegments(at: anchor.addingTimeInterval(2.35), columns: width, isStale: true)
+      let previous = try XCTUnwrap(parts.first?.fraction)
+      XCTAssertGreaterThanOrEqual(previous, live.fraction)
+      XCTAssertGreaterThanOrEqual(try XCTUnwrap(resumed.startFraction), previous)
+      XCTAssertGreaterThanOrEqual(resumed.fraction, previous)
+    }
+    let tail = try sample(7.9, at: 104.5)
+    XCTAssertEqual(tail.fraction, 1)
+    XCTAssertEqual(tail.duration, 0)
+    XCTAssertEqual(try sample(7.95, at: 104.55), tail)
+    let next = try sample(8.3, at: 104.9)
+    XCTAssertEqual(next.lineIndex, 1)
+    XCTAssertEqual(next.startFraction, 0)
+    let rewind = try sample(1.6, at: 105, seek: true)
+    XCTAssertEqual(rewind.lineIndex, 0)
+    XCTAssertLessThan(rewind.fraction, resumed.fraction)
+  }
+
+  func testIslandRestartsDuringInstrumentalGapAtTheLastWord() throws {
+    var timeline = LukLyricsTimeline()
+    let text = "一二三四五六七八九十"
+    let cues: [[String: Any]] = [
+      ["word": "一", "start": 1.0, "duration": 0.6],
+      ["word": "十", "start": 6.0, "duration": 0.5],
+    ]
+    let lines: [[String: Any]] = [["time": 0.0, "text": text, "words": cues], ["time": 12.0, "text": "尾句"]]
+    XCTAssertTrue(timeline.update(["key": "同曲", "measuredLyrics": true, "revision": 1, "speed": 1.0,
+      "position": 7.9, "duration": 16.0, "lines": lines], now: 100))
+    let row = timeline.activityDisplay(at: 100)
+    let motion = try XCTUnwrap(timeline.islandMotion(for: row, at: 100))
+    XCTAssertEqual(motion.fraction, 1)
+    XCTAssertEqual(motion.duration, 0)
+    XCTAssertNil(timeline.islandFallbackDeadline(at: 100))
+  }
+
+  func testLiveRenderingKeepsFullFutureLyricsWithoutANewStaleArchive() throws {
     let now = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let rows = (0..<50).map { index in
       LukLyricsSchedule.Line(time: Double(index) * 8, text: "第\(index)行一二三四五六七八九十")
@@ -22,9 +76,7 @@ final class LukSystemLyricsTests: XCTestCase {
       displayUntil: expiry)
     state.lyricSchedule = try XCTUnwrap(schedule.compressedData(for: state))
     for columns in [nil, 2, 3, 4] as [Int?] {
-      let full = state.displaySegments(at: now, columns: columns)
-      let live = state.renderSegments(at: now, columns: columns, isStale: false)
-      XCTAssertLessThan(live.count, full.count)
+      let live = state.displaySegments(at: now, columns: columns, isStale: false)
       XCTAssertNil(live.first?.fraction)
       XCTAssertEqual(live.first?.text, rows[0].text)
       XCTAssertEqual(live.last?.start, expiry)
@@ -32,14 +84,14 @@ final class LukSystemLyricsTests: XCTestCase {
       let firstChange = now.addingTimeInterval(4.6)
       XCTAssertTrue(live.contains { $0.start == firstChange && $0.text == rows[1].text })
       for (before, after) in zip(live, live.dropFirst()) { XCTAssertEqual(before.end, after.start) }
-      for seconds in [2.1, 5.8, 18.0, 36.0, 60.0, 75.0, 80.0] {
+      // 系统不一定会在过期时再次向组件取视图。只读第一次归档也必须能继续换句。
+      for seconds in [2.1, 5.8, 11.0, 18.0, 26.0, 35.0] {
         let date = now.addingTimeInterval(seconds)
-        let expected = state.displaySegments(at: date, columns: columns, isStale: true)
-        let actual = state.renderSegments(at: date, columns: columns, isStale: true)
-        XCTAssertEqual(actual.map(\.text), expected.map(\.text))
-        XCTAssertEqual(actual.map(\.start), expected.map(\.start))
-        XCTAssertEqual(actual.map(\.end), expected.map(\.end))
-        XCTAssertEqual(actual.map(\.fraction), expected.map(\.fraction))
+        let visible = live.filter { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) }
+        XCTAssertEqual(visible.map(\.text), [schedule.line(at: date)])
+      }
+      if columns != nil {
+        XCTAssertEqual(live.last { $0.text == rows[1].text }?.fraction, 1)
       }
     }
   }

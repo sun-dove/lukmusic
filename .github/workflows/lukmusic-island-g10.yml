@@ -113,6 +113,7 @@ jobs:
                 rows = [(0, "起点"), (2, target), (10, target), (18, "终点")]
               }
               var result: [[String: Any]] = rows.map { ["time": $0.0, "text": $0.1] }
+              if mode == "compact" { return result }
               for i in 0..<55 {
                 let start = (mode == "long" ? 78.0 : 22.0) + Double(i) * 3
                 result.append(["time": start, "text": "第\(i)句后续歌词"])
@@ -127,7 +128,7 @@ jobs:
                 return
               }
               let position = audio.currentTime
-              if mode != "long" && position >= (mode == "live" ? 20 : 12) {
+              if mode != "long" && position >= (["live", "compact"].contains(mode) ? 20 : 12) {
                 pulse?.invalidate()
                 return
               }
@@ -344,6 +345,17 @@ jobs:
           if ! command -v ffprobe >/dev/null; then
             xcrun --sdk macosx swiftc CapturePTS.swift -o capture-pts
           fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          sdk = Path(subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-path'],text=True).strip())
+          for module in ['SwiftUI','SwiftUICore','WidgetKit']:
+              interface = sdk / 'System/Library/Frameworks' / (module+'.framework/Modules') / (module+'.swiftmodule/arm64-apple-ios-simulator.swiftinterface')
+              if interface.is_file():
+                  for line in interface.read_text().splitlines():
+                      if any(v in line for v in ('TimeDataSource', 'timerInterval:', 'AnimationTimeline', 'WidgetAnimation')) and 'public ' in line:
+                          print(module, line[:240])
+          PY
       - name: 连续送样、提前停送、句中断更恢复及长序列对照
         run: |
           set -euo pipefail
@@ -499,7 +511,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('live', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
+                  for name, seconds, stop_at in [('compact', 20, None), ('live', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)
