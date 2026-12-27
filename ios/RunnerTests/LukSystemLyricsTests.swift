@@ -9,6 +9,35 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
+  func testIslandCoalescingOnlyAppliesToCoveredClockSamples() throws {
+    let text = "一二三四五六七八九十"
+    let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let rows = (0..<50).map { LukLyricsSchedule.Line(time: Double($0) * 8, text: text) }
+    var plan = LukLyricsSchedule(anchorDate: date, anchorPosition: 7, speed: 1, offset: 0,
+      duration: 400, initialLine: text, title: "测试", artist: "", lines: rows)
+    plan.firstLineIndex = 0
+    var first = LukLyricsActivity.ContentState(title: "测试", artist: "", line: text, detail: "", playing: true,
+      islandMotion: .init(fraction: 1, duration: 1.91, startFraction: 0.75, lineIndex: 0),
+      displayUntil: date.addingTimeInterval(80))
+    first.islandInterval = 0...8
+    first.lyricSchedule = try XCTUnwrap(plan.compressedData(for: first))
+    var next = first
+    next.islandInterval = 8...16
+    next.islandMotion = .init(fraction: 0.25, duration: 1.91, startFraction: 0, lineIndex: 1)
+    XCTAssertTrue(next.isCoveredSample(after: first))
+    next.playing = false
+    XCTAssertFalse(next.isCoveredSample(after: first))
+    next.playing = true
+    next.lyricSchedule = nil
+    XCTAssertFalse(next.isCoveredSample(after: first))
+    next.lyricSchedule = first.lyricSchedule
+    next.title = "切歌"
+    XCTAssertFalse(next.isCoveredSample(after: first))
+    next.title = first.title
+    next.islandInterval = nil
+    XCTAssertFalse(next.isCoveredSample(after: first))
+  }
+
   func testIslandOpeningCoalescesWithMotionAndPauseKeepsTheSameReadingPosition() throws {
     let text = "一二三四五六七八九十"
     let rows: [[String: Any]] = [["time": 0.0, "text": text], ["time": 1.6, "text": text]]
@@ -263,6 +292,7 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNil(timeline.islandFallbackDeadline(at: 100))
   }
 
+  @MainActor
   func testLiveRenderingKeepsFullFutureLyricsWithoutANewStaleArchive() throws {
     let now = Date(timeIntervalSinceReferenceDate: 900_000_000)
     let rows = (0..<50).map { index in
@@ -280,6 +310,19 @@ final class LukSystemLyricsTests: XCTestCase {
       let original = state.displaySegments(at: now, columns: columns)
       state.islandInterval = 0...8
       let live = state.displaySegments(at: now, columns: columns, isStale: false)
+      if let columns {
+        let size: LukIslandPage.SizeClass = columns == 2 ? .limited : (columns == 3 ? .minimal : .compact)
+        let visible = LukIslandPage(state: state, sizeClass: size).islandSegments(at: now)
+        XCTAssertEqual(visible.first?.text, live.first?.text)
+        XCTAssertEqual(visible.last?.start, expiry)
+        XCTAssertEqual(visible.last { $0.text.hasPrefix("第") }?.end, original.last { $0.text.hasPrefix("第") }?.end)
+        for (a, b) in zip(visible, visible.dropFirst()) {
+          XCTAssertEqual(a.end, b.start)
+          if a.text == b.text, let x = a.fraction, let y = b.fraction {
+            XCTAssertLessThanOrEqual((y - x) * Double(a.text.count - columns), Double(columns) + 0.000001)
+          }
+        }
+      }
       XCTAssertEqual(live.last { $0.text.hasPrefix("第") }?.end, original.last { $0.text.hasPrefix("第") }?.end)
       XCTAssertEqual(live.last { $0.text.hasPrefix("第") }?.text, original.last { $0.text.hasPrefix("第") }?.text)
       XCTAssertNil(live.first?.fraction)

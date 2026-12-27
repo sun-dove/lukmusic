@@ -116,7 +116,7 @@ jobs:
                 rows = [(0, "起点"), (2, target), (10, target), (18, "终点")]
               }
               var result: [[String: Any]] = rows.map { ["time": $0.0, "text": $0.1] }
-              if mode == "compact" || mode == "solo" || mode == "delay" { return result }
+              if mode == "compact" || mode == "solo" { return result }
               for i in 0..<55 {
                 let start = (mode == "long" ? 78.0 : 22.0) + Double(i) * 3
                 result.append(["time": start, "text": "第\(i)句后续歌词"])
@@ -135,7 +135,7 @@ jobs:
                 pulse?.invalidate()
                 return
               }
-              if (["early", "delay"].contains(mode) && position >= 1.2) || (mode == "long" && position >= 12) {
+              if (mode == "early" && position >= 1.2) || (mode == "long" && position >= 12) {
                 pulse?.invalidate()
                 log("停送 \(revision) 播放位置 \(position)")
                 return
@@ -148,7 +148,6 @@ jobs:
               revision += 1
               var packet: [String: Any] = ["owner": "tester", "key": "local:sample", "title": "验收", "revision": revision,
                 "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": position]
-              if mode == "delay" { packet["title"] = "延迟验收" }
               if revision == 1 || interrupted { packet["lines"] = lines() }
               if interrupted {
                 log("恢复 \(revision) 播放位置 \(position)")
@@ -508,7 +507,7 @@ jobs:
               stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
                   '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
               try:
-                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12), ('delay', 12, 1.2)]:
+                  for name, seconds, stop_at in [('live', 20, None), ('compact', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
                       try:
                           if capture(name, seconds, stop_at):
                               full.append(name)

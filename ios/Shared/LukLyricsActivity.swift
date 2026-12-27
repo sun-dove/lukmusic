@@ -516,12 +516,13 @@ extension LukLyricsSchedule {
           let window = movementDates(interval), let end = first.end, window.upperBound < end else { return }
     let duration = window.upperBound.timeIntervalSince(window.lowerBound)
     let distance = 1 - phase.fraction
-    let stops = min(48, max((first.text.count - 1) / columns, Int(min(duration, 48))))
+    let stops = min(48, max(first.text.count - columns, Int(ceil(min(duration, 12) / 0.4))))
     let remaining = max(1, Int(ceil(distance * Double(stops))))
     var tail = [LukLyricsActivity.ContentState.DisplaySegment]()
     for step in 1...remaining {
       let fraction = 1 - distance * Double(remaining - step) / Double(remaining)
-      let boundary = window.lowerBound.addingTimeInterval(duration * fraction)
+      let lead = min(0.50, distance * duration * 0.25)
+      let boundary = window.lowerBound.addingTimeInterval(duration * fraction - lead * Double(step) / Double(remaining))
       if tail.isEmpty { parts[0].end = boundary } else { tail[tail.count - 1].end = boundary }
       tail.append(.init(text: first.text, start: boundary, end: end, fraction: fraction))
     }
@@ -565,7 +566,7 @@ extension LukLyricsSchedule {
         let stops = max(minimumStops, 2 * pairs)
 #if LUK_G10_FIX
         let hold = min(0.18, span * 0.1)
-        let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
+        let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-min(span * 0.15, 0.68))
         let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
         if isStale, let motion, let window {
           let phase = presentation(of: motion, in: window, at: current)
@@ -688,7 +689,11 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
+#if LUK_G10_FIX
+    let segments = islandSegments(at: .now)
+#else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+#endif
 #if LUK_G10_TRACE
     let _ = trace(segments, viewport: viewport)
 #endif
@@ -697,20 +702,32 @@ struct LukIslandPage: View {
         currentLine(current, viewport: viewport)
       }
       ZStack {
+        ForEach(segments.dropFirst(), id: \.start) { part in
+          scheduledLine(part, viewport: viewport)
 #if LUK_G10_TRACE
-        if state.title == "延迟验收" {
-          let now = Date()
-          ForEach(segments.dropFirst(), id: \.start) { part in
-            delayedLine(part, viewport: viewport, now: now)
-              .background(Color.black)
-              .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
-          }
-        } else {
-          scheduledLines(segments, viewport: viewport)
-        }
-#else
-        scheduledLines(segments, viewport: viewport)
+            .foregroundStyle(Color.yellow)
 #endif
+            .background(Color.black)
+#if LUK_G10_FIX
+            .mask {
+              if state.islandInterval != nil, let start = part.start {
+                ProgressView(timerInterval: start.addingTimeInterval(-0.05)...start, countsDown: false) {
+                  EmptyView()
+                } currentValueLabel: { EmptyView() }
+                  .progressViewStyle(.linear)
+                  .tint(.white)
+                  .contrast(30)
+                  .luminanceToAlpha()
+                  .scaleEffect(x: 120, y: 40)
+              } else {
+                LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120)
+              }
+            }
+#else
+            .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
+#endif
+            .transition(.identity)
+        }
       }
       .transition(.identity)
     }
@@ -721,36 +738,30 @@ struct LukIslandPage: View {
     .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
 
-  private func scheduledLines(_ segments: [LukLyricsActivity.ContentState.DisplaySegment], viewport: CGFloat) -> some View {
-        ForEach(segments.dropFirst(), id: \.start) { part in
-          scheduledLine(part, viewport: viewport)
-#if LUK_G10_TRACE
-            .foregroundStyle(Color.yellow)
+#if LUK_G10_FIX
+  func islandSegments(at now: Date) -> [LukLyricsActivity.ContentState.DisplaySegment] {
+    let columns = sizeClass.scheduledColumns
+    let parts = state.displaySegments(at: now, columns: columns, isStale: isStale)
+    guard state.islandInterval != nil, parts.count > 32 else { return parts }
+    var result = [LukLyricsActivity.ContentState.DisplaySegment]()
+    for part in parts {
+      // 远期只合并仍能在相邻两个窗口内完整读出的中间位置，首尾及换行边界独立保留。
+      if let start = part.start, start.timeIntervalSince(now) > 10,
+         let current = part.fraction, current > 0, let last = result.last,
+         let previous = last.fraction, previous > 0, previous < current,
+         let earlier = result.dropLast().last?.fraction, earlier < previous,
+         last.text == part.text,
+         (current - earlier) * Double(part.text.count - columns) <= Double(columns) {
+        result.removeLast()
+        result[result.count - 1].end = start
+      }
+      result.append(part)
+    }
+    return result
+  }
 #endif
-            .background(Color.black)
-            .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
-            .transition(.identity)
-        }
-  }
 
 #if LUK_G10_TRACE
-  private func delayedLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat, now: Date) -> some View {
-    let fraction = part.fraction ?? 0
-    let start = part.start ?? now
-    let duration = min(2, (part.end ?? start).timeIntervalSince(start))
-    let animation = Animation.linear(duration: duration).delay(max(0, start.timeIntervalSince(now)))
-    let distance = overflow(part.text, viewport: viewport)
-    let travel = distance * CGFloat(min(1 - fraction, 1.0 / 6))
-    let entry = AnyTransition.offset(x: travel, y: 0).animation(animation)
-    return lyricText(part.text)
-      .foregroundStyle(Color.yellow)
-      .offset(x: -distance * CGFloat(fraction) - travel)
-      .animation(animation, value: fraction)
-      .id(start)
-      .transition(.asymmetric(insertion: entry, removal: .identity))
-      .frame(width: viewport, height: 13, alignment: .leading)
-  }
-
   private func trace(_ parts: [LukLyricsActivity.ContentState.DisplaySegment], viewport: CGFloat) {
     guard let current = parts.first else { return }
     let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSince1970 ?? 0
