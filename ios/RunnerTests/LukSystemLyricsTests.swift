@@ -8,6 +8,43 @@ import XCTest
 @testable import Runner
 
 final class LukSystemLyricsTests: XCTestCase {
+#if LUK_G10_FIX
+  func testLiveRenderingKeepsTheNearFutureAndRestoresEveryScheduledPositionWhenStale() throws {
+    let now = Date(timeIntervalSinceReferenceDate: 900_000_000)
+    let rows = (0..<50).map { index in
+      LukLyricsSchedule.Line(time: Double(index) * 8, text: "第\(index)行一二三四五六七八九十")
+    }
+    let schedule = LukLyricsSchedule(anchorDate: now, anchorPosition: 3.4, speed: 1, offset: 0,
+      duration: 400, initialLine: rows[0].text, title: "测试", artist: "", lines: rows)
+    let expiry = now.addingTimeInterval(80)
+    var state = LukLyricsActivity.ContentState(title: "测试", artist: "", line: rows[0].text, detail: "",
+      playing: true, islandMotion: .init(fraction: 0.6, duration: 1.678, startFraction: 0.4, lineIndex: 0),
+      displayUntil: expiry)
+    state.lyricSchedule = try XCTUnwrap(schedule.compressedData(for: state))
+    for columns in [nil, 2, 3, 4] as [Int?] {
+      let full = state.displaySegments(at: now, columns: columns)
+      let live = state.renderSegments(at: now, columns: columns, isStale: false)
+      XCTAssertLessThan(live.count, full.count)
+      XCTAssertNil(live.first?.fraction)
+      XCTAssertEqual(live.first?.text, rows[0].text)
+      XCTAssertEqual(live.last?.start, expiry)
+      XCTAssertEqual(live.last?.text, columns == nil ? "打开播放器" : "♫")
+      let firstChange = now.addingTimeInterval(4.6)
+      XCTAssertTrue(live.contains { $0.start == firstChange && $0.text == rows[1].text })
+      for (before, after) in zip(live, live.dropFirst()) { XCTAssertEqual(before.end, after.start) }
+      for seconds in [2.1, 5.8, 18.0, 36.0, 60.0, 75.0, 80.0] {
+        let date = now.addingTimeInterval(seconds)
+        let expected = state.displaySegments(at: date, columns: columns, isStale: true)
+        let actual = state.renderSegments(at: date, columns: columns, isStale: true)
+        XCTAssertEqual(actual.map(\.text), expected.map(\.text))
+        XCTAssertEqual(actual.map(\.start), expected.map(\.start))
+        XCTAssertEqual(actual.map(\.end), expected.map(\.end))
+        XCTAssertEqual(actual.map(\.fraction), expected.map(\.fraction))
+      }
+    }
+  }
+#endif
+
   func testActivityFromPreviousProcessIsRetiredIncludingLegacyAttributes() throws {
     let previousSession = UUID()
     let legacy = Data("{\"session\":\"\(previousSession.uuidString)\"}".utf8)

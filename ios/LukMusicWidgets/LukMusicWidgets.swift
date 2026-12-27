@@ -73,11 +73,25 @@ private func activityLyricsText(_ state: LukLyricsActivity.ContentState) -> some
   }
 }
 
+#if LUK_G10_FIX
+private func activityLyricsText(_ state: LukLyricsActivity.ContentState, isStale: Bool) -> some View {
+  LukTimedLyrics(state: state, isStale: isStale) { part in
+    Text(verbatim: part.text)
+      .contentTransition(.identity)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+#endif
+
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
       Label {
+#if LUK_G10_FIX
+        activityLyricsText(context.state, isStale: context.isStale)
+#else
         activityLyricsText(context.state)
+#endif
       } icon: {
         Image(systemName: "waveform")
       }
@@ -88,8 +102,13 @@ private struct LukLockLyrics: Widget {
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
+#if LUK_G10_FIX
+          activityLyricsText(context.state, isStale: context.isStale)
+            .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
+#else
           activityLyricsText(context.state)
             .font(.headline).lineLimit(1).minimumScaleFactor(0.9)
+#endif
         }
       } compactLeading: {
         IslandLyrics(state: context.state, sizeClass: .compact, isStale: context.isStale)

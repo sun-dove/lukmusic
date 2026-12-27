@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      G10_FLAGS: LUK_G10_TRACE
+      G10_FLAGS: LUK_G10_TRACE LUK_G10_FIX
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,6 +127,10 @@ jobs:
                 return
               }
               let position = audio.currentTime
+              if mode != "long" && position >= (mode == "live" ? 20 : 12) {
+                pulse?.invalidate()
+                return
+              }
               if (mode == "early" && position >= 1.2) || (mode == "long" && position >= 12) {
                 pulse?.invalidate()
                 log("停送 \(revision) 播放位置 \(position)")
@@ -417,6 +421,7 @@ jobs:
                       raise RuntimeError(f'宿主场景不符 {ready}')
                   sim('launch', device, clock_bundle)
                   background = float(wait_line(events, ' 后台 ', 60).split()[2])
+                  time.sleep(5)
                   with record_log.open('wb') as output:
                       recorder = sp.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)],
                           stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
@@ -435,7 +440,7 @@ jobs:
                       end = time.time()
                       recorder.send_signal(signal.SIGINT)
                       recorder.wait(timeout=45)
-                  lines = [line.split() for line in events.read_text().splitlines()]
+                  lines = [line.split() for line in events.read_text().splitlines() if line.strip()]
                   samples = [float(row[4]) for row in lines if row[1] == '采样']
                   stops = [float(row[4]) for row in lines if row[1] == '停送']
                   resumes = [float(row[4]) for row in lines if row[1] == '恢复']
