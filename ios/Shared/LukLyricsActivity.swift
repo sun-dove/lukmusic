@@ -5,6 +5,22 @@ import Foundation
 import SwiftUI
 import UIKit
 
+#if LUK_G10_TRACE
+import OSLog
+
+enum LukIslandTrace {
+  private static let logger = Logger(subsystem: "app.videomusic.player", category: "LukMusic.G10")
+
+  static func record(_ event: String, state: LukLyricsActivity.ContentState, detail: String) {
+    let motion = state.islandMotion
+    let now = ProcessInfo.processInfo.systemUptime
+    let fields = "\(event) t=\(now) row=\(motion?.lineIndex ?? -1) from=\(motion?.startFraction ?? -1) "
+      + "to=\(motion?.fraction ?? -1) duration=\(motion?.duration ?? 0)"
+    logger.notice("LukMusic.G10 \(fields, privacy: .public) \(detail, privacy: .public)")
+  }
+}
+#endif
+
 struct LukLyricsActivity: ActivityAttributes {
   struct IslandMotion: Codable, Hashable {
     let fraction: Double
@@ -594,6 +610,9 @@ struct LukIslandPage: View {
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
+#if LUK_G10_TRACE
+    let _ = trace(segments, viewport: viewport)
+#endif
     ZStack {
       if let current = segments.first {
         currentLine(current, viewport: viewport)
@@ -601,6 +620,9 @@ struct LukIslandPage: View {
       ZStack {
         ForEach(segments.dropFirst(), id: \.start) { part in
           scheduledLine(part, viewport: viewport)
+#if LUK_G10_TRACE
+            .foregroundStyle(Color.yellow)
+#endif
             .background(Color.black)
             .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
             .transition(.identity)
@@ -614,6 +636,17 @@ struct LukIslandPage: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
+
+#if LUK_G10_TRACE
+  private func trace(_ parts: [LukLyricsActivity.ContentState.DisplaySegment], viewport: CGFloat) {
+    guard let current = parts.first else { return }
+    let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSince1970 ?? 0
+    let detail = "anchor=\(anchor) viewport=\(viewport) overflow=\(overflow(current.text, viewport: viewport)) "
+      + "stale=\(isStale) pos=\(current.fraction ?? -1) count=\(parts.count) "
+      + "end=\(current.end?.timeIntervalSince1970 ?? 0)"
+    LukIslandTrace.record("view", state: state, detail: detail)
+  }
+#endif
 
   private func currentLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
     let text = part.text
@@ -630,6 +663,9 @@ struct LukIslandPage: View {
     let track = state.playback?.trackID ?? "\(state.title):\(state.artist)"
     let row = state.islandMotion?.lineIndex ?? -1
     return lyricText(text)
+#if LUK_G10_TRACE
+      .foregroundStyle(!state.playing ? Color.white : (duration > 0 ? Color.cyan : Color.orange))
+#endif
       .offset(x: -distance * CGFloat(fraction))
       .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)")

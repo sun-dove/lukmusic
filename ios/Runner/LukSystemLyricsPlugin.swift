@@ -458,6 +458,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
       guard args["owner"] as? String == authority,
             timeline.update(args, now: ProcessInfo.processInfo.systemUptime) else { result(false); return }
+#if LUK_G10_TRACE
+      if let activity {
+        LukIslandTrace.record("sample", state: activity.content.state,
+          detail: "rev=\(timeline.revision) position=\(timeline.position) speed=\(timeline.speed)")
+      }
+#endif
 #if LUK_PERSONAL_LYRICS
       if !timeline.playing {
         finishHandoff()
@@ -883,11 +889,26 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     let timestamp = Date()
     let content = currentContent(at: timestamp)
     let reported = current.content
+#if LUK_G10_TRACE
+    let traceTicket = updates.request(content.state, staleDate: content.staleDate, reported: reported.state,
+                                      reportedDate: reported.staleDate, now: timestamp, force: force)
+    if traceTicket != nil || reported.state.islandMotion != content.state.islandMotion {
+      let anchor = LukLyricsSchedule.decode(content.state.lyricSchedule)?.anchorDate.timeIntervalSince1970 ?? 0
+      let detail = "rev=\(timeline.revision) ticket=\(traceTicket ?? -1) anchor=\(anchor) "
+        + "due=\(content.staleDate?.timeIntervalSince1970 ?? 0) force=\(force)"
+      LukIslandTrace.record("publish", state: content.state, detail: detail)
+    }
+    guard let ticket = traceTicket else { return }
+#else
     guard let ticket = updates.request(content.state, staleDate: content.staleDate,
       reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force) else { return }
+#endif
     publication?.cancel()
     publication = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.activity?.id == current.id else { return }
+#if LUK_G10_TRACE
+      LukIslandTrace.record("call", state: content.state, detail: "ticket=\(ticket)")
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
 #endif
@@ -898,6 +919,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       }
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("activity.update.return", current, detail: "ticket=\(ticket)")
+#endif
+#if LUK_G10_TRACE
+      LukIslandTrace.record("return", state: content.state, detail: "ticket=\(ticket)")
 #endif
       guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
       self.updates.finish(ticket)

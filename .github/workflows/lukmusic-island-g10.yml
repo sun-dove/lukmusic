@@ -1,0 +1,530 @@
+name: LukMusic G10 灵动岛模拟器画面验收
+
+on:
+  push:
+    branches: [codex/g10-lyrics-61-27dec-01a2b4e5]
+
+permissions:
+  contents: read
+
+jobs:
+  island:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      G10_FLAGS: LUK_G10_TRACE
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 用本次提交的插件和组件构建隔离宿主
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
+          git rev-parse HEAD
+          if ! ruby -rxcodeproj -e 'puts Xcodeproj::VERSION'; then
+            gem install --user-install xcodeproj --no-document
+          fi
+          cat > Probe.swift <<'SWIFT'
+          import SwiftUI
+          import ActivityKit
+          import UIKit
+          import AVFAudio
+
+          // 只替代验收宿主的通道，原生插件与扩展按本次提交构建。
+          typealias FlutterResult = (Any?) -> Void
+          protocol FlutterPlugin {}
+          let FlutterMethodNotImplemented = "unhandled"
+          struct FlutterMethodCall {
+            let method: String
+            let arguments: Any?
+          }
+          struct FlutterError {
+            let code: String
+            let message: String
+            let details: Any?
+          }
+          final class FlutterMethodChannel {
+            init(name: String, binaryMessenger: Int) {}
+            func invokeMethod(_ name: String, arguments: Any?, result: FlutterResult? = nil) {
+              result?(false)
+            }
+          }
+          final class FlutterPluginRegistrar {
+            var plugin: LukSystemLyricsPlugin!
+            func messenger() -> Int { 0 }
+            func addMethodCallDelegate(_ receiver: LukSystemLyricsPlugin, channel: FlutterMethodChannel) {
+              plugin = receiver
+            }
+          }
+
+          @MainActor final class Probe {
+            static let shared = Probe()
+            let registrar = FlutterPluginRegistrar()
+            var events = [String]()
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("probe.log")
+            var base = Date()
+            var revision = 0
+            var mode = "live"
+            var interrupted = false
+            var checkedCapacity = false
+            var running = false
+            var audio: AVAudioPlayer?
+            var pulse: Timer?
+
+            func play() {
+              do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback)
+                try session.setActive(true)
+                let url = Bundle.main.url(forResource: "clock", withExtension: "wav")!
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.numberOfLoops = -1
+                player.prepareToPlay()
+                if player.play() { audio = player }
+              } catch {
+                log("音频启动错误 \(error)")
+              }
+            }
+
+            func log(_ text: String) {
+              events.append(String(format: "%.3f ", Date().timeIntervalSince(base)) + text)
+              try? events.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+            }
+
+            func send(_ method: String, _ args: [String: Any]) -> Any? {
+              var answer: Any?
+              registrar.plugin.handle(FlutterMethodCall(method: method, arguments: args)) { answer = $0 }
+              return answer
+            }
+
+            func lines() -> [[String: Any]] {
+              let target = "一二三四五六七八九十"
+              let repeated = "春风吹过远方的山和海"
+              let rows: [(Double, String)]
+              if mode == "long" {
+                // 复用 ios/acceptance/native_host.dart 的 75 秒降级对照。
+                rows = [(2, target), (6, repeated), (10, repeated), (14, "山海"), (22, target),
+                        (32, "归途"), (38, repeated), (48, "星辰"), (52, "风吹过山川和海洋我们再相见"),
+                        (64, "远航"), (70, "终章")]
+              } else {
+                rows = [(0, "起点"), (2, target), (10, target), (18, "终点")]
+              }
+              var result: [[String: Any]] = rows.map { ["time": $0.0, "text": $0.1] }
+              for i in 0..<55 {
+                let start = (mode == "long" ? 78.0 : 22.0) + Double(i) * 3
+                result.append(["time": start, "text": "第\(i)句后续歌词"])
+              }
+              return result
+            }
+
+            func sample() {
+              guard let audio, audio.isPlaying else {
+                pulse?.invalidate()
+                log("时钟中断")
+                return
+              }
+              let position = audio.currentTime
+              if (mode == "early" && position >= 1.2) || (mode == "long" && position >= 12) {
+                pulse?.invalidate()
+                log("停送 \(revision) 播放位置 \(position)")
+                return
+              }
+              if mode == "resume" && position >= 4 && position < 7.2 {
+                if !interrupted { log("停送 \(revision) 播放位置 \(position)") }
+                interrupted = true
+                return
+              }
+              revision += 1
+              var packet: [String: Any] = ["owner": "tester", "key": "local:sample", "title": "验收", "revision": revision,
+                "speed": 1.0, "playing": true, "measuredLyrics": true, "cardLyrics": true, "duration": 244.0, "position": position]
+              if revision == 1 || interrupted { packet["lines"] = lines() }
+              if interrupted {
+                log("恢复 \(revision) 播放位置 \(position)")
+                packet["forcePublish"] = true
+                packet["discontinuity"] = true
+                interrupted = false
+              }
+              let accepted = send("sync", packet) as? Bool == true
+              log("\(accepted ? "采样" : "拒绝") \(revision) 播放位置 \(position) 时钟 \(ProcessInfo.processInfo.systemUptime)")
+            }
+
+            private var captureStarted = false
+            private var backgroundLogged = false
+
+            private func captureTick() {
+              if captureStarted {
+                sample()
+                return
+              }
+              guard UIApplication.shared.applicationState == .background else { return }
+              if !backgroundLogged {
+                backgroundLogged = true
+                log("后台 \(Date().timeIntervalSince1970)")
+              }
+              let marker = file.deletingLastPathComponent().appendingPathComponent("start-capture")
+              guard FileManager.default.fileExists(atPath: marker.path), let audio, audio.isPlaying else { return }
+              audio.currentTime = 0
+              base = Date()
+              captureStarted = true
+              log("开始 \(base.timeIntervalSince1970) 播放位置 \(audio.currentTime)")
+              sample()
+            }
+
+            func start() async {
+              guard !running else { return }
+              running = true
+              let args = ProcessInfo.processInfo.arguments
+              if let value = args.first(where: { $0.hasPrefix("--g10=") }) { mode = String(value.dropFirst(6)) }
+              LukSystemLyricsPlugin.register(with: registrar)
+              for item in Activity<LukLyricsActivity>.activities { await item.end(nil, dismissalPolicy: .immediate) }
+              try? await Task.sleep(nanoseconds: 800_000_000)
+              _ = send("ready", ["owner": "tester", "keepLyricsOnLock": true])
+              play()
+              guard audio?.isPlaying == true else { log("音频未启动"); return }
+              base = Date()
+              _ = send("sync", ["owner": "tester", "key": "local:sample", "title": "验收", "revision": 0,
+                "playing": false, "speed": 0.0, "measuredLyrics": true, "cardLyrics": true,
+                "duration": 244.0, "position": 0.0, "lines": [["time": 0.0, "text": "待测"]]])
+              _ = send("startLock", [:])
+              guard let created = Activity<LukLyricsActivity>.activities.first else { log("未取得活动"); return }
+              log("活动已创建 \(created.activityState) 场景 \(mode)")
+              Task { @MainActor in
+                for await state in created.activityStateUpdates { self.log("活动 \(state)") }
+              }
+              Task { @MainActor in
+                for await content in created.contentUpdates {
+                  let sample = content.state
+                  let motion = sample.islandMotion
+                  let bytes = sample.lyricSchedule?.count ?? 0
+                  let due = content.staleDate?.timeIntervalSince(self.base) ?? -1
+                  self.log("回执 \(motion?.lineIndex ?? -1) 目标 \(motion?.fraction ?? -1) 时长 \(motion?.duration ?? -1) 排程 \(bytes) 过期 \(due)")
+                  if bytes > 0 && !self.checkedCapacity {
+                    self.checkedCapacity = true
+                    let date = Date()
+                    for columns in 2...4 {
+                      let parts = sample.displaySegments(at: date, columns: columns, isStale: created.activityState == .stale)
+                      let planned = parts.filter { $0.text != sample.title && $0.text != "♫" }
+                      self.log("预排 \(columns) 段数 \(planned.count) 末段 \(planned.last?.end?.timeIntervalSince(self.base) ?? -1)")
+                    }
+                  }
+                }
+              }
+              let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.captureTick() }
+              }
+              pulse = timer
+              RunLoop.main.add(timer, forMode: .common)
+            }
+          }
+
+          @main struct ProbeApp: App {
+            var body: some Scene {
+              WindowGroup {
+                Text("LukMusic 灵动岛验证").task { @MainActor in
+                  while UIApplication.shared.applicationState != .active {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                  }
+                  await Probe.shared.start()
+                }
+              }
+            }
+          }
+          SWIFT
+          cat > CaptureClock.swift <<'SWIFT'
+          import Foundation
+          import SwiftUI
+
+          @main struct CaptureClockApp: App {
+            var body: some Scene {
+              WindowGroup {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                  VStack(spacing: 14) {
+                    Text("灵动岛验收前台")
+                    Text(verbatim: String(format: "%.3f", context.date.timeIntervalSince1970))
+                      .monospacedDigit()
+                  }
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .background(Color.white)
+                  .foregroundStyle(Color.black)
+                }
+              }
+            }
+          }
+          SWIFT
+          cat > CapturePTS.swift <<'SWIFT'
+          import AVFoundation
+          import CoreMedia
+          import Foundation
+
+          let asset = AVURLAsset(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+          guard let track = asset.tracks(withMediaType: .video).first else { exit(1) }
+          let reader = try AVAssetReader(asset: asset)
+          let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+          reader.add(output)
+          guard reader.startReading() else { exit(1) }
+          while let sample = output.copyNextSampleBuffer() {
+            print(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)))
+          }
+          guard reader.status == .completed else { exit(1) }
+          SWIFT
+          python3 - <<'PY'
+          import plistlib, wave
+          from pathlib import Path
+          plugin = Path('ios/Runner/LukSystemLyricsPlugin.swift').read_text()
+          assert plugin.count('import Flutter') == 1
+          Path('Native.swift').write_text(plugin.replace('import Flutter', 'import UIKit'))
+          Path('Probe.h').write_text('#import <notify.h>\n')
+          info = plistlib.loads(Path('ios/Runner/Info.plist').read_bytes())
+          for k in ['UIMainStoryboardFile', 'UILaunchStoryboardName', 'UIApplicationSceneManifest']:
+              info.pop(k)
+          info['UILaunchScreen'] = {}
+          info['UIApplicationSceneManifest'] = {'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}}
+          Path('Probe.plist').write_bytes(plistlib.dumps(info))
+          # 仅用静音 PCM 驱动 AVAudioPlayer 的媒体时钟。
+          with wave.open('clock.wav', 'wb') as audio:
+              audio.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
+              audio.writeframes(bytes(96 * 44100 * 2))
+          PY
+          ruby - <<'RUBY'
+          require 'xcodeproj'
+          proj = Xcodeproj::Project.new('Probe.xcodeproj')
+          app = proj.new_target(:application, 'Runner', :ios, '17.0')
+          ext = proj.new_target(:app_extension, 'LukMusicWidgets', :ios, '17.0')
+          app.add_dependency(ext)
+          phase = app.new_copy_files_build_phase('嵌入歌词组件')
+          phase.dst_subfolder_spec = '13'
+          phase.add_file_reference(ext.product_reference)
+          common = proj.main_group.new_file('ios/Shared/LukLyricsActivity.swift')
+          [app, ext].each do |target|
+            target.add_file_references([common])
+            target.build_configurations.each do |cfg|
+              settings = cfg.build_settings
+              settings['SWIFT_VERSION'] = '5.0'
+              settings['PRODUCT_BUNDLE_IDENTIFIER'] = target == app ? 'app.videomusic.player' : 'app.videomusic.player.widgets'
+              settings['TARGETED_DEVICE_FAMILY'] = '1'
+              settings['FLUTTER_BUILD_NAME'] = '0.6.7'
+              settings['FLUTTER_BUILD_NUMBER'] = '61'
+              settings['INFOPLIST_FILE'] = target == app ? 'Probe.plist' : 'ios/LukMusicWidgets/Info.plist'
+              mode = target == app ? 'LUK_PERSONAL_LYRICS' : 'LUK_WIDGET_EXTENSION'
+              settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = ['$(inherited)', mode, ENV.fetch('G10_FLAGS')].join(' ')
+              settings['SWIFT_OBJC_BRIDGING_HEADER'] = 'Probe.h' if target == app
+              settings['APPLICATION_EXTENSION_API_ONLY'] = 'YES' if target == ext
+            end
+          end
+          app.add_file_references(%w[Probe.swift Native.swift ios/Runner/LukLyricsTimeline.swift ios/Runner/LukLyricsPicture.swift].map { |name| proj.main_group.new_file(name) })
+          ext.add_file_references([proj.main_group.new_file('ios/LukMusicWidgets/LukMusicWidgets.swift')])
+          app.resources_build_phase.add_file_reference(proj.main_group.new_file('clock.wav'))
+          clock = proj.new_target(:application, 'CaptureClock', :ios, '17.0')
+          clock.add_file_references([proj.main_group.new_file('CaptureClock.swift')])
+          clock.build_configurations.each do |cfg|
+            settings = cfg.build_settings
+            settings['SWIFT_VERSION'] = '5.0'
+            settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'app.videomusic.captureclock'
+            settings['TARGETED_DEVICE_FAMILY'] = '1'
+            settings['GENERATE_INFOPLIST_FILE'] = 'YES'
+            settings['INFOPLIST_KEY_UIApplicationSceneManifest_Generation'] = 'YES'
+            settings['INFOPLIST_KEY_UILaunchScreen_Generation'] = 'YES'
+          end
+          proj.save
+          RUBY
+      - name: 用 Xcode 27.2 编译原生插件和歌词组件
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project Probe.xcodeproj -target Runner -target CaptureClock -sdk iphonesimulator -configuration Release \
+            SYMROOT="$PWD/products" OBJROOT="$PWD/obj" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+          git diff --exit-code -- ios/
+          if ! command -v ffprobe >/dev/null; then
+            xcrun --sdk macosx swiftc CapturePTS.swift -o capture-pts
+          fi
+      - name: 连续送样、提前停送、句中断更恢复及长序列对照
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, signal, subprocess as sp, time, shutil
+          from pathlib import Path
+
+          def sim(*args, timeout=300, check=True):
+              return sp.run(['xcrun','simctl',*args], capture_output=True, text=True, timeout=timeout,check=check).stdout.strip()
+
+          out = Path('recordings')
+          out.mkdir(exist_ok=True)
+          bundle = 'app.videomusic.player'
+          app = 'products/Release-iphonesimulator/Runner.app'
+          assert Path(app,'PlugIns/LukMusicWidgets.appex/LukMusicWidgets').is_file()
+          devices = json.loads(sim('list','devices','available','--json'))['devices']
+          options = [d for runtime,ds in devices.items() if runtime.endswith('iOS-27-2') for d in ds if d['isAvailable'] and d['name'] in ['iPhone 17','iPhone 18 Pro','iPhone 18 Pro Max','iPhone 15']]
+          print('候选', [x['name'] for x in options], flush=True)
+          assert options
+          chosen = sorted(options,key=lambda d:['iPhone 15','iPhone 17','iPhone 18 Pro','iPhone 18 Pro Max'].index(d['name']))[0]
+          device = chosen['udid']
+          print('系统',chosen['name'], 'iOS 27.2', flush=True)
+          if chosen['state'] != 'Booted': sim('boot',device)
+          sim('bootstatus',device,'-b',timeout=600)
+          sim('install',device,app)
+          clock_bundle = 'app.videomusic.captureclock'
+          clock_app = 'products/Release-iphonesimulator/CaptureClock.app'
+          assert Path(clock_app, 'CaptureClock').is_file(), '验收前台未编译'
+          sim('install', device, clock_app)
+          sim('launch', device, clock_bundle)
+          time.sleep(2)
+          sim('io', device, 'screenshot', '--type=png', str(out / 'baseline.png'))
+
+
+          def wait_line(path, marker, timeout, *, process=None):
+              deadline = time.monotonic() + timeout
+              while time.monotonic() < deadline:
+                  if path.is_file():
+                      for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
+                          if marker in line:
+                              return line
+                  if process is not None and process.poll() is not None:
+                      raise RuntimeError(f'录屏过早退出 {process.returncode}: {path}')
+                  time.sleep(0.1)
+              raise RuntimeError(f'等待 {marker.strip()} 超时: {path}')
+
+
+          def sleep_until(epoch):
+              time.sleep(max(0, epoch - time.time()))
+
+
+          def pts(path):
+              # 仅读取压缩样本的呈现时间，完整解码由本机逐帧验收执行。
+              if shutil.which('ffprobe'):
+                  raw = sp.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                      '-show_entries', 'packet=pts_time', '-of', 'json', str(path)], text=True, timeout=20)
+                  return sorted(float(packet['pts_time']) for packet in json.loads(raw)['packets'])
+              raw = sp.check_output(['./capture-pts', str(path)], text=True, timeout=20)
+              return sorted(float(line) for line in raw.splitlines())
+
+
+          def capture(name, finish, stop_at=None):
+              temp = Path(sim('get_app_container', device, bundle, 'data')) / 'tmp'
+              events = temp / 'probe.log'
+              marker = temp / 'start-capture'
+              events.unlink(missing_ok=True)
+              marker.unlink(missing_ok=True)
+              video = out / (name + '.mp4')
+              record_log = out / (name + '-recorder.log')
+              recorder = None
+              try:
+                  sim('launch', device, bundle, '--g10=' + name)
+                  ready = wait_line(events, ' 活动已创建 ', 35)
+                  if not ready.endswith('场景 ' + name):
+                      raise RuntimeError(f'宿主场景不符 {ready}')
+                  sim('launch', device, clock_bundle)
+                  background = float(wait_line(events, ' 后台 ', 60).split()[2])
+                  with record_log.open('wb') as output:
+                      recorder = sp.Popen(['xcrun', 'simctl', 'io', device, 'recordVideo', '--codec=h264', str(video)],
+                          stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
+                      wait_line(record_log, 'Recording started', 45, process=recorder)
+                      recorder_at = time.time()
+                      marker.write_text('start\n', encoding='utf-8')
+                      begin = wait_line(events, ' 开始 ', 30, process=recorder).split()
+                      start, start_position = float(begin[2]), float(begin[4])
+                      if not (background <= start and recorder_at - 0.5 <= start <= time.time() + 0.5):
+                          raise RuntimeError(f'系统录屏与媒体时钟不一致 {background} {recorder_at} {start}')
+                      if not 0 <= start_position <= 0.5:
+                          raise RuntimeError(f'音频未从起点开始 {start_position}')
+                      sleep_until(start + finish)
+                      if recorder.poll() is not None:
+                          raise RuntimeError(f'{name} 录屏过早结束 {recorder.returncode}')
+                      end = time.time()
+                      recorder.send_signal(signal.SIGINT)
+                      recorder.wait(timeout=45)
+                  lines = [line.split() for line in events.read_text().splitlines()]
+                  samples = [float(row[4]) for row in lines if row[1] == '采样']
+                  stops = [float(row[4]) for row in lines if row[1] == '停送']
+                  resumes = [float(row[4]) for row in lines if row[1] == '恢复']
+                  scheduled = [row for row in lines if row[1] == '回执' and int(row[8]) > 0]
+                  counts = {row[2]: int(row[4]) for row in lines if row[1] == '预排'}
+                  times = pts(video)
+                  if not times:
+                      raise RuntimeError(f'{name} 无视频时间戳')
+                  span = times[-1] - times[0]
+                  gaps = sorted(b - a for a, b in zip(times, times[1:]))
+                  effective = sum(g for g in gaps if g <= 0.1)
+                  report = {'backgroundEpoch': background, 'recorderEpoch': recorder_at,
+                      'mediaEpoch': start, 'startPosition': start_position, 'endEpoch': end,
+                      'samples': len(samples), 'lastPosition': samples[-1] if samples else None,
+                      'stopPositions': stops, 'resumePositions': resumes, 'scheduledReceipts': len(scheduled),
+                      'plannedByColumns': counts, 'videoSeconds': span, 'recordedFrames': len(times),
+                      'secondsWithGapsAtMost100ms': effective,
+                      'gap95': gaps[int(len(gaps) * .95)] if gaps else None, 'maxGap': max(gaps, default=None)}
+                  (out / (name + '-capture.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2))
+                  print(name, report, flush=True)
+                  if span < finish - 1 or len(times) < finish * 5 or report['gap95'] > .35 or gaps[-1] > 1.25:
+                      raise RuntimeError('录屏时间或帧数不足')
+                  if not samples or not scheduled or any(row[1] in ('拒绝', '时钟中断') for row in lines):
+                      raise RuntimeError('缺少排程回执、时钟中断或投递被拒绝')
+                  if stop_at is not None and (len(stops) != 1 or abs(stops[0] - stop_at) > .6):
+                      raise RuntimeError('未按计划停送')
+                  if any(abs(float(row[0]) - float(row[4])) > 1 for row in lines if row[1] in ('停送', '恢复')):
+                      raise RuntimeError('停送或恢复时媒体时钟与录屏计时偏离超过一秒')
+                  if name == 'resume' and (len(resumes) != 1 or abs(resumes[0] - 7.2) > .6):
+                      raise RuntimeError('缺少目标句内恢复信号')
+                  required = stop_at if name in ('early', 'long') else finish
+                  if samples[-1] < required - .7:
+                      raise RuntimeError('最后一次实测位置未达目标')
+                  return 48 in counts.values()
+              finally:
+                  if recorder is not None and recorder.poll() is None:
+                      recorder.send_signal(signal.SIGINT)
+                      try:
+                          recorder.wait(timeout=45)
+                      except sp.TimeoutExpired:
+                          recorder.kill()
+                          recorder.wait()
+                  if events.exists():
+                      shutil.copyfile(events, out / (name + '.log'))
+                  sim('terminate', device, bundle, check=False, timeout=30)
+
+
+          # 在录屏前启动带过滤的统一日志流，两端使用相同的 G10 类别。
+          predicate = '(subsystem == "app.videomusic.player" AND category == "LukMusic.G10") OR ' \
+              '(process IN {"chronod", "liveactivitiesd", "SpringBoard"} AND ' \
+              '(eventMessage CONTAINS[c] "videomusic.player" OR eventMessage CONTAINS[c] "LukMusicWidgets"))'
+          failures = []
+          full = []
+          log_path = out / 'events.log'
+          with log_path.open('wb') as output:
+              stream = sp.Popen(['xcrun', 'simctl', 'spawn', device, 'log', 'stream', '--level', 'debug',
+                  '--style', 'compact', '--predicate', predicate], stdout=output, stderr=sp.STDOUT)
+              try:
+                  for name, seconds, stop_at in [('live', 20, None), ('early', 12, 1.2), ('resume', 12, 4), ('long', 76, 12)]:
+                      try:
+                          if capture(name, seconds, stop_at):
+                              full.append(name)
+                      except Exception as error:
+                          failures.append(f'{name}: {error}')
+                          print(failures[-1], flush=True)
+              finally:
+                  if stream.poll() is None:
+                      stream.send_signal(signal.SIGINT)
+                      try:
+                          stream.wait(timeout=4)
+                      except sp.TimeoutExpired:
+                          stream.kill()
+                          stream.wait()
+                  sim('uninstall', device, bundle, check=False, timeout=30)
+                  sim('uninstall', device, clock_bundle, check=False, timeout=30)
+          traces = sum('LukMusic.G10 ' in line for line in log_path.read_text(errors='replace').splitlines())
+          print('48 段回执组', full, 'G10 标记计数', traces)
+          if not full:
+              failures.append('未从任何活动回执复算出满载 48 段')
+          if 'LUK_G10_TRACE' in os.environ['G10_FLAGS'] and not traces:
+              failures.append('未采集到 G10 日志')
+          if failures:
+              raise RuntimeError('，'.join(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LukMusic-G10-Simulator
+          path: recordings/
+          if-no-files-found: warn
+          retention-days: 1
+          compression-level: 0
