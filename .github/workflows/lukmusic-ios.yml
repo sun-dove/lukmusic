@@ -141,17 +141,19 @@ jobs:
       - name: 构建系统歌词 Debug 测试宿主
         run: |
           set -euo pipefail
+          # MLImage 的 arm64 仅供真机，宿主、Pods 和测试必须共用 x86_64 模拟器切片。
+          arch -x86_64 /usr/bin/true
           mkdir -p build/ios/lukmusic-pcm-fixtures
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           xcodebuild -quiet build-for-testing -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
-            -destination "platform=iOS Simulator,id=$IOS_DEVICE" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" \
+            -destination "platform=iOS Simulator,id=$IOS_DEVICE,arch=x86_64" ARCHS=x86_64 EXCLUDED_ARCHS=arm64 BUILD_DIR="$GITHUB_WORKSPACE/build/ios" \
             OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
       - name: 定向验证换句、重绘、迟到、过期和定位
         run: |
           set -euo pipefail
           result="$RUNNER_TEMP/Lyrics.xcresult"
           xcodebuild test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
-            -destination "platform=iOS Simulator,id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$result" \
+            -destination "platform=iOS Simulator,id=$IOS_DEVICE,arch=x86_64" ARCHS=x86_64 EXCLUDED_ARCHS=arm64 -parallel-testing-enabled NO -resultBundlePath "$result" \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedFirstArchiveKeepsAllFiveRowsAndCutoff \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedRepeatedDeliveryKeepsTheSameMotionDeadline \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedMotionAcrossFirstLiveAndLateArchives \

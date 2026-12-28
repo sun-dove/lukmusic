@@ -104,20 +104,34 @@ final class LukSystemLyricsTests: XCTestCase {
       let initial = pause == 0 ? 30.0 : 34.0
       let first = try recordedState(at: initial, pausedFor: pause)
       let live = try (171...186).map { try recordedState(at: Double($0) / 5, pausedFor: pause) }
+      // 每一份都可能是系统最后一次取景。覆盖它一直留在屏幕上的情况。
+      func render(_ state: LukLyricsActivity.ContentState, at date: Date, stale: Bool = false)
+        throws -> [LukLyricsActivity.ContentState.DisplaySegment] {
+        let parts = state.renderSegments(at: date, columns: 3, isStale: stale)
+        let end = try XCTUnwrap(state.displayUntil)
+        let label = "取景 \(date.timeIntervalSince(recordingDate)) 秒，暂停 \(pause) 秒，过期 \(stale)"
+        let expected = recordedRows.filter { origin.addingTimeInterval($0.0) > date }
+        let changes = parts.dropFirst().filter { $0.fraction == 0 && $0.start != end }
+        XCTAssertEqual(changes.map(\.text), expected.map { $0.1 } + [state.title], label)
+        XCTAssertEqual(changes.compactMap(\.start), (expected.map { $0.0 } + [48]).map { origin.addingTimeInterval($0) }, label)
+        XCTAssertEqual(parts.last?.start, end, label)
+        XCTAssertEqual(parts.last?.text, "♫", label)
+        return parts
+      }
       for mode in ["首份", "连续", "迟到"] {
         let label = "\(mode)，暂停 \(pause) 秒"
         var built = origin.addingTimeInterval(initial)
-        var archive = first.renderSegments(at: built, columns: 3, isStale: false)
+        var archive = try render(first, at: built)
         var positions = [Double]()
         // 10 毫秒一帧。旧甲行状态在乙行中途过期重取，随后播放器恢复送样。
         for frame in 0...322 {
           let date = origin.addingTimeInterval(34.10 + Double(frame) / 100)
           if mode == "迟到", frame == 160 {
             built = date
-            archive = first.renderSegments(at: date, columns: 3, isStale: true)
+            archive = try render(first, at: date, stale: true)
           } else if frame % 20 == 10, mode == "连续" || (mode == "迟到" && frame >= 210) {
             built = date
-            archive = live[frame / 20].renderSegments(at: date, columns: 3, isStale: false)
+            archive = try render(live[frame / 20], at: date)
           }
           let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) })
           if frame == 322 {
