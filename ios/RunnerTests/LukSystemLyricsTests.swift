@@ -22,21 +22,21 @@ final class LukSystemLyricsTests: XCTestCase {
     let lines = recordedRows.map { ["time": $0.0, "text": $0.1] as [String: Any] }
     func sample(_ time: Double, _ elapsed: Double, rate: Double = 1) -> LukLyricsActivity.ContentState {
       var packet: [String: Any] = ["key": "测试", "revision": timeline.revision + 1,
-        "position": time, "duration": 48.0, "speed": rate, "measuredLyrics": true]
+        "title": "验收", "position": time, "duration": 48.0, "speed": rate, "measuredLyrics": true]
       if timeline.revision < 0 { packet["lines"] = lines }
       XCTAssertTrue(timeline.update(packet, now: elapsed))
       let date = recordingDate.addingTimeInterval(elapsed)
       let row = timeline.activityDisplay(at: elapsed)
-      var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: row.line, detail: row.detail,
+      var state = LukLyricsActivity.ContentState(title: timeline.title, artist: "", line: row.line, detail: row.detail,
         playing: rate > 0, islandMotion: timeline.islandMotion(for: row, at: elapsed),
-        displayUntil: recordingDate.addingTimeInterval(90))
+        displayUntil: LukLyricsPublication.displayDeadline(at: date, scheduled: rate > 0))
       if rate > 0 {
         cache.attach(to: &state, timeline: timeline, uptime: elapsed, date: date)
       } else {
         cache = LukActivityScheduleCache()
       }
-      state.liveSamples = false
       state.attachIslandInterval(from: timeline, at: elapsed)
+      XCTAssertEqual(state.liveSamples, rate > 0 ? true : nil)
       return state
     }
     var state = sample(30, 30)
@@ -60,16 +60,19 @@ final class LukSystemLyricsTests: XCTestCase {
 
   func testRecordedFirstArchiveKeepsAllFiveRowsAndCutoff() throws {
     let first = try recordedState(at: 30)
+    let expiry = try XCTUnwrap(first.displayUntil).timeIntervalSince(recordingDate)
+    XCTAssertEqual(expiry, 120)
     for columns in [nil, 2, 3, 4] as [Int?] {
       let archive = first.renderSegments(at: recordingDate.addingTimeInterval(30), columns: columns, isStale: false)
-      let times = [30.0, 34.099, 34.10, 37.319, 37.32, 40.54, 44.10, 47.999, 48, 89.99, 90]
+      let times = [30.0, 34.099, 34.10, 37.319, 37.32, 40.54, 44.10, 47.999, 48, expiry - 0.01, expiry]
       let shown = times.map { time -> [String] in
         let date = recordingDate.addingTimeInterval(time)
         return archive.filter { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) }.map(\.text)
       }
       let rows = recordedRows.map { $0.1 }
       XCTAssertEqual(shown, [[rows[0]], [rows[0]], [rows[1]], [rows[1]], [rows[2]], [rows[3]], [rows[4]],
-                             [rows[4]], ["验收"], ["验收"], [columns == nil ? "打开播放器" : "♫"]])
+                             [rows[4]], ["验收"], ["验收"], [columns == nil ? "打开播放器" : "♫"]],
+                     "列数 \(String(describing: columns))，末行 \(archive.dropLast().last?.text ?? "")，截止 \(expiry)")
       XCTAssertEqual(archive.last?.start, first.displayUntil)
       for (before, after) in zip(archive, archive.dropFirst()) { XCTAssertEqual(before.end, after.start) }
     }
@@ -80,20 +83,24 @@ final class LukSystemLyricsTests: XCTestCase {
     let state = try recordedState(at: 34.4)
     let start = recordingDate.addingTimeInterval(34.4)
     let first = try XCTUnwrap(state.renderSegments(at: start, columns: 3, isStale: false).first?.presentation)
+    var previous = first
     for tick in 1...5 {
       let elapsed = Double(tick) / 5
       let current = state.renderSegments(at: start.addingTimeInterval(elapsed), columns: 3, isStale: false)
       let motion = try XCTUnwrap(current.first?.presentation)
-      XCTAssertGreaterThanOrEqual(motion.fraction, first.fraction)
-      XCTAssertEqual(motion.duration + elapsed, first.duration, accuracy: 0.000001)
-      XCTAssertGreaterThanOrEqual(try XCTUnwrap(motion.startFraction), first.startFraction ?? 0)
+      XCTAssertEqual(motion.fraction, first.fraction, accuracy: 0.000001, "重绘 \(elapsed) 秒")
+      XCTAssertEqual(motion.duration + elapsed, first.duration, accuracy: 0.000001, "重绘 \(elapsed) 秒")
+      let reading = try XCTUnwrap(motion.startFraction)
+      XCTAssertGreaterThanOrEqual(reading, try XCTUnwrap(previous.startFraction))
+      XCTAssertEqual(reading, (0.12 + elapsed) / 2.86, accuracy: 0.000001)
+      previous = motion
     }
   }
 
   func testRecordedMotionAcrossFirstLiveAndLateArchives() throws {
     let second = recordedRows[1].1
     for pause in [0.0, 8.0] {
-      let origin = recordingDate
+      let origin = recordingDate.addingTimeInterval(pause)
       let initial = pause == 0 ? 30.0 : 34.0
       let first = try recordedState(at: initial, pausedFor: pause)
       let live = try (171...186).map { try recordedState(at: Double($0) / 5, pausedFor: pause) }
@@ -112,12 +119,15 @@ final class LukSystemLyricsTests: XCTestCase {
             built = date
             archive = live[frame / 20].renderSegments(at: date, columns: 3, isStale: false)
           }
-          let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date })
+          let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) })
           if frame == 322 {
             XCTAssertEqual(shown.text, recordedRows[2].1, label)
             break
           }
-          guard shown.text == second else { return XCTFail("\(label)，第 \(frame) 帧错行") }
+          guard shown.text == second else {
+            XCTFail("\(label)，第 \(frame) 帧显示 \(shown.text)")
+            break
+          }
           if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
             let elapsed = date.timeIntervalSince(built)
             positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
@@ -125,14 +135,19 @@ final class LukSystemLyricsTests: XCTestCase {
             positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
           }
         }
+        guard positions.count == 322 else { continue }
         let distance = Double(second.count - 3)
         let deltas = zip(positions, positions.dropFirst()).map { ($1 - $0) * distance }
         let windows = (18...254).map { (positions[$0 + 50] - positions[$0]) * distance }
         XCTAssertEqual(positions.first, 0, label)
         XCTAssertEqual(positions.last, 1, label)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(deltas.min()), -0.000001, label)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(deltas.max()), 1 + distance * 0.01 / 2.86, label)
-        XCTAssertGreaterThan(try XCTUnwrap(windows.min()), 0.5 / 9.5, label)
+        let maxStep = 1 + distance * 0.01 / 2.86
+        if let index = deltas.firstIndex(where: { $0 < -0.000001 || $0 > maxStep }) {
+          XCTFail("\(label)，第 \(index + 1) 帧位移 \(deltas[index]) 字")
+        }
+        if let index = windows.firstIndex(where: { $0 <= 0.5 / 9.5 }) {
+          XCTFail("\(label)，第 \(index + 18) 帧起半秒只移动 \(windows[index]) 字")
+        }
       }
     }
   }
