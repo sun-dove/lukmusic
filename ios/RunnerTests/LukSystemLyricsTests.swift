@@ -422,11 +422,15 @@ final class LukSystemLyricsTests: XCTestCase {
         let image = try XCTUnwrap(renderer.cgImage)
         XCTAssertEqual(image.width, width)
         XCTAssertEqual(image.height, 13)
-        var pixels = [UInt8](repeating: 0, count: width * 13)
-        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: 13, bitsPerComponent: 8,
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 13, bitsPerComponent: 8,
           bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 13))
-        let columns = (0..<width).filter { pixels[6 * width + $0] > 127 }
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let line = (0..<width).map { pixels[6 * width + $0] }
+        let columns = line.indices.filter { line[$0] > 127 }
+        if index == 0 || index == count / 2 || index == count - 1 {
+          print("G12-pixels width=\(width) index=\(index) gray=\(line)")
+        }
         XCTAssertEqual(columns, [index], "\(width) pt，第 \(index) 格")
       }
     }

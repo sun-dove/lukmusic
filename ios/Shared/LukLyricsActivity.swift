@@ -946,9 +946,8 @@ struct LukIslandStrip<Content: View>: View {
         .labelsHidden()
         .tint(.white)
         .frame(width: length, height: 8)
-        .background(Color.black)
-        .compositingGroup()
-        .brightness(-0.25)
+        // 让未填充的轨道保持透明，避免把整块不透明底色投影到视口。
+        .environment(\.colorScheme, .dark)
         .contrast(30)
         .luminanceToAlpha()
         .scaleEffect(y: 40)
