@@ -16,13 +16,26 @@ final class LukSystemLyricsTests: XCTestCase {
     (44.10, "戊竹林麦田风筝木屋湖面戊尾"),
   ]
 
-  private func recordedState(at position: Double, pausedFor: Double = 0) throws -> LukLyricsActivity.ContentState {
+  // 真机静音样本在戊行后仍有 43 句，会和当前行共用同一份视图的位置。
+  private var fullRecording: [(Double, String)] {
+    let intro: [(Double, String)] = [
+      (0, "测试起点零秒等待下一行显示"), (9, "准备观察本地文字向左移动"),
+      (16, "第一组从屏幕右侧开始进入"), (22, "下一组文字进入计划时段"),
+    ]
+    let later = stride(from: 48, through: 216, by: 4).map { (Double($0), "第\($0)秒滚动方向和持续时间检查") }
+    return intro + recordedRows + later
+  }
+
+  private func recordedState(at position: Double, pausedFor: Double = 0, fullTrack: Bool = false)
+    throws -> LukLyricsActivity.ContentState {
     var timeline = LukLyricsTimeline()
     var cache = LukActivityScheduleCache()
-    let lines = recordedRows.map { ["time": $0.0, "text": $0.1] as [String: Any] }
+    let rows = fullTrack ? fullRecording : recordedRows
+    let lines = rows.map { ["time": $0.0, "text": $0.1] as [String: Any] }
     func sample(_ time: Double, _ elapsed: Double, rate: Double = 1) -> LukLyricsActivity.ContentState {
       var packet: [String: Any] = ["key": "测试", "revision": timeline.revision + 1,
-        "title": "验收", "position": time, "duration": 48.0, "speed": rate, "measuredLyrics": true]
+        "title": fullTrack ? "LM628Pulse" : "验收", "position": time,
+        "duration": fullTrack ? 218.0 : 48.0, "speed": rate, "measuredLyrics": true]
       if timeline.revision < 0 { packet["lines"] = lines }
       XCTAssertTrue(timeline.update(packet, now: elapsed))
       let date = recordingDate.addingTimeInterval(elapsed)
@@ -98,71 +111,104 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   func testRecordedMotionAcrossFirstLiveAndLateArchives() throws {
-    let second = recordedRows[1].1
+    try checkRecordedMotion(fullTrack: false)
+#if LUK_G12_FIX
+    try checkRecordedMotion(fullTrack: true)
+#endif
+  }
+
+  private func checkRecordedMotion(fullTrack: Bool) throws {
+    let rows = fullTrack ? fullRecording : recordedRows + [(48, "验收")]
     for pause in [0.0, 8.0] {
       let origin = recordingDate.addingTimeInterval(pause)
       let initial = pause == 0 ? 30.0 : 34.0
-      let first = try recordedState(at: initial, pausedFor: pause)
-      let live = try (171...186).map { try recordedState(at: Double($0) / 5, pausedFor: pause) }
+      let first = try recordedState(at: initial, pausedFor: pause, fullTrack: fullTrack)
+      let live = try (171...186).map { try recordedState(at: Double($0) / 5, pausedFor: pause, fullTrack: fullTrack) }
       // 每一份都可能是系统最后一次取景。覆盖它一直留在屏幕上的情况。
       func render(_ state: LukLyricsActivity.ContentState, at date: Date, stale: Bool = false)
         throws -> [LukLyricsActivity.ContentState.DisplaySegment] {
         let parts = state.renderSegments(at: date, columns: 3, isStale: stale)
         let end = try XCTUnwrap(state.displayUntil)
-        let label = "取景 \(date.timeIntervalSince(recordingDate)) 秒，暂停 \(pause) 秒，过期 \(stale)"
-        let expected = recordedRows.filter { origin.addingTimeInterval($0.0) > date }
+        let label = "\(state.title)，取景 \(date.timeIntervalSince(recordingDate)) 秒，暂停 \(pause) 秒，过期 \(stale)"
+        let expected = rows.filter {
+          let boundary = origin.addingTimeInterval($0.0)
+          return date < boundary && boundary < end
+        }
         let changes = parts.dropFirst().filter { $0.fraction == 0 && $0.start != end }
-        XCTAssertEqual(changes.map(\.text), expected.map { $0.1 } + [state.title], label)
-        XCTAssertEqual(changes.compactMap(\.start), (expected.map { $0.0 } + [48]).map { origin.addingTimeInterval($0) }, label)
+        XCTAssertEqual(changes.map(\.text), expected.map { $0.1 }, label)
+        XCTAssertEqual(changes.compactMap(\.start), expected.map { origin.addingTimeInterval($0.0) }, label)
+        for (before, after) in zip(parts, parts.dropFirst()) { XCTAssertEqual(before.end, after.start, label) }
         XCTAssertEqual(parts.last?.start, end, label)
         XCTAssertEqual(parts.last?.text, "♫", label)
-        XCTAssertLessThanOrEqual(parts.count, 50, label) // 48 个位置，另有歌名和截止占位。
+#if LUK_G12_FIX
+        let extraTimers = parts.filter { $0.strip != nil }.count * 2
+        XCTAssertLessThanOrEqual(parts.count + extraTimers, 50, label) // 另有歌名和截止占位。
+#else
+        XCTAssertLessThanOrEqual(parts.count, 50, label)
+#endif
         return parts
       }
       for mode in ["首份", "连续", "迟到"] {
-        let label = "\(mode)，暂停 \(pause) 秒"
+        let label = "\(first.title)，\(mode)，暂停 \(pause) 秒"
         var built = origin.addingTimeInterval(initial)
         var archive = try render(first, at: built)
-        var positions = [Double]()
-        // 10 毫秒一帧。旧甲行状态在乙行中途过期重取，随后播放器恢复送样。
-        for frame in 0...322 {
-          let date = origin.addingTimeInterval(34.10 + Double(frame) / 100)
-          if mode == "迟到", frame == 160 {
-            built = date
-            archive = try render(first, at: date, stale: true)
-          } else if frame % 20 == 10, mode == "连续" || (mode == "迟到" && frame >= 210) {
-            built = date
-            archive = try render(live[frame / 20], at: date)
+        // 每 10 毫秒取一帧。乙行中途重取旧甲行，恢复送样后仍可能只显示最后一份视图。
+        let lastRow = fullTrack ? 4 : 1
+        for row in 1...lastRow {
+          let (time, text) = recordedRows[row]
+          let next = row < 4 ? recordedRows[row + 1] : (48.0, "第48秒滚动方向和持续时间检查")
+          let count = Int(((next.0 - time) * 100).rounded())
+          var positions = [Double]()
+          for frame in 0...count {
+            let date = origin.addingTimeInterval(frame == count ? next.0 : time + Double(frame) / 100)
+            if row == 1, mode == "迟到", frame == 160 {
+              built = date
+              archive = try render(first, at: date, stale: true)
+            } else if row == 1, frame % 20 == 10, mode == "连续" || (mode == "迟到" && frame >= 210) {
+              built = date
+              archive = try render(live[frame / 20], at: date)
+            }
+            let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) })
+            if frame == count {
+              XCTAssertEqual(shown.text, next.1, label)
+              break
+            }
+            guard shown.text == text else {
+              XCTFail("\(label)，\(text) 第 \(frame) 帧显示 \(shown.text)")
+              break
+            }
+#if LUK_G12_FIX
+            if let strip = shown.strip {
+              // 两侧进度经过格子中心时切换，按视口中实际选中的格子计算位移。
+              let elapsed = date.timeIntervalSince(strip.interval.lowerBound)
+              let span = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound)
+              let selected = (min(1, max(0, elapsed / span)) * Double(strip.count - 1)).rounded()
+              positions.append(selected / Double(strip.count))
+              continue
+            }
+#endif
+            if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
+              let elapsed = max(0, date.timeIntervalSince(built) - shown.delay)
+              positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
+            } else {
+              positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
+            }
           }
-          let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) })
-          if frame == 322 {
-            XCTAssertEqual(shown.text, recordedRows[2].1, label)
-            break
+          guard positions.count == count else { continue }
+          let distance = Double(text.count - 3)
+          let deltas = zip(positions, positions.dropFirst()).map { ($1 - $0) * distance }
+          let windows = (18...(count - 68)).map { (positions[$0 + 50] - positions[$0]) * distance }
+          let context = "\(label)，\(text)"
+          XCTAssertEqual(positions.first, 0, context)
+          XCTAssertEqual(positions[18], 0, accuracy: 0.000001, context)
+          XCTAssertEqual(positions.last, 1, context)
+          let maxStep = 1 + distance / Double(count - 36)
+          if let index = deltas.firstIndex(where: { $0 < -0.000001 || $0 > maxStep }) {
+            XCTFail("\(context)，第 \(index + 1) 帧位移 \(deltas[index]) 字")
           }
-          guard shown.text == second else {
-            XCTFail("\(label)，第 \(frame) 帧显示 \(shown.text)")
-            break
+          if let index = windows.firstIndex(where: { $0 <= 0.5 / 9.5 }) {
+            XCTFail("\(context)，第 \(index + 18) 帧起半秒只移动 \(windows[index]) 字")
           }
-          if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
-            let elapsed = max(0, date.timeIntervalSince(built) - shown.delay)
-            positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
-          } else {
-            positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
-          }
-        }
-        guard positions.count == 322 else { continue }
-        let distance = Double(second.count - 3)
-        let deltas = zip(positions, positions.dropFirst()).map { ($1 - $0) * distance }
-        let windows = (18...254).map { (positions[$0 + 50] - positions[$0]) * distance }
-        XCTAssertEqual(positions.first, 0, label)
-        XCTAssertEqual(positions[18], 0, accuracy: 0.000001, label)
-        XCTAssertEqual(positions.last, 1, label)
-        let maxStep = 1 + distance * 0.01 / 2.86
-        if let index = deltas.firstIndex(where: { $0 < -0.000001 || $0 > maxStep }) {
-          XCTFail("\(label)，第 \(index + 1) 帧位移 \(deltas[index]) 字")
-        }
-        if let index = windows.firstIndex(where: { $0 <= 0.5 / 9.5 }) {
-          XCTFail("\(label)，第 \(index + 18) 帧起半秒只移动 \(windows[index]) 字")
         }
       }
     }
@@ -356,6 +402,36 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(state.lyricSchedule, data)
     XCTAssertTrue(LukLyricsSchedule.fits(data, in: state))
   }
+
+#if LUK_G12_FIX
+  @MainActor
+  func testRecordedStripShowsOnlyTheSelectedPosition() throws {
+    // 放慢日期进度，在每格中心取景。每个位置画不同的白条，同时检查漏绘和相邻格串入。
+    for (width, count) in [(24, 12), (32, 10), (42, 16)] {
+      for index in 0..<count {
+        let start = Date.now.addingTimeInterval(-Double(index) * 100 - 50)
+        let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,
+          movement: start...start.addingTimeInterval(Double(count) * 100))
+        let view = LukIslandStrip(strip: strip, viewport: CGFloat(width)) { fraction in
+          Color.white.frame(width: 1, height: 9)
+            .frame(width: CGFloat(width), height: 13, alignment: .leading)
+            .offset(x: (fraction * CGFloat(count)).rounded())
+        }
+        let renderer = ImageRenderer(content: view.background(Color.black))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(image.width, width)
+        XCTAssertEqual(image.height, 13)
+        var pixels = [UInt8](repeating: 0, count: width * 13)
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: 13, bitsPerComponent: 8,
+          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 13))
+        let columns = (0..<width).filter { pixels[6 * width + $0] > 127 }
+        XCTAssertEqual(columns, [index], "\(width) pt，第 \(index) 格")
+      }
+    }
+  }
+#endif
 
   @MainActor
   func testIslandEndpointsWithAndWithoutDesktopRenderingAcrossWidths() throws {
@@ -702,6 +778,28 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(retiring, ["a", "b"])
     XCTAssertFalse(retiring.insert("a").inserted)
   }
+
+#if LUK_G12_FIX && compiler(>=6.2)
+  @MainActor
+  func testSceneDiscardStartsEndBeforeReturningWithAnUpdateQueued() async throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("系统不支持立即启动任务") }
+    var events = [String]()
+    let update = Task { @MainActor in events.append("update.return") }
+    let end = LukSystemLyricsPlugin.submitRetirement(onDiscard: true) {
+      events.append("end.call")
+      await update.value
+      events.append("end.return")
+    }
+    XCTAssertEqual(events, ["end.call"])
+    await end.value
+    XCTAssertEqual(events, ["end.call", "update.return", "end.return"])
+
+    let ordinary = LukSystemLyricsPlugin.submitRetirement(onDiscard: false) { events.append("stop") }
+    XCTAssertEqual(events.last, "end.return")
+    await ordinary.value
+    XCTAssertEqual(events.last, "stop")
+  }
+#endif
 
 #endif
   func testLyricsExpireWithoutFurtherCallbacksAndRenewOnTheNextPublication() throws {

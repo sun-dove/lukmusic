@@ -663,11 +663,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     if let current = activity, matched.remove(current.id) != nil {
       resumeAfterUnlock = false
       detachActivity()
-      if event.claim(current.id) { retire(current) }
+      if event.claim(current.id) { retire(current, onDiscard: true) }
       notify()
     }
     for item in listed where matched.contains(item.id) && event.claim(item.id) {
-      retire(item)
+      retire(item, onDiscard: true)
     }
   }
 
@@ -790,12 +790,26 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     notify()
   }
 
-  private func retire(_ old: Activity<LukLyricsActivity>) {
+  @discardableResult
+  static func submitRetirement(onDiscard: Bool, _ end: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX && compiler(>=6.2)
+    // 丢弃回调里直接执行到首次挂起，避免排在退后台的更新回执之后。不能在此等待系统返回。
+    if onDiscard, #available(iOS 26.0, *) {
+      return Task.immediate(operation: end)
+    }
+#endif
+    return Task { @MainActor in await end() }
+  }
+
+  private func retire(_ old: Activity<LukLyricsActivity>, onDiscard: Bool = false) {
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("retire.candidate", old, detail: "inFlight=\(retiring.contains(old.id))")
 #endif
     guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
-    Task { @MainActor [weak self] in
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("retire.submitted", old, detail: "discard=\(onDiscard)")
+#endif
+    Self.submitRetirement(onDiscard: onDiscard) { [weak self] in
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("retire.task.begin", old)
       LukLyricsTrace.record("activity.end.call", old)
@@ -811,9 +825,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         self.channel.invokeMethod("refresh", arguments: [:])
       }
     }
-#if LUK_LYRICS_DIAGNOSTICS
-    LukLyricsTrace.record("retire.submitted", old)
-#endif
   }
 
   private func schedule() {

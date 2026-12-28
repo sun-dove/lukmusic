@@ -441,10 +441,27 @@ extension LukLyricsActivity.ContentState {
 #if LUK_G10_FIX
     var presentation: LukLyricsActivity.IslandMotion?
     var delay: TimeInterval = 0
+#if LUK_G12_FIX
+    var strip: IslandStrip?
+#endif
 #endif
   }
 
 #if LUK_G10_FIX
+#if LUK_G12_FIX
+  // 两个方向相反的日期进度共同选中一格。首格从行首可见，末字由原有的独立段接替。
+  struct IslandStrip {
+    let count: Int
+    let interval: ClosedRange<Date>
+
+    init(count: Int, movement: ClosedRange<Date>) {
+      self.count = count
+      let halfStep = movement.upperBound.timeIntervalSince(movement.lowerBound) / Double(2 * count)
+      interval = movement.lowerBound.addingTimeInterval(halfStep)...movement.upperBound.addingTimeInterval(-halfStep)
+    }
+  }
+#endif
+
   // 旧载荷没有实测区间或送样标记，仍按原有排程展示。
   var usesIslandClock: Bool {
 #if LUK_G12_FIX
@@ -556,14 +573,18 @@ extension LukLyricsSchedule {
     var current = max(date, anchorDate)
     var start: Date?
     // 限制一个系统视图内的定时器数量。每次系统取新视图都从当时的播放位置重新铺排。
+#if LUK_G10_FIX && LUK_G12_FIX
+    var limit = 48
+#else
     let limit = 48
+#endif
 #if LUK_G10_FIX
     // 先给后续行保留换句和尾字，再用剩余位置细分当前行。超长排程优先保留近处的运动。
     let rowEnd = live.displayUntil.map { upperBound(for: lyricTime(at: $0)) } ?? lines.count
     func availableSteps(after index: Int) -> Int {
       let following = max(0, rowEnd - index - 1)
       let room = limit - parts.count - 1
-      return max(0, room - min(2 * following, limit / 2))
+      return max(0, room - max(following, min(2 * following, limit / 2)))
     }
 #endif
     while parts.count < limit {
@@ -600,8 +621,23 @@ extension LukLyricsSchedule {
             // 迟到时旧载荷可能已经跨行，从当前行的时钟接续，不能退到上一个离散位置。
             fraction = min(1, max(0, current.timeIntervalSince(timing.lowerBound) / moving))
           }
-          stops = min(availableSteps(after: cursor.lineIndex),
-                      islandSteps(distance: text.count - columns, duration: moving))
+          let needed = islandSteps(distance: text.count - columns, duration: moving)
+          stops = min(availableSteps(after: cursor.lineIndex), needed)
+#if LUK_G12_FIX
+          // 后续长行逐字单独计时会挤掉更远的换句。每行保留行首、尾字和两个选格进度。
+          let following = max(0, rowEnd - cursor.lineIndex - 1)
+          let room = limit - parts.count - following
+          if !parts.isEmpty, let end, end > timing.upperBound, (4...16).contains(needed),
+             room >= 4, (following + 1) * needed > room - 1 {
+            var row = Segment(text: text, start: start, end: timing.upperBound, fraction: 0)
+            row.strip = .init(count: needed, movement: timing)
+            parts.append(row)
+            limit -= 2
+            start = timing.upperBound
+            fraction = 1
+            stops = 0
+          }
+#endif
         } else if isStale, let motion, let window {
           let phase = presentation(of: motion, in: window, at: current)
           fraction = phase.startFraction ?? 0
@@ -831,11 +867,27 @@ struct LukIslandPage: View {
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
   }
 
+  @ViewBuilder
   private func scheduledLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
     let distance = overflow(part.text, viewport: viewport)
-    let fraction = min(1, max(0, part.fraction ?? 0))
-    return lyricText(part.text)
-      .offset(x: -distance * CGFloat(fraction))
+#if LUK_G10_FIX && LUK_G12_FIX
+    if let strip = part.strip, distance > 0 {
+      LukIslandStrip(strip: strip, viewport: viewport) { fraction in
+        lyricText(part.text)
+          .offset(x: -distance * fraction)
+          .frame(width: viewport, height: 13, alignment: .leading)
+      }
+    } else {
+      fixedLine(part, distance: distance, viewport: viewport)
+    }
+#else
+    fixedLine(part, distance: distance, viewport: viewport)
+#endif
+  }
+
+  private func fixedLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, distance: CGFloat, viewport: CGFloat) -> some View {
+    lyricText(part.text)
+      .offset(x: -distance * CGFloat(min(1, max(0, part.fraction ?? 0))))
       .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
   }
 
@@ -849,6 +901,66 @@ struct LukIslandPage: View {
       .contentTransition(.identity)
   }
 }
+
+#if LUK_G10_FIX && LUK_G12_FIX
+// 各位置纵向排成一列。两条日期进度的交集始终只有一格，行间留白缩短扫过字形的时间。
+// 用无模糊的白色投影把选中的一格复制到顶部，每次折半，最多容纳 16 格。
+struct LukIslandStrip<Content: View>: View {
+  let strip: LukLyricsActivity.ContentState.IslandStrip
+  let viewport: CGFloat
+  @ViewBuilder var content: (CGFloat) -> Content
+  private let pitch: CGFloat = 65
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ForEach(0..<strip.count, id: \.self) { index in
+        content(CGFloat(index) / CGFloat(strip.count))
+          .frame(width: viewport, height: pitch)
+          .clipped()
+      }
+    }
+    .mask { selection(countsDown: false) }
+    .mask { selection(countsDown: true) }
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, y: -8 * pitch)
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, y: -4 * pitch)
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, y: -2 * pitch)
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, y: -pitch)
+    .frame(height: pitch, alignment: .top)
+    .clipped()
+    .frame(height: 13)
+    .clipped()
+  }
+
+  private func selection(countsDown: Bool) -> some View {
+    let length = pitch * CGFloat(strip.count - 1)
+    return VStack(spacing: 0) {
+      if !countsDown { Color.white.frame(height: pitch) }
+      ProgressView(timerInterval: strip.interval, countsDown: countsDown) {
+        EmptyView()
+      } currentValueLabel: { EmptyView() }
+        .progressViewStyle(.linear)
+        .labelsHidden()
+        .tint(.white)
+        .frame(width: length, height: 8)
+        .background(Color.black)
+        .compositingGroup()
+        .brightness(-0.25)
+        .contrast(30)
+        .luminanceToAlpha()
+        .scaleEffect(y: 40)
+        .rotationEffect(.degrees(countsDown ? -90 : 90))
+        .frame(width: viewport, height: length)
+        .clipped()
+        .environment(\.layoutDirection, .leftToRight)
+      if countsDown { Color.white.frame(height: pitch) }
+    }
+  }
+}
+#endif
 
 struct LukWidgetSnapshot: Codable, Equatable {
   let title: String
