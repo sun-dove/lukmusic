@@ -79,14 +79,22 @@ env:
 jobs:
   lyrics:
     if: github.event_name == 'push' && github.ref_name == 'codex/g12-lyrics-61-28dec-01a2bba8'
-    runs-on: macos-15
+    runs-on: ${{ startsWith(github.event.head_commit.message, '[lyrics-device]') && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 45
     env:
+      LYRICS_DEVICE: ${{ startsWith(github.event.head_commit.message, '[lyrics-device]') }}
       FLUTTER_XCODE_OTHER_SWIFT_FLAGS: '$(inherited) -D LUK_PERSONAL_LYRICS -D LUK_LYRICS_DIAGNOSTICS -D LUK_LYRICS_SCENE_DISCARD -D LUK_G10_FIX -D LUK_G12_FIX'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: 核对已验收的 iOS 源树并选择真机工具链
+        if: env.LYRICS_DEVICE == 'true'
+        run: |
+          set -euo pipefail
+          # f2b6955 的五项定向 XCTest 已通过。
+          test "$(git rev-parse HEAD:ios)" = c0ad462a833b9c51e2cb3c7fcac264724ae920c8
+          echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.5'
@@ -100,8 +108,10 @@ jobs:
           flutter pub get --enforce-lockfile
           git diff --exit-code -- pubspec.lock
           python3 scripts/verify_public_source_inputs.py
+          cp pubspec.lock "$RUNNER_TEMP/hosted.lock"
           python3 scripts/prepare_ios_effects.py
           flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("依赖不匹配") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio" && a == b' "$RUNNER_TEMP/hosted.lock"
           python3 - <<'PY'
           import json, os
           from pathlib import Path
@@ -113,7 +123,55 @@ jobs:
           flags.update(IK_IOS_EFFECTS=True, IK_CLEAR_IMPULSE_PREVIEW=True)
           (Path(os.environ['RUNNER_TEMP']) / 'defines.json').write_text(json.dumps(flags))
           PY
+      - name: 构建并核对 G12 主程序和歌词组件
+        if: env.LYRICS_DEVICE == 'true'
+        run: |
+          set -euo pipefail
+          test "$(xcodebuild -version | head -n 1)" = 'Xcode 27.2'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          test "$LUKMUSIC_VERSION-$LUKMUSIC_BUILD" = 0.6.7-61
+          # 共享文件由两个目标分别编译，仅在本次构建中追加编译条件检查。
+          cat >> ios/Shared/LukLyricsActivity.swift <<'CHECK'
+
+          #if !LUK_PERSONAL_LYRICS || !LUK_LYRICS_DIAGNOSTICS || !LUK_LYRICS_SCENE_DISCARD || !LUK_G10_FIX || !LUK_G12_FIX
+          #error("G12 编译条件不完整")
+          #endif
+          CHECK
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart \
+            --dart-define-from-file="$RUNNER_TEMP/defines.json" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          app=build/ios/iphoneos/Runner.app
+          widget="$app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets"
+          python3 - "$app/Runner" "$widget" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+          for path, bundle in zip(map(Path, sys.argv[1:]), ('app.videomusic.player', 'app.videomusic.player.widgets')):
+              info = plistlib.loads((path.parent / 'Info.plist').read_bytes())
+              assert info['CFBundleIdentifier'] == bundle and info['CFBundleExecutable'] == path.name
+              assert info['CFBundleShortVersionString'] == '0.6.7' and info['CFBundleVersion'] == '61'
+              binary = path.read_bytes()
+              assert b'islandInterval' in binary and b'LukLyricsTimeFormatStyle' not in binary
+              if path.name == 'Runner':
+                  for key in (b'inlineDesktopLyrics', b'LukMusic.LyricsHandoff', b'LukMusic.LyricsDiag61',
+                              b'plugin.willTerminate', b'activity.end.return', b'scene.discard.session',
+                              b'scene.disconnected', b'retire.task.begin', b'retire.submitted',
+                              b'scene.discard.observer.ready', b'scene.discard.checked', b'LukMusic.LyricsSceneDiscard'):
+                      assert key in binary, key
+          PY
+          xcrun lipo "$app/Runner" -verify_arch arm64
+          xcrun lipo "$widget" -verify_arch arm64
+          xcrun dwarfdump --uuid "$app/Runner" "$widget"
+          shasum -a 256 "$app/Runner" "$widget"
+      - uses: actions/upload-artifact@v4
+        if: env.LYRICS_DEVICE == 'true'
+        with:
+          name: LyricsG12-arm64
+          path: |
+            build/ios/iphoneos/Runner.app/Runner
+            build/ios/iphoneos/Runner.app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets
+          if-no-files-found: error
+          retention-days: 1
       - name: 选择并等待可用的 iPhone 模拟器
+        if: env.LYRICS_DEVICE != 'true'
         run: |
           python3 - <<'PY'
           import json, os, subprocess
@@ -139,6 +197,7 @@ jobs:
               print('IOS_DEVICE=' + device['udid'], file=output)
           PY
       - name: 构建系统歌词 Debug 测试宿主
+        if: env.LYRICS_DEVICE != 'true'
         run: |
           set -euo pipefail
           # MLImage 的 arm64 仅供真机，宿主、Pods 和测试必须共用 x86_64 模拟器切片。
@@ -149,6 +208,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$IOS_DEVICE,arch=x86_64" ARCHS=x86_64 EXCLUDED_ARCHS=arm64 BUILD_DIR="$GITHUB_WORKSPACE/build/ios" \
             OTHER_SWIFT_FLAGS="$FLUTTER_XCODE_OTHER_SWIFT_FLAGS" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
       - name: 定向验证换句、重绘、迟到、过期和定位
+        if: env.LYRICS_DEVICE != 'true'
         run: |
           set -euo pipefail
           result="$RUNNER_TEMP/Lyrics.xcresult"
