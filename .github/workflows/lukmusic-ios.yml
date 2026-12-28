@@ -79,7 +79,7 @@ env:
 jobs:
   lyrics:
     if: github.event_name == 'push' && github.ref_name == 'codex/g12-lyrics-61-28dec-01a2bba8'
-    runs-on: ${{ startsWith(github.event.head_commit.message, '[lyrics-device]') && 'xcode-27' || 'macos-15' }}
+    runs-on: ${{ startsWith(github.event.head_commit.message, '[lyrics-device]') && 'xcode-27' || 'macos-15-intel' }}
     timeout-minutes: 45
     env:
       LYRICS_DEVICE: ${{ startsWith(github.event.head_commit.message, '[lyrics-device]') }}
