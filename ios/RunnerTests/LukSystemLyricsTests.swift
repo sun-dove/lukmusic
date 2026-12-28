@@ -9,6 +9,133 @@ import XCTest
 
 final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G10_FIX
+  private let recordingDate = Date(timeIntervalSinceReferenceDate: 900_000_000)
+  private let recordedRows: [(Double, String)] = [
+    (27, "甲起点星空风车石桥海湾山谷甲尾"), (34.10, "乙红灯蓝伞 车站邮局广场乙尾"),
+    (37.32, "丙白云路牌小船咖啡时钟丙尾"), (40.54, "丁松木柳树石阶台灯小河丁尾"),
+    (44.10, "戊竹林麦田风筝木屋湖面戊尾"),
+  ]
+
+  private func recordedState(at position: Double, pausedFor: Double = 0) throws -> LukLyricsActivity.ContentState {
+    var timeline = LukLyricsTimeline()
+    var cache = LukActivityScheduleCache()
+    let lines = recordedRows.map { ["time": $0.0, "text": $0.1] as [String: Any] }
+    func sample(_ time: Double, _ elapsed: Double, rate: Double = 1) -> LukLyricsActivity.ContentState {
+      var packet: [String: Any] = ["key": "测试", "revision": timeline.revision + 1,
+        "position": time, "duration": 48.0, "speed": rate, "measuredLyrics": true]
+      if timeline.revision < 0 { packet["lines"] = lines }
+      XCTAssertTrue(timeline.update(packet, now: elapsed))
+      let date = recordingDate.addingTimeInterval(elapsed)
+      let row = timeline.activityDisplay(at: elapsed)
+      var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: row.line, detail: row.detail,
+        playing: rate > 0, islandMotion: timeline.islandMotion(for: row, at: elapsed),
+        displayUntil: recordingDate.addingTimeInterval(90))
+      if rate > 0 {
+        cache.attach(to: &state, timeline: timeline, uptime: elapsed, date: date)
+      } else {
+        cache = LukActivityScheduleCache()
+      }
+      state.attachIslandInterval(from: timeline, at: elapsed)
+      return state
+    }
+    var state = sample(30, 30)
+    if pausedFor > 0 {
+      let frozen = sample(34, 34, rate: 0)
+      let end = recordingDate.addingTimeInterval(34 + pausedFor)
+      XCTAssertFalse(frozen.playing)
+      XCTAssertEqual(frozen.islandMotion?.fraction, 1)
+      XCTAssertEqual(frozen.renderSegments(at: end, columns: 3, isStale: false).first?.text, recordedRows[0].1)
+      state = sample(34, 34 + pausedFor)
+    }
+    let start = pausedFor > 0 ? 34.0 : 30.0
+    for tick in 1...40 {
+      let time = start + Double(tick) / 5
+      if time > position { break }
+      state = sample(time, time + pausedFor)
+    }
+    XCTAssertNotNil(state.islandInterval)
+    return state
+  }
+
+  func testRecordedFirstArchiveKeepsAllFiveRowsAndCutoff() throws {
+    let first = try recordedState(at: 30)
+    for columns in [nil, 2, 3, 4] as [Int?] {
+      let archive = first.renderSegments(at: recordingDate.addingTimeInterval(30), columns: columns, isStale: false)
+      let times = [30.0, 34.099, 34.10, 37.319, 37.32, 40.54, 44.10, 47.999, 48, 89.99, 90]
+      let shown = times.map { time -> [String] in
+        let date = recordingDate.addingTimeInterval(time)
+        return archive.filter { ($0.start ?? .distantPast) <= date && date < ($0.end ?? .distantFuture) }.map(\.text)
+      }
+      let rows = recordedRows.map { $0.1 }
+      XCTAssertEqual(shown, [[rows[0]], [rows[0]], [rows[1]], [rows[1]], [rows[2]], [rows[3]], [rows[4]],
+                             [rows[4]], ["验收"], ["验收"], [columns == nil ? "打开播放器" : "♫"]])
+      XCTAssertEqual(archive.last?.start, first.displayUntil)
+      for (before, after) in zip(archive, archive.dropFirst()) { XCTAssertEqual(before.end, after.start) }
+    }
+  }
+
+  func testRecordedRepeatedDeliveryKeepsTheSameMotionDeadline() throws {
+    // 同一载荷被重新取景时，不能把已有动画每隔 200 毫秒重新推到两秒以后。
+    let state = try recordedState(at: 34.4)
+    let start = recordingDate.addingTimeInterval(34.4)
+    let first = try XCTUnwrap(state.renderSegments(at: start, columns: 3, isStale: false).first?.presentation)
+    for tick in 1...5 {
+      let elapsed = Double(tick) / 5
+      let current = state.renderSegments(at: start.addingTimeInterval(elapsed), columns: 3, isStale: false)
+      let motion = try XCTUnwrap(current.first?.presentation)
+      XCTAssertEqual(motion.fraction, first.fraction, accuracy: 0.000001)
+      XCTAssertEqual(motion.duration + elapsed, first.duration, accuracy: 0.000001)
+      XCTAssertEqual(try XCTUnwrap(motion.startFraction), (0.12 + elapsed) / 2.86, accuracy: 0.000001)
+    }
+  }
+
+  func testRecordedMotionAcrossFirstLiveAndLateArchives() throws {
+    let second = recordedRows[1].1
+    for pause in [0.0, 8.0] {
+      let origin = recordingDate.addingTimeInterval(pause)
+      let initial = pause == 0 ? 30.0 : 34.0
+      let first = try recordedState(at: initial, pausedFor: pause)
+      let live = try (171...186).map { try recordedState(at: Double($0) / 5, pausedFor: pause) }
+      for mode in ["首份", "连续", "迟到"] {
+        let label = "\(mode)，暂停 \(pause) 秒"
+        var built = origin.addingTimeInterval(initial)
+        var archive = first.renderSegments(at: built, columns: 3, isStale: false)
+        var positions = [Double]()
+        // 10 毫秒一帧。旧甲行状态在乙行中途过期重取，随后播放器恢复送样。
+        for frame in 0...322 {
+          let date = origin.addingTimeInterval(34.10 + Double(frame) / 100)
+          if mode == "迟到", frame == 160 {
+            built = date
+            archive = first.renderSegments(at: date, columns: 3, isStale: true)
+          } else if frame % 20 == 10, mode == "连续" || (mode == "迟到" && frame >= 210) {
+            built = date
+            archive = live[frame / 20].renderSegments(at: date, columns: 3, isStale: false)
+          }
+          let shown = try XCTUnwrap(archive.last { ($0.start ?? .distantPast) <= date })
+          if frame == 322 {
+            XCTAssertEqual(shown.text, recordedRows[2].1, label)
+            break
+          }
+          guard shown.text == second else { return XCTFail("\(label)，第 \(frame) 帧错行") }
+          if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
+            let elapsed = date.timeIntervalSince(built)
+            positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
+          } else {
+            positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
+          }
+        }
+        let distance = Double(second.count - 3)
+        let deltas = zip(positions, positions.dropFirst()).map { ($1 - $0) * distance }
+        let windows = (18...254).map { (positions[$0 + 50] - positions[$0]) * distance }
+        XCTAssertEqual(positions.first, 0, label)
+        XCTAssertEqual(positions.last, 1, label)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(deltas.min()), -0.000001, label)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(deltas.max()), 1 + distance * 0.01 / 2.86, label)
+        XCTAssertGreaterThan(try XCTUnwrap(windows.min()), 0.5 / 9.5, label)
+      }
+    }
+  }
+
   func testLiveIslandKeepsTheLastIncludedRowCompleteAndResumesTheFullSchedule() throws {
     let text = "一二三四五六七八九十"
     let date = Date(timeIntervalSinceReferenceDate: 900_000_000)
