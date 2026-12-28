@@ -919,8 +919,10 @@ struct LukIslandStrip<Content: View>: View {
           .clipped()
       }
     }
-    .mask { selection(countsDown: false) }
-    .mask { selection(countsDown: true) }
+    .mask {
+      selection(countsDown: false)
+        .mask { selection(countsDown: true) }
+    }
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: -8 * pitch)
     .compositingGroup()
@@ -935,7 +937,7 @@ struct LukIslandStrip<Content: View>: View {
     .clipped()
   }
 
-  private func selection(countsDown: Bool) -> some View {
+  func selection(countsDown: Bool) -> some View {
     let length = pitch * CGFloat(strip.count - 1)
     return VStack(spacing: 0) {
       if !countsDown { Color.white.frame(height: pitch) }

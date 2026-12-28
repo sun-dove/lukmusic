@@ -406,7 +406,33 @@ final class LukSystemLyricsTests: XCTestCase {
 #if LUK_G12_FIX
   @MainActor
   func testRecordedStripShowsOnlyTheSelectedPosition() throws {
-    // 放慢日期进度，在每格中心取景。每个位置画不同的白条，同时检查漏绘和相邻格串入。
+    // 按系统控件真实布局取图。每格画不同的白条，同时检查漏绘和相邻格串入。
+    func scan<V: View>(_ content: V, width: Int, height: Int) throws -> [Int] {
+      let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+      let host = UIHostingController(rootView: content.background(Color.black).ignoresSafeArea())
+      host.safeAreaRegions = []
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+      let window = UIWindow(windowScene: scene)
+      window.frame = bounds
+      window.rootViewController = host
+      window.isHidden = false
+      defer { window.isHidden = true }
+      host.view.frame = bounds
+      host.view.backgroundColor = .black
+      host.view.setNeedsLayout()
+      host.view.layoutIfNeeded()
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+      }
+      let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      context.draw(try XCTUnwrap(image.cgImage), in: bounds)
+      let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+      if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
+      return stride(from: 32, to: height, by: 65).map { Int(pixels[$0 * width + width / 2]) }
+    }
     for (width, count) in [(24, 12), (32, 10), (42, 16)] {
       for index in 0..<count {
         let start = Date.now.addingTimeInterval(-Double(index) * 100 - 50)
@@ -417,19 +443,12 @@ final class LukSystemLyricsTests: XCTestCase {
             .frame(width: CGFloat(width), height: 13, alignment: .leading)
             .offset(x: (fraction * CGFloat(count)).rounded())
         }
-        let renderer = ImageRenderer(content: view.background(Color.black))
-        renderer.scale = 1
-        let image = try XCTUnwrap(renderer.cgImage)
-        XCTAssertEqual(image.width, width)
-        XCTAssertEqual(image.height, 13)
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 13, bitsPerComponent: 8,
-          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 13))
-        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        let line = (0..<width).map { pixels[6 * width + $0] }
+        let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
-        if index == 0 || index == count / 2 || index == count - 1 {
-          print("G12-pixels width=\(width) index=\(index) gray=\(line)")
+        if width == 24 && (index == 0 || index == count / 2 || index == count - 1) {
+          let a = try scan(view.selection(countsDown: false), width: width, height: count * 65)
+          let b = try scan(view.selection(countsDown: true), width: width, height: count * 65)
+          print("G12-pixels index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，第 \(index) 格")
       }
