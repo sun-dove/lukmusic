@@ -116,6 +116,7 @@ final class LukSystemLyricsTests: XCTestCase {
         XCTAssertEqual(changes.compactMap(\.start), (expected.map { $0.0 } + [48]).map { origin.addingTimeInterval($0) }, label)
         XCTAssertEqual(parts.last?.start, end, label)
         XCTAssertEqual(parts.last?.text, "♫", label)
+        XCTAssertLessThanOrEqual(parts.count, 50, label) // 48 个位置，另有歌名和截止占位。
         return parts
       }
       for mode in ["首份", "连续", "迟到"] {
@@ -143,7 +144,7 @@ final class LukSystemLyricsTests: XCTestCase {
             break
           }
           if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
-            let elapsed = date.timeIntervalSince(built)
+            let elapsed = max(0, date.timeIntervalSince(built) - shown.delay)
             positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
           } else {
             positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
@@ -154,6 +155,7 @@ final class LukSystemLyricsTests: XCTestCase {
         let deltas = zip(positions, positions.dropFirst()).map { ($1 - $0) * distance }
         let windows = (18...254).map { (positions[$0 + 50] - positions[$0]) * distance }
         XCTAssertEqual(positions.first, 0, label)
+        XCTAssertEqual(positions[18], 0, accuracy: 0.000001, label)
         XCTAssertEqual(positions.last, 1, label)
         let maxStep = 1 + distance * 0.01 / 2.86
         if let index = deltas.firstIndex(where: { $0 < -0.000001 || $0 > maxStep }) {
@@ -184,17 +186,39 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertEqual(first.renderSegments(at: date, columns: columns, isStale: false).count, full.count)
       first.liveSamples = true
       let parts = first.renderSegments(at: date, columns: columns, isStale: false)
+#if LUK_G12_FIX
+      // 截止位于最后一行中途，之前每次同文重唱都应换行且上一行走完。
+      for second in stride(from: 1, through: 73, by: 8) {
+        let boundary = date.addingTimeInterval(Double(second))
+        let next = try XCTUnwrap(parts.first { $0.start == boundary })
+        XCTAssertEqual(next.text, text)
+        XCTAssertEqual(next.fraction, 0)
+        if columns != nil, second > 1 {
+          XCTAssertEqual(parts.first { $0.end == boundary }?.fraction, 1)
+        }
+      }
+#else
       XCTAssertLessThan(parts.count, full.count)
+#endif
       XCTAssertEqual(parts.last?.start, first.displayUntil)
       XCTAssertTrue(parts.contains { $0.start == date.addingTimeInterval(1) && $0.text == text })
       if columns != nil {
+#if !LUK_G12_FIX
         XCTAssertEqual(parts.dropLast().last?.fraction, 1)
+#endif
         XCTAssertEqual(parts.first { $0.start == date.addingTimeInterval(1) }?.fraction, 0)
       }
       let stale = first.renderSegments(at: date, columns: columns, isStale: true)
+#if LUK_G12_FIX
+      XCTAssertTrue(stale.contains { $0.start == date.addingTimeInterval(73) && $0.text == text })
+      first.liveSamples = false
+      let quiet = first.renderSegments(at: date, columns: columns, isStale: false)
+      XCTAssertEqual(quiet.map(\.start), parts.map(\.start))
+#else
       XCTAssertEqual(stale.count, full.count)
       first.liveSamples = false
       XCTAssertEqual(first.renderSegments(at: date, columns: columns, isStale: false).count, full.count)
+#endif
     }
   }
 

@@ -440,13 +440,24 @@ extension LukLyricsActivity.ContentState {
     let fraction: Double?
 #if LUK_G10_FIX
     var presentation: LukLyricsActivity.IslandMotion?
+    var delay: TimeInterval = 0
 #endif
   }
 
 #if LUK_G10_FIX
+  // 旧载荷没有实测区间或送样标记，仍按原有排程展示。
+  var usesIslandClock: Bool {
+#if LUK_G12_FIX
+    playing && liveSamples != nil && islandInterval != nil
+#else
+    false
+#endif
+  }
+
   func renderSegments(at date: Date, columns: Int?, isStale: Bool) -> [DisplaySegment] {
     let parts = displaySegments(at: date, columns: columns, isStale: isStale)
-    guard liveSamples == true, !isStale, playing, let displayUntil,
+    // 系统未必再次取景，不能把六秒后的换句替换成上一行的尾字。
+    guard !usesIslandClock, liveSamples == true, !isStale, playing, let displayUntil,
           let terminal = parts.last, terminal.start == displayUntil else { return parts }
     // 只在换句点切开。预排中的同文重唱也从零开始，保留下一句和已开始的全部位置。
     let horizon = date.addingTimeInterval(6)
@@ -469,7 +480,7 @@ extension LukLyricsActivity.ContentState {
     if playing, let schedule = LukLyricsSchedule.decode(lyricSchedule), schedule.speed > 0 {
       parts = schedule.segments(from: date, columns: columns, live: self, isStale: isStale)
 #if LUK_G10_FIX
-      if let columns, let islandInterval {
+      if !usesIslandClock, let columns, let islandInterval {
         schedule.completeIslandLine(&parts, columns: columns, interval: islandInterval)
       }
 #endif
@@ -510,16 +521,20 @@ extension LukLyricsSchedule {
     return .init(fraction: target, duration: min(2, remaining), startFraction: start, lineIndex: motion.lineIndex)
   }
 
-  // 在原排程生成之后插入动画尚未覆盖的部分，保留下一行至原截止的全部位置。
+  private func islandSteps(distance: Int, duration: TimeInterval) -> Int {
+    min(48, max(distance, Int(ceil(min(duration, 12) / 0.4))))
+  }
+
+  // 在实时动画后插入尚未覆盖的部分，保留下一行至原截止的全部位置。
   fileprivate func completeIslandLine(_ parts: inout [LukLyricsActivity.ContentState.DisplaySegment],
-                                      columns: Int, interval: ClosedRange<Double>) {
-    guard columns > 0, let first = parts.first, first.text.count > columns,
+                                      columns: Int, interval: ClosedRange<Double>, capacity: Int = 48) {
+    guard capacity > 0, columns > 0, let first = parts.first, first.text.count > columns,
           let phase = first.presentation, phase.fraction < 1,
           let window = movementDates(interval), let end = first.end, window.upperBound < end else { return }
     let duration = window.upperBound.timeIntervalSince(window.lowerBound)
     let distance = 1 - phase.fraction
-    let stops = min(48, max(first.text.count - columns, Int(ceil(min(duration, 12) / 0.4))))
-    let remaining = max(1, Int(ceil(distance * Double(stops))))
+    let stops = islandSteps(distance: first.text.count - columns, duration: duration)
+    let remaining = min(capacity, max(1, Int(ceil(distance * Double(stops)))))
     var tail = [LukLyricsActivity.ContentState.DisplaySegment]()
     for step in 1...remaining {
       let fraction = 1 - distance * Double(remaining - step) / Double(remaining)
@@ -542,6 +557,15 @@ extension LukLyricsSchedule {
     var start: Date?
     // 限制一个系统视图内的定时器数量。每次系统取新视图都从当时的播放位置重新铺排。
     let limit = 48
+#if LUK_G10_FIX
+    // 先给后续行保留换句和尾字，再用剩余位置细分当前行。超长排程优先保留近处的运动。
+    let rowEnd = live.displayUntil.map { upperBound(for: lyricTime(at: $0)) } ?? lines.count
+    func availableSteps(after index: Int) -> Int {
+      let following = max(0, rowEnd - index - 1)
+      let room = limit - parts.count - 1
+      return max(0, room - min(2 * following, limit / 2))
+    }
+#endif
     while parts.count < limit {
       if let trackEnd, current >= trackEnd { break }
       let cursor = displayCursor(at: current, columns: nil)
@@ -564,17 +588,28 @@ extension LukLyricsSchedule {
         let minimumStops = (text.count - 1) / columns
         // 长句在首尾之间补足中间位置，每两秒至多再细分两步。
         let pairs = min((text.count - columns) / 2, Int(min(span, 48) / 2))
-        let stops = max(minimumStops, 2 * pairs)
+        let standardStops = max(minimumStops, 2 * pairs)
 #if LUK_G10_FIX
+        var stops = standardStops
         let hold = min(0.18, span * 0.1)
         let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
         let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
-        if isStale, let motion, let window {
+        if live.usesIslandClock, let timing {
+          let moving = timing.upperBound.timeIntervalSince(timing.lowerBound)
+          if parts.isEmpty, moving > 0 {
+            // 迟到时旧载荷可能已经跨行，从当前行的时钟接续，不能退到上一个离散位置。
+            fraction = min(1, max(0, current.timeIntervalSince(timing.lowerBound) / moving))
+          }
+          stops = min(availableSteps(after: cursor.lineIndex),
+                      islandSteps(distance: text.count - columns, duration: moving))
+        } else if isStale, let motion, let window {
           let phase = presentation(of: motion, in: window, at: current)
           fraction = phase.startFraction ?? 0
         }
+#else
+        let stops = standardStops
 #endif
-        for step in 1...stops {
+        for step in stride(from: 1, through: stops, by: 1) {
           let target = Double(step) / Double(stops)
 #if LUK_G10_FIX
           // 同文换行也从零开始。备用位置不得早于实时运动抵达相同位置的时刻。
@@ -593,10 +628,28 @@ extension LukLyricsSchedule {
           }
         }
       }
-      parts.append(Segment(text: text, start: start, end: end, fraction: fraction))
+      var part = Segment(text: text, start: start, end: end, fraction: fraction)
 #if LUK_G10_FIX
       if useMotion, let motion, let window {
-        parts[0].presentation = presentation(of: motion, in: window, at: current)
+        if live.usesIslandClock {
+          // 锚定播放器已提交的段终点。同段重绘只缩短剩余时间，句首留白不能提前摊入运动。
+          let moving = window.upperBound.timeIntervalSince(window.lowerBound)
+          let elapsed = current.timeIntervalSince(window.lowerBound)
+          let reading = min(1, max(motion.startFraction ?? 0, elapsed / moving))
+          let target = max(reading, motion.fraction)
+          part.delay = max(0, -elapsed)
+          part.presentation = .init(fraction: target, duration: (target - reading) * moving,
+                                    startFraction: reading, lineIndex: motion.lineIndex)
+        } else {
+          part.presentation = presentation(of: motion, in: window, at: current)
+        }
+      }
+#endif
+      parts.append(part)
+#if LUK_G10_FIX
+      if live.usesIslandClock, part.presentation != nil, let interval = live.islandInterval, let columns {
+        completeIslandLine(&parts, columns: columns, interval: interval,
+                           capacity: availableSteps(after: cursor.lineIndex) + 1)
       }
 #endif
       guard let end else { return parts }
@@ -750,10 +803,15 @@ struct LukIslandPage: View {
     let motion = state.playing && !isStale && part.fraction == nil ? state.islandMotion : nil
 #endif
     let duration = motion?.duration ?? 0
+#if LUK_G10_FIX
+    let animation = part.delay > 0 ? Animation.linear(duration: duration).delay(part.delay) : .linear(duration: duration)
+#else
+    let animation = Animation.linear(duration: duration)
+#endif
     // 正常样本复用排程锚点。暂停及拖动会更换锚点，重入时从新位置继续平移。
     let travel = distance * CGFloat(fraction - (motion?.startFraction ?? fraction))
     let entry: AnyTransition = duration > 0 && travel > 0
-      ? .offset(x: travel, y: 0).animation(.linear(duration: duration)) : .identity
+      ? .offset(x: travel, y: 0).animation(animation) : .identity
     let anchor = LukLyricsSchedule.decode(state.lyricSchedule)?.anchorDate.timeIntervalSinceReferenceDate ?? 0
     let track = state.playback?.trackID ?? "\(state.title):\(state.artist)"
     let row = state.islandMotion?.lineIndex ?? -1
@@ -762,7 +820,7 @@ struct LukIslandPage: View {
 #endif
     return lyricText(text)
       .offset(x: -distance * CGFloat(fraction))
-      .animation(duration > 0 ? .linear(duration: duration) : nil, value: fraction)
+      .animation(duration > 0 ? animation : nil, value: fraction)
 #if LUK_G10_FIX
       // 系统按视图身份触发入场位移。同一动画段的重复归档保持身份稳定。
       .id("\(track):\(row):\(text):\(anchor):\(state.playing):\(isStale)\(segment)")
