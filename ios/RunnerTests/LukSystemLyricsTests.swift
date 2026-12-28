@@ -407,17 +407,26 @@ final class LukSystemLyricsTests: XCTestCase {
   @MainActor
   func testRecordedStripShowsOnlyTheSelectedPosition() throws {
     // 按系统控件真实布局取图。每格画不同的白条，同时检查漏绘和相邻格串入。
+    let pitch = Int(LukIslandStrip<EmptyView>.pitch)
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let container = UIViewController()
+    window.rootViewController = container
+    window.isHidden = false
+    defer { window.isHidden = true }
     func scan<V: View>(_ content: V, width: Int, height: Int) throws -> [Int] {
       let bounds = CGRect(x: 0, y: 0, width: width, height: height)
       let host = UIHostingController(rootView: content.background(Color.black).ignoresSafeArea())
       host.safeAreaRegions = []
-      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-      let window = UIWindow(windowScene: scene)
-      window.frame = bounds
-      window.rootViewController = host
-      window.isHidden = false
-      defer { window.isHidden = true }
-      host.view.frame = bounds
+      container.addChild(host)
+      host.view.frame = bounds.offsetBy(dx: 60, dy: 100)
+      container.view.addSubview(host.view)
+      host.didMove(toParent: container)
+      defer {
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+      }
       host.view.backgroundColor = .black
       host.view.setNeedsLayout()
       host.view.layoutIfNeeded()
@@ -431,7 +440,7 @@ final class LukSystemLyricsTests: XCTestCase {
       context.draw(try XCTUnwrap(image.cgImage), in: bounds)
       let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
       if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
-      return stride(from: 32, to: height, by: 65).map { Int(pixels[$0 * width + width / 2]) }
+      return stride(from: pitch / 2, to: height, by: pitch).map { Int(pixels[$0 * width + width / 2]) }
     }
     for (width, count) in [(24, 12), (32, 10), (42, 16)] {
       for index in 0..<count {
@@ -445,9 +454,9 @@ final class LukSystemLyricsTests: XCTestCase {
         }
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
-        if width == 24 && (index == 0 || index == count / 2 || index == count - 1) {
-          let a = try scan(view.selection(countsDown: false), width: width, height: count * 65)
-          let b = try scan(view.selection(countsDown: true), width: width, height: count * 65)
+        if width == 24 {
+          let a = try scan(Color.white.mask { view.selection(countsDown: false) }, width: width, height: count * pitch)
+          let b = try scan(Color.white.mask { view.selection(countsDown: true) }, width: width, height: count * pitch)
           print("G12-pixels index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，第 \(index) 格")

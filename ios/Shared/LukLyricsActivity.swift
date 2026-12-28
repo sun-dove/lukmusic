@@ -909,7 +909,8 @@ struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
   @ViewBuilder var content: (CGFloat) -> Content
-  private let pitch: CGFloat = 65
+  static var pitch: CGFloat { 17 }
+  private var pitch: CGFloat { Self.pitch }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -924,13 +925,13 @@ struct LukIslandStrip<Content: View>: View {
         .mask { selection(countsDown: true) }
     }
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -8 * pitch)
-    .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -4 * pitch)
+    .shadow(color: .white, radius: 0, y: -pitch)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: -2 * pitch)
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -pitch)
+    .shadow(color: .white, radius: 0, y: -4 * pitch)
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, y: -8 * pitch)
     .frame(height: pitch, alignment: .top)
     .clipped()
     .frame(height: 13)
@@ -948,8 +949,9 @@ struct LukIslandStrip<Content: View>: View {
         .labelsHidden()
         .tint(.white)
         .frame(width: length, height: 8)
-        // 让未填充的轨道保持透明，避免把整块不透明底色投影到视口。
         .environment(\.colorScheme, .dark)
+        .background(Color.black)
+        .compositingGroup()
         .contrast(30)
         .luminanceToAlpha()
         .scaleEffect(y: 40)
