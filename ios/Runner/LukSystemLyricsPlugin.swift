@@ -8,10 +8,8 @@ struct LukLyricsSceneDiscard {
   typealias Item = (id: String, session: UUID, state: ActivityKit.ActivityState)
 
   private let processSession: UUID
-  private var activeScene: String?
-  private var pending: (scene: String, ids: Set<String>)?
-  // 只允许补充检查处理本进程曾在前台亲见、且当时仍在 openSessions 的主场景。
-  private var foregroundSessions = Set<String>()
+  private var activeScene: (id: String, observedOpen: Bool)?
+  private var pending: (scene: String, ids: Set<String>, check: UUID?)?
 
   init(processSession: UUID) {
     self.processSession = processSession
@@ -23,24 +21,16 @@ struct LukLyricsSceneDiscard {
     activeScene = nil
   }
 
-  mutating func activate(_ id: String, role: UISceneSession.Role,
-                         openSessions: Set<String>? = nil) {
+  mutating func activate(_ id: String, role: UISceneSession.Role, observedOpen: Bool = false) {
     guard role == .windowApplication else { return }
     pending = nil
-    activeScene = id
-    if let openSessions {
-      if openSessions.contains(id) { foregroundSessions.insert(id) }
-      else { foregroundSessions.remove(id) }
-    } else {
-      // 保留旧测试和未提供系统快照的调用方语义。生产入口总是传入快照。
-      foregroundSessions.insert(id)
-    }
+    activeScene = (id, observedOpen)
   }
 
   mutating func disconnect(_ id: String, role: UISceneSession.Role, ids: Set<String>) {
-    guard role == .windowApplication, activeScene == id else { return }
-    activeScene = nil
-    pending = (id, ids)
+    guard role == .windowApplication, let activeScene, activeScene.id == id else { return }
+    self.activeScene = nil
+    pending = (id, ids, activeScene.observedOpen && !ids.isEmpty ? UUID() : nil)
   }
 
   mutating func take(_ id: String, role: UISceneSession.Role, current: Set<String>) -> Set<String> {
@@ -49,16 +39,13 @@ struct LukLyricsSceneDiscard {
     return pending.ids.intersection(current)
   }
 
-  mutating func takeClosed(_ id: String, current: Set<String>, openSessions: Set<String>,
-                           connectedSessions: Set<String>) -> Set<String> {
-    guard let pending, pending.scene == id, activeScene == nil,
-          foregroundSessions.contains(id), !openSessions.contains(id),
-          !connectedSessions.contains(id) else { return [] }
-    self.pending = nil
-    return pending.ids.intersection(current)
-  }
+  // 同一会话可再次连接并断开。排队的检查只对原断开快照有效。
+  var pendingCheck: UUID? { pending?.check }
 
-  var pendingScene: String? { pending?.scene }
+  func closedScene(for check: UUID, hasOpenWindow: Bool, hasConnectedWindow: Bool) -> String? {
+    guard pendingCheck == check, !hasOpenWindow, !hasConnectedWindow else { return nil }
+    return pending?.scene
+  }
 
   func ids(local: Item?, listed: [Item], retiring: Set<String>) -> Set<String> {
     var result = Set<String>()
@@ -121,6 +108,9 @@ struct LukLyricsPublication {
   private var generation = 0
   private var deadline: Date?
   private var retryAfter: Date?
+#if LUK_G10_FIX && LUK_G12_FIX
+  private var coveredMotion: Content?
+#endif
 
   static func displayDeadline(at date: Date, scheduled: Bool) -> Date {
     // 排程可跨过播放器短时停更，保留至少 75 秒。时间分段避免每次采样都发布相同内容。
@@ -131,6 +121,9 @@ struct LukLyricsPublication {
 
   mutating func request(_ next: Content, force: Bool = false) -> Int? {
     guard force || next != (pending ?? committed) else { return nil }
+#if LUK_G10_FIX && LUK_G12_FIX
+    coveredMotion = nil
+#endif
     generation += 1
     pending = next
     return generation
@@ -144,6 +137,15 @@ struct LukLyricsPublication {
       return abs(staleDate.timeIntervalSince(previous)) > 0.35 || (previous <= now && staleDate > now)
     }
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
+#if LUK_G10_FIX && LUK_G12_FIX
+    // 只合并系统已回报的同行进度。缓存这一段的判定，避免桌面定时器反复解压排程。
+    if !force, pending == nil, let committed, committed == reported, next != committed,
+       let staleDate, now < staleDate, !deadlineChanged(from: deadline), !deadlineChanged(from: reportedDate),
+       next == coveredMotion || committed.coversIslandMotion(next, at: now) {
+      coveredMotion = next
+      return nil
+    }
+#endif
     // 句内平移可合并，不能让旧句的动画挡住真正的换句或系统恢复。
     if let pending, let pendingUntil, now < pendingUntil,
        !force, pending.playing == next.playing,
@@ -169,6 +171,9 @@ struct LukLyricsPublication {
   }
 
   mutating func reset(_ content: Content? = nil) {
+#if LUK_G10_FIX && LUK_G12_FIX
+    coveredMotion = nil
+#endif
     generation += 1
     pending = nil
     pendingUntil = nil
@@ -654,6 +659,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     guard let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication else { return }
     let ids = sceneActivityIDs(Activity<LukLyricsActivity>.activities)
     sceneDiscard.disconnect(scene.session.persistentIdentifier, role: scene.session.role, ids: ids)
+#if LUK_G12_FIX
+    if let check = sceneDiscard.pendingCheck {
+      DispatchQueue.main.async { [weak self] in self?.recheckClosedScene(check) }
+    }
+#endif
 #endif
   }
 
@@ -662,19 +672,6 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   @objc private func sceneConnecting(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
     sceneDiscard.willConnect(role: scene.session.role)
-  }
-
-  private func openApplicationSessionIDs() -> Set<String> {
-    Set(UIApplication.shared.openSessions
-      .filter { $0.role == .windowApplication }
-      .map(\.persistentIdentifier))
-  }
-
-  private func connectedApplicationSessionIDs() -> Set<String> {
-    Set(UIApplication.shared.connectedScenes
-      .compactMap { $0.session }
-      .filter { $0.role == .windowApplication }
-      .map(\.persistentIdentifier))
   }
 
   private func sceneActivityIDs(_ listed: [Activity<LukLyricsActivity>]) -> Set<String> {
@@ -705,32 +702,23 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func recheckClosedScene() {
-    guard let scene = sceneDiscard.pendingScene else { return }
-    let open = openApplicationSessionIDs()
-    let connected = connectedApplicationSessionIDs()
-    let listed = Activity<LukLyricsActivity>.activities
-    let currentIDs = sceneActivityIDs(listed)
-    let matched = sceneDiscard.takeClosed(scene, current: currentIDs,
-                                          openSessions: open, connectedSessions: connected)
+#if LUK_G12_FIX
+  private func recheckClosedScene(_ check: UUID) {
+    guard sceneDiscard.pendingCheck == check else { return }
+    let app = UIApplication.shared
+    let open = app.openSessions.contains { $0.role == .windowApplication }
+    let connected = app.connectedScenes.contains { $0.session.role == .windowApplication }
+    let scene = sceneDiscard.closedScene(for: check, hasOpenWindow: open, hasConnectedWindow: connected)
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.discard.recheck", activity,
-      detail: "scene=\(scene) open=\(open.contains(scene)) connected=\(connected.contains(scene)) matched=\(matched.count)")
+      detail: "open=\(open) connected=\(connected) closed=\(scene != nil)")
 #endif
-    guard !matched.isEmpty else { return }
+    // 同步复用系统丢弃通知的匹配与认领。各观察者分离自己的句柄，同一活动只提交一次。
+    guard let scene else { return }
     let event = LukLyricsDiscardEvent(id: scene, role: .windowApplication)
-    var remaining = matched
-    if let current = activity, remaining.remove(current.id) != nil {
-      resumeAfterUnlock = false
-      detachActivity()
-      if event.claim(current.id) { retire(current, onDiscard: true) }
-      notify()
-    }
-    for item in listed where remaining.contains(item.id) && event.claim(item.id) {
-      retire(item, onDiscard: true)
-    }
+    NotificationCenter.default.post(name: LukLyricsDiscardEvent.notification, object: event)
   }
-
+#endif
 #endif
   @objc private func sceneEnteredBackground(_ notification: Notification) {
 #if LUK_LYRICS_DIAGNOSTICS
@@ -745,8 +733,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   @objc private func sceneActivated(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
 #if LUK_LYRICS_SCENE_DISCARD
-    let open = openApplicationSessionIDs()
-    sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role, openSessions: open)
+#if LUK_G12_FIX
+    let open = UIApplication.shared.openSessions.contains(scene.session)
+    sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role, observedOpen: open)
+#else
+    sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role)
+#endif
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.foreground", activity, scene: scene.session, detail: notification.name.rawValue)
@@ -970,7 +962,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     publication = Task { @MainActor [weak self] in
       guard !Task.isCancelled, self?.activity?.id == current.id else { return }
 #if LUK_LYRICS_DIAGNOSTICS
+#if LUK_G10_FIX && LUK_G12_FIX
+      LukLyricsTrace.record("activity.update.call", current,
+        detail: "ticket=\(ticket) date=\(timestamp.timeIntervalSinceReferenceDate) \(content.state.islandTrace)")
+#else
       LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
+#endif
 #endif
       if #available(iOS 17.2, *) {
         await current.update(content, timestamp: timestamp)
@@ -983,8 +980,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
       self.updates.finish(ticket)
       self.publication = nil
-#if LUK_LYRICS_SCENE_DISCARD
-      self.recheckClosedScene()
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+      if let check = self.sceneDiscard.pendingCheck { self.recheckClosedScene(check) }
 #endif
       // 等待期间可能跨过多句，直接发布最新播放器样本。
       self.publish()

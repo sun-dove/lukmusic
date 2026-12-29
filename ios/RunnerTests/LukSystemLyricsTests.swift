@@ -135,6 +135,52 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
 #if LUK_G12_FIX
+  func testRecordedIslandSkipsOnlyAcknowledgedMotionAlreadyOnTheClock() throws {
+    let old = try recordedState(at: 34.4, fullTrack: true)
+    let sample = try recordedState(at: 36.2, fullTrack: true)
+    let now = recordingDate.addingTimeInterval(36.2)
+    let end = recordingDate.addingTimeInterval(37.32)
+    var next = old
+    next.islandMotion = sample.islandMotion
+    next.islandStart = sample.islandStart
+    next.islandCursor = sample.islandCursor
+    XCTAssertNotEqual(old.islandMotion, next.islandMotion)
+
+    func request(_ value: LukLyricsActivity.ContentState, after previous: LukLyricsActivity.ContentState,
+                 acknowledged: Bool = true, force: Bool = false, deadline: Date? = nil) -> Int? {
+      var updates = LukLyricsPublication()
+      updates.restore(previous, staleDate: end)
+      return updates.request(value, staleDate: deadline ?? end,
+        reported: acknowledged ? previous : .retired, reportedDate: end, now: now, force: force)
+    }
+    XCTAssertNil(request(next, after: old))
+    XCTAssertNotNil(request(next, after: old, acknowledged: false))
+    XCTAssertNotNil(request(next, after: old, force: true))
+    XCTAssertNotNil(request(next, after: old, deadline: end.addingTimeInterval(1)))
+    XCTAssertNotNil(request(try recordedState(at: 37.6, fullTrack: true), after: old))
+    var changed = next
+    changed.playing = false
+    XCTAssertNotNil(request(changed, after: old))
+    changed = next
+    changed.detail += "译"
+    XCTAssertNotNil(request(changed, after: old))
+    changed = next
+    changed.liveSamples = false
+    XCTAssertNotNil(request(changed, after: old))
+    changed = next
+    changed.islandInterval = 34.2...36.8
+    XCTAssertNotNil(request(changed, after: old))
+    var legacy = old
+    legacy.liveSamples = nil
+    next.liveSamples = nil
+    XCTAssertNotNil(request(next, after: legacy))
+    legacy.liveSamples = true
+    next.liveSamples = true
+    legacy.lyricSchedule = nil
+    next.lyricSchedule = nil
+    XCTAssertNotNil(request(next, after: legacy))
+  }
+
   // 组件取景和系统真正替换旧画面不是同一时刻。把同一句的新旧取景在同一墙钟下对齐。
   private func checkDelayedIslandDelivery() throws {
     for pause in [0.0, 8.0] {
@@ -447,6 +493,60 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
 #if LUK_G12_FIX
+  // 只挂载一次。既检查同一行内的位移，也检查尾字之后的两次换句。
+  @MainActor
+  func testRecordedIslandAdvancesInOneMountedPage() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true }
+    let start = Date.now.addingTimeInterval(0.5)
+    let text = recordedRows[1].1
+    let plan = LukLyricsSchedule(anchorDate: start, anchorPosition: 34.1, speed: 1, offset: 0,
+      duration: 48, initialLine: text, title: "验收", artist: "",
+      lines: [.init(time: 34.10, text: text), .init(time: 37.32, text: "丙"), .init(time: 40.54, text: "丁丁")])
+    var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: text, detail: "",
+      playing: true, islandMotion: .init(fraction: 0.5, duration: 1.43, startFraction: 0, lineIndex: 1),
+      displayUntil: start.addingTimeInterval(20))
+    state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
+    state.islandInterval = 34.10...37.32
+    state.liveSamples = true
+    let page = LukIslandPage(state: state, sizeClass: .minimal)
+    let host = UIHostingController(rootView: page.foregroundStyle(.white).background(Color.black).ignoresSafeArea())
+    host.safeAreaRegions = []
+    let container = UIViewController()
+    window.rootViewController = container
+    window.isHidden = false
+    container.addChild(host)
+    host.view.frame = CGRect(x: 60, y: 100, width: 36, height: 36)
+    host.view.backgroundColor = .black
+    container.view.addSubview(host.view)
+    host.didMove(toParent: container)
+    host.view.layoutIfNeeded()
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 2
+    let bounds = host.view.bounds
+    let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+    var previous = Set<Int>()
+    for elapsed in [0.45, 1.55, 2.9, 3.9, 7.1] {
+      let wait = start.addingTimeInterval(elapsed).timeIntervalSinceNow
+      if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+      let image = renderer.image { _ in
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+      }
+      let gray = try XCTUnwrap(CGContext(data: nil, width: 72, height: 72, bitsPerComponent: 8,
+        bytesPerRow: 72, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 72, height: 72))
+      let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
+      let lit = Set((0..<(72 * 72)).filter { data[$0] > 100 })
+      let columns = lit.map { $0 % 72 }
+      let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
+      let expected = elapsed < 3.22 ? 43...70 : (elapsed < 6.44 ? 12...21 : 29...40)
+      XCTAssertTrue(expected.contains(width), "单次挂载 \(elapsed) 秒，亮字宽度 \(width) px")
+      XCTAssertGreaterThan(lit.symmetricDifference(previous).count, 35, "单次挂载 \(elapsed) 秒")
+      previous = lit
+    }
+  }
+
   @MainActor
   func testRecordedStripShowsOnlyTheSelectedPosition() throws {
     // 按系统控件真实布局取图。每格画不同的白条，同时检查漏绘和相邻格串入。
@@ -873,22 +973,39 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertFalse(retiring.insert("a").inserted)
   }
 
-  func testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement() {
+  func testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement() throws {
     let process = UUID()
     var gate = LukLyricsSceneDiscard(processSession: process)
-    gate.activate("main", role: .windowApplication, openSessions: ["main"])
+    gate.activate("main", role: .windowApplication)
     gate.disconnect("main", role: .windowApplication, ids: ["activity"])
-    XCTAssertTrue(gate.takeClosed("main", current: ["activity"], openSessions: ["main"],
-                                  connectedSessions: []).isEmpty)
-    XCTAssertTrue(gate.takeClosed("main", current: ["activity"], openSessions: [],
-                                  connectedSessions: ["main"]).isEmpty)
-    XCTAssertEqual(gate.takeClosed("main", current: ["activity"], openSessions: [],
-                                  connectedSessions: []), ["activity"])
+    XCTAssertNil(gate.pendingCheck)
+    XCTAssertEqual(gate.take("main", role: .windowApplication, current: ["activity"]), ["activity"])
 
-    gate.activate("replacement", role: .windowApplication, openSessions: ["replacement"])
-    gate.disconnect("replacement", role: .windowApplication, ids: ["new"])
-    XCTAssertTrue(gate.takeClosed("replacement", current: ["new"], openSessions: [],
-                                  connectedSessions: ["replacement"]).isEmpty)
+    func disconnect() throws -> UUID {
+      gate.activate("main", role: .windowApplication, observedOpen: true)
+      XCTAssertNil(gate.pendingCheck)
+      gate.disconnect("main", role: .windowApplication, ids: ["activity", "handStopped", "old"])
+      return try XCTUnwrap(gate.pendingCheck)
+    }
+    let first = try disconnect()
+    XCTAssertNil(gate.closedScene(for: first, hasOpenWindow: true, hasConnectedWindow: false))
+    XCTAssertNil(gate.closedScene(for: first, hasOpenWindow: false, hasConnectedWindow: true))
+    gate.willConnect(role: .windowApplication)
+    XCTAssertNil(gate.pendingCheck)
+    let second = try disconnect()
+    gate.activate("replacement", role: .windowApplication, observedOpen: true)
+    XCTAssertNil(gate.closedScene(for: second, hasOpenWindow: false, hasConnectedWindow: false))
+
+    let check = try disconnect()
+    XCTAssertNil(gate.closedScene(for: first, hasOpenWindow: false, hasConnectedWindow: false))
+    gate.willConnect(role: .init(rawValue: "PGPictureInPictureSceneSessionRole"))
+    let scene = try XCTUnwrap(gate.closedScene(for: check, hasOpenWindow: false, hasConnectedWindow: false))
+    let current = gate.ids(local: ("new", process, .active),
+      listed: [("activity", process, .stale), ("handStopped", process, .active), ("old", UUID(), .active)],
+      retiring: ["handStopped"])
+    XCTAssertEqual(gate.take(scene, role: .windowApplication, current: current), ["activity"])
+    XCTAssertNil(gate.pendingCheck)
+    XCTAssertTrue(gate.take(scene, role: .windowApplication, current: current).isEmpty)
   }
 
 #if LUK_G12_FIX && compiler(>=6.2)

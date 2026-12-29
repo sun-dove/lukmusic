@@ -4,6 +4,9 @@ import Compression
 import Foundation
 import SwiftUI
 import UIKit
+#if LUK_G10_FIX && LUK_G12_FIX && LUK_LYRICS_DIAGNOSTICS
+import OSLog
+#endif
 
 struct LukLyricsActivity: ActivityAttributes {
   struct IslandMotion: Codable, Hashable {
@@ -462,6 +465,31 @@ extension LukLyricsActivity.ContentState {
       interval = movement.lowerBound.addingTimeInterval(halfStep)...movement.upperBound.addingTimeInterval(-halfStep)
     }
   }
+
+#if LUK_LYRICS_DIAGNOSTICS
+  var islandTrace: String {
+    "row=\(islandMotion?.lineIndex ?? -1) target=\(islandMotion?.fraction ?? -1) " +
+      "clock=\(usesIslandClock) playing=\(playing) bytes=\(lyricSchedule?.count ?? 0) " +
+      "until=\(displayUntil?.timeIntervalSinceReferenceDate ?? 0)"
+  }
+#endif
+
+  // 已确认送达的同一行若在三种宽度都按日期选格，后续动画段不会改变画面。
+  // 仅忽略这三个位置字段。重锚、歌词、暂停、控制卡及截止变化仍需交付。
+  func coversIslandMotion(_ next: Self, at date: Date) -> Bool {
+    guard usesIslandClock, liveSamples == true, let index = islandMotion?.lineIndex,
+          next.islandMotion?.lineIndex == index else { return false }
+    var comparable = next
+    comparable.islandMotion = islandMotion
+    comparable.islandStart = islandStart
+    comparable.islandCursor = islandCursor
+    guard comparable == self, let plan = LukLyricsSchedule.decode(lyricSchedule),
+          plan.speed > 0, plan.firstLineIndex != nil else { return false }
+    return (2...4).allSatisfy { columns in
+      let first = plan.segments(from: date, columns: columns, live: self, isStale: false, firstOnly: true).first
+      return first?.strip != nil && first?.presentation?.lineIndex == index
+    }
+  }
 #endif
 
   // 旧载荷没有实测区间或送样标记，仍按原有排程展示。
@@ -565,7 +593,8 @@ extension LukLyricsSchedule {
   }
 #endif
 
-  fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool)
+  fileprivate func segments(from date: Date, columns: Int?, live: LukLyricsActivity.ContentState, isStale: Bool,
+                            firstOnly: Bool = false)
     -> [LukLyricsActivity.ContentState.DisplaySegment] {
     typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
     let song = Self.islandText(title)
@@ -640,9 +669,8 @@ extension LukLyricsSchedule {
           let following = max(0, rowEnd - cursor.lineIndex - 1)
           let room = limit - parts.count - following
           let count = min(16, needed)
-          // 带逐字时间的当前句也使用日期进度。当前句若仍依赖 SwiftUI 横移动画，
-          // 系统只取景一次时可能整段停在首个位置；进度控件能在不重绘载荷时继续推进。
-          if !isStale, let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
+          // 过期重取时仍沿用相同的进度区间，不能把已经显示的行退回离散位置。
+          if let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
              count >= 4, text.count - columns <= count, moving < Double(count) * 0.5 {
             start = origin
             strip = .init(count: count, movement: timing)
@@ -693,6 +721,10 @@ extension LukLyricsSchedule {
       }
 #endif
 #if LUK_G10_FIX && LUK_G12_FIX
+      if firstOnly {
+        part.strip = strip
+        return [part]
+      }
       if let strip {
         part.strip = strip
         part.end = strip.end
@@ -799,11 +831,32 @@ struct LukIslandPage: View {
 
   private let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
 
+#if LUK_G10_FIX && LUK_G12_FIX && LUK_LYRICS_DIAGNOSTICS
+  private static let log = Logger(subsystem: "app.videomusic.player", category: "LukMusic.LyricsDiag61")
+
+  // 取景时间与播放器提交时间分开记录。日期进度是此刻的理论值，实际位置以画面为准。
+  private func tracedSegments() -> [LukLyricsActivity.ContentState.DisplaySegment] {
+    let date = Date.now
+    let columns = sizeClass.scheduledColumns
+    let parts = state.renderSegments(at: date, columns: columns, isStale: isStale)
+    let strip = parts.first?.strip
+    let start = strip?.interval.lowerBound.timeIntervalSinceReferenceDate ?? 0
+    let stop = strip?.interval.upperBound.timeIntervalSinceReferenceDate ?? 0
+    let next = parts.first?.end?.timeIntervalSinceReferenceDate ?? 0
+    let detail = "t=\(date.timeIntervalSinceReferenceDate) cols=\(columns) stale=\(isStale) " +
+      "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next)"
+    Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
+    return parts
+  }
+#endif
+
   var body: some View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-#if LUK_G10_FIX
+#if LUK_G10_FIX && LUK_G12_FIX && LUK_LYRICS_DIAGNOSTICS
+    let segments = tracedSegments()
+#elseif LUK_G10_FIX
     let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)

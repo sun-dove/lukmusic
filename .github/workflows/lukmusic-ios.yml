@@ -224,6 +224,8 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testNewProcessRetiresPreviousSessionAndKeepsItsOwnActivity \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSameProcessActivitySurvivesRepeatedReadyAndBackgroundRestore \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedStripShowsOnlyTheSelectedPosition \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandAdvancesInOneMountedPage \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandSkipsOnlyAcknowledgedMotionAlreadyOnTheClock \
             -only-testing:RunnerTests/LukSystemLyricsTests/testIslandEndpointsWithAndWithoutDesktopRenderingAcrossWidths \
             -only-testing:RunnerTests/LukSystemLyricsTests/testLiveIslandKeepsTheLastIncludedRowCompleteAndResumesTheFullSchedule \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedFirstArchiveKeepsAllFiveRowsAndCutoff \
@@ -236,8 +238,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 16 or result['passedTests'] != 16 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 16 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 18 or result['passedTests'] != 18 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 18 项定向 XCTest 结果不完整')
           PY
 
   ios:
