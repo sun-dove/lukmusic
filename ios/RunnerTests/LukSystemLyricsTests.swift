@@ -719,8 +719,11 @@ final class LukSystemLyricsTests: XCTestCase {
       let columns = lit.map { $0 % 72 }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
       let expected = elapsed < 3.22 ? 43...70 : (elapsed < 6.44 ? 12...21 : 29...40)
+      let delta = lit.symmetricDifference(previous).count
+      print(String(format: "单次挂载 %.3f 秒，宽度 %d px，亮点 %d，变化 %d",
+                   Date.now.timeIntervalSince(start), width, lit.count, delta))
       XCTAssertTrue(expected.contains(width), "单次挂载 \(elapsed) 秒，亮字宽度 \(width) px")
-      XCTAssertGreaterThan(lit.symmetricDifference(previous).count, 35, "单次挂载 \(elapsed) 秒")
+      XCTAssertGreaterThan(delta, 35, "单次挂载 \(elapsed) 秒")
       previous = lit
     }
   }
@@ -862,22 +865,24 @@ final class LukSystemLyricsTests: XCTestCase {
     // 保留三种视口的原始失败样本，另核对加密后超过 16 格的投影。
     let cases = [(24, 4), (32, 5), (42, 6), (24, 7), (32, 8), (42, 9), (32, 10),
                  (32, 11), (24, 12), (24, 13), (32, 14), (42, 15), (42, 16),
-                 (42, 18), (42, 20), (32, 22), (24, 24)]
+                 (32, 17), (42, 18), (24, 19), (42, 20), (42, 21), (32, 22), (32, 23), (24, 24)]
     for (width, count) in cases {
       for index in 0..<count {
         let view = bars(width: width, count: count, position: Double(index))
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
         if columns != [index] {
-          let a = try scan(Color.white.mask { view.selection(countsDown: false) }, width: width, height: count * pitch)
-          let b = try scan(Color.white.mask { view.selection(countsDown: true) }, width: width, height: count * pitch)
+          let a = try scan(Color.white.mask { view.selection(countsDown: false) },
+                           width: width, height: (count / 2) * pitch)
+          let b = try scan(Color.white.mask { view.selection(countsDown: true) },
+                           width: width, height: (count - count / 2) * pitch)
           print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
       }
     }
     // 进度边缘扫到字形时，中线仍可能完全正常。检查选中格的上下边缘及相邻格。
-    for (width, count) in [(24, 4), (32, 8), (32, 10), (42, 16), (42, 20), (24, 24)] {
+    for (width, count) in [(24, 4), (32, 8), (32, 10), (42, 16), (42, 18), (42, 20), (32, 22), (24, 24)] {
       for index in 0..<(count - 1) {
         for phase in [0.36, 0.64] {
           let view = bars(width: width, count: count, position: Double(index) + phase)
