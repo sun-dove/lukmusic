@@ -640,7 +640,9 @@ extension LukLyricsSchedule {
           let following = max(0, rowEnd - cursor.lineIndex - 1)
           let room = limit - parts.count - following
           let count = min(16, needed)
-          if wordWindow == nil, let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
+          // 带逐字时间的当前句也使用日期进度。当前句若仍依赖 SwiftUI 横移动画，
+          // 系统只取景一次时可能整段停在首个位置；进度控件能在不重绘载荷时继续推进。
+          if !isStale, let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
              count >= 4, text.count - columns <= count, moving < Double(count) * 0.5 {
             start = origin
             strip = .init(count: count, movement: timing)

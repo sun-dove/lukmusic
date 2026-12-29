@@ -873,6 +873,24 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertFalse(retiring.insert("a").inserted)
   }
 
+  func testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement() {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.activate("main", role: .windowApplication, openSessions: ["main"])
+    gate.disconnect("main", role: .windowApplication, ids: ["activity"])
+    XCTAssertTrue(gate.takeClosed("main", current: ["activity"], openSessions: ["main"],
+                                  connectedSessions: []).isEmpty)
+    XCTAssertTrue(gate.takeClosed("main", current: ["activity"], openSessions: [],
+                                  connectedSessions: ["main"]).isEmpty)
+    XCTAssertEqual(gate.takeClosed("main", current: ["activity"], openSessions: [],
+                                  connectedSessions: []), ["activity"])
+
+    gate.activate("replacement", role: .windowApplication, openSessions: ["replacement"])
+    gate.disconnect("replacement", role: .windowApplication, ids: ["new"])
+    XCTAssertTrue(gate.takeClosed("replacement", current: ["new"], openSessions: [],
+                                  connectedSessions: ["replacement"]).isEmpty)
+  }
+
 #if LUK_G12_FIX && compiler(>=6.2)
   @MainActor
   func testSceneDiscardStartsEndBeforeReturningWithAnUpdateQueued() async throws {

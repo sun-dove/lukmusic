@@ -154,7 +154,8 @@ jobs:
                   for key in (b'inlineDesktopLyrics', b'LukMusic.LyricsHandoff', b'LukMusic.LyricsDiag61',
                               b'plugin.willTerminate', b'activity.end.return', b'scene.discard.session',
                               b'scene.disconnected', b'retire.task.begin', b'retire.submitted',
-                              b'scene.discard.observer.ready', b'scene.discard.checked', b'LukMusic.LyricsSceneDiscard'):
+                              b'scene.discard.observer.ready', b'scene.discard.checked', b'scene.discard.recheck',
+                              b'LukMusic.LyricsSceneDiscard'):
                       assert key in binary, key
           PY
           xcrun lipo "$app/Runner" -verify_arch arm64
@@ -216,6 +217,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$IOS_DEVICE,arch=x86_64" ARCHS=x86_64 EXCLUDED_ARCHS=arm64 -parallel-testing-enabled NO -resultBundlePath "$result" \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardStartsEndBeforeReturningWithAnUpdateQueued \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClaimsEachIDOnceAcrossObserversAndLaterTermination \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardDefersToStopOrTerminateAlreadyInFlight \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardRechecksOwnershipAndKeepsNewHandle \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardReplayCannotRetireNewProcessActivity \
@@ -234,8 +236,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 15 or result['passedTests'] != 15 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 15 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 16 or result['passedTests'] != 16 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 16 项定向 XCTest 结果不完整')
           PY
 
   ios:
