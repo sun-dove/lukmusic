@@ -453,9 +453,11 @@ extension LukLyricsActivity.ContentState {
   struct IslandStrip {
     let count: Int
     let interval: ClosedRange<Date>
+    let end: Date
 
     init(count: Int, movement: ClosedRange<Date>) {
       self.count = count
+      end = movement.upperBound
       let halfStep = movement.upperBound.timeIntervalSince(movement.lowerBound) / Double(2 * count)
       interval = movement.lowerBound.addingTimeInterval(halfStep)...movement.upperBound.addingTimeInterval(-halfStep)
     }
@@ -595,15 +597,21 @@ extension LukLyricsSchedule {
       let end = nextUpdate(after: current, columns: nil) ?? (cursor.truncated ? nil : trackEnd)
       let matchesIndex = firstLineIndex.map { live.islandMotion?.lineIndex == $0 + cursor.lineIndex } ?? true
       let motion = parts.isEmpty && matchesIndex && live.lyricLabel == text ? live.islandMotion : nil
-      // 当前整行由 SwiftUI 平移。系统标记过期后才从已送达的位置接续，避免倒退或抢切。
+      // 旧载荷的当前行由 SwiftUI 平移。按日期选格的行在新旧取景中共用同一时钟。
       let useMotion = !isStale && (motion?.duration ?? 0) > 0
       var fraction: Double? = useMotion ? nil : motion?.fraction ?? 0
 #if LUK_G10_FIX
       let window = motion != nil && columns != nil ? live.islandInterval.flatMap(movementDates) : nil
 #endif
-      if !useMotion, let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
+#if LUK_G10_FIX && LUK_G12_FIX
+      var strip: LukLyricsActivity.ContentState.IslandStrip?
+      let scheduleMovement = !useMotion || live.usesIslandClock
+#else
+      let scheduleMovement = !useMotion
+#endif
+      if scheduleMovement, let columns, columns > 0, text.count > columns, !cursor.truncated, cursor.lineIndex >= 0,
          let origin = wallDate(forLyricTime: lines[cursor.lineIndex].time),
-         let until = endTime(for: cursor.lineIndex).flatMap(wallDate(forLyricTime:)), until > origin {
+         let finish = endTime(for: cursor.lineIndex), let until = wallDate(forLyricTime: finish), until > origin {
         // 实时动画未送达时，相邻位置最多移动一个可视区，窄岛也能读到长句中间的字。
         let span = until.timeIntervalSince(origin)
         let minimumStops = (text.count - 1) / columns
@@ -614,27 +622,28 @@ extension LukLyricsSchedule {
         var stops = standardStops
         let hold = min(0.18, span * 0.1)
         let fallbackWindow = origin.addingTimeInterval(hold)...until.addingTimeInterval(-hold)
-        let timing = live.islandInterval == nil ? nil : window ?? fallbackWindow
+        // 整行区间统一从两个绝对日期扣除停留时间，避免不同的浮点运算在边界选中相邻格。
+        let wholeLine = live.usesIslandClock && live.islandInterval == (lines[cursor.lineIndex].time...finish)
+        let wordWindow = wholeLine ? nil : window
+        let timing = live.islandInterval == nil ? nil : wordWindow ?? fallbackWindow
         if live.usesIslandClock, let timing {
           let moving = timing.upperBound.timeIntervalSince(timing.lowerBound)
-          if parts.isEmpty, moving > 0 {
+          if !useMotion, parts.isEmpty, moving > 0 {
             // 迟到时旧载荷可能已经跨行，从当前行的时钟接续，不能退到上一个离散位置。
             fraction = min(1, max(0, current.timeIntervalSince(timing.lowerBound) / moving))
           }
           let needed = islandSteps(distance: text.count - columns, duration: moving)
-          stops = min(availableSteps(after: cursor.lineIndex), needed)
+          stops = useMotion ? 0 : min(availableSteps(after: cursor.lineIndex), needed)
 #if LUK_G12_FIX
-          // 后续长行逐字单独计时会挤掉更远的换句。每行保留行首、尾字和两个选格进度。
+          // 取景后可能过一段时间才上屏。即使从预排变为当前行，也沿用原行首和选格区间，
+          // 避免从取景时的位置重新入场。每行保留行首、尾字和两个选格进度。
           let following = max(0, rowEnd - cursor.lineIndex - 1)
           let room = limit - parts.count - following
-          if !parts.isEmpty, let end, end > timing.upperBound, (4...16).contains(needed),
-             room >= 4, (following + 1) * needed > room - 1 {
-            var row = Segment(text: text, start: start, end: timing.upperBound, fraction: 0)
-            row.strip = .init(count: needed, movement: timing)
-            parts.append(row)
-            limit -= 2
-            start = timing.upperBound
-            fraction = 1
+          let count = min(16, needed)
+          if wordWindow == nil, let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
+             count >= 4, text.count - columns <= count, moving < Double(count) * 0.5 {
+            start = origin
+            strip = .init(count: count, movement: timing)
             stops = 0
           }
 #endif
@@ -679,6 +688,15 @@ extension LukLyricsSchedule {
         } else {
           part.presentation = presentation(of: motion, in: window, at: current)
         }
+      }
+#endif
+#if LUK_G10_FIX && LUK_G12_FIX
+      if let strip {
+        part.strip = strip
+        part.end = strip.end
+        parts.append(part)
+        limit -= 2
+        part = Segment(text: text, start: strip.end, end: end, fraction: 1)
       }
 #endif
       parts.append(part)
@@ -789,11 +807,17 @@ struct LukIslandPage: View {
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #endif
     ZStack {
-      if let current = segments.first {
+#if LUK_G10_FIX && LUK_G12_FIX
+      // 同一行在成为首段时仍留在下方 ForEach 中，保留日期进度的视图身份。
+      let scheduledStart = segments.first?.strip == nil ? 1 : 0
+#else
+      let scheduledStart = 1
+#endif
+      if scheduledStart == 1, let current = segments.first {
         currentLine(current, viewport: viewport)
       }
       ZStack {
-        ForEach(segments.dropFirst(), id: \.start) { part in
+        ForEach(segments.dropFirst(scheduledStart), id: \.start) { part in
           scheduledLine(part, viewport: viewport)
             .background(Color.black)
 #if LUK_G10_FIX
@@ -903,7 +927,7 @@ struct LukIslandPage: View {
 }
 
 #if LUK_G10_FIX && LUK_G12_FIX
-// 各位置纵向排成一列。两条日期进度的交集始终只有一格，行间留白缩短扫过字形的时间。
+// 各位置纵向排成一列。先按格心采样，再将选中格的完整字形投到视口。
 // 短行向上投到首格。超过八格时改在第八格汇合，既避开底边裁切，也缩短远端投影距离。
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
@@ -921,10 +945,7 @@ struct LukIslandStrip<Content: View>: View {
           .clipped()
       }
     }
-    .mask {
-      selection(countsDown: false)
-        .mask { selection(countsDown: true) }
-    }
+    .mask { selectedRow }
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: step)
     .compositingGroup()
@@ -947,6 +968,29 @@ struct LukIslandStrip<Content: View>: View {
     .clipped()
     .frame(height: 13)
     .clipped()
+  }
+
+  private var selectedRow: some View {
+    // 两条进度的交集会跨过相邻两格。只取各格正中 1 pt，向两侧铺满 16 pt，
+    // 覆盖 13 pt 字高且不碰上下格。进度边缘经过时不再把两处文字拼成上下半行。
+    selection(countsDown: false)
+      .mask { selection(countsDown: true) }
+      .mask {
+        Path { path in
+          for index in 0..<strip.count {
+            let y = CGFloat(index) * pitch + (pitch - 1) / 2
+            path.addRect(CGRect(x: 0, y: y, width: viewport, height: 1))
+          }
+        }
+      }
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: -1)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: -2)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: -4)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: 8)
   }
 
   func selection(countsDown: Bool) -> some View {

@@ -118,23 +118,25 @@ final class LukSystemLyricsTests: XCTestCase {
 #endif
   }
 
+  private func recordedPosition(_ part: LukLyricsActivity.ContentState.DisplaySegment,
+                                shownAt: Date, now: Date) throws -> Double {
+#if LUK_G12_FIX
+    if let strip = part.strip {
+      let span = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound)
+      let progress = min(1, max(0, now.timeIntervalSince(strip.interval.lowerBound) / span))
+      return (progress * Double(strip.count - 1)).rounded() / Double(strip.count)
+    }
+#endif
+    if let motion = part.presentation, let start = motion.startFraction, motion.duration > 0 {
+      let elapsed = max(0, now.timeIntervalSince(shownAt) - part.delay)
+      return start + (motion.fraction - start) * min(1, elapsed / motion.duration)
+    }
+    return try XCTUnwrap(part.fraction ?? part.presentation?.fraction)
+  }
+
 #if LUK_G12_FIX
   // 组件取景和系统真正替换旧画面不是同一时刻。把同一句的新旧取景在同一墙钟下对齐。
   private func checkDelayedIslandDelivery() throws {
-    typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
-    func position(_ parts: [Segment], shownAt: Date, now: Date) throws -> Double {
-      let part = try XCTUnwrap(parts.last { ($0.start ?? .distantPast) <= now })
-      if let strip = part.strip {
-        let span = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound)
-        let progress = min(1, max(0, now.timeIntervalSince(strip.interval.lowerBound) / span))
-        return (progress * Double(strip.count - 1)).rounded() / Double(strip.count)
-      }
-      if let motion = part.presentation, let start = motion.startFraction, motion.duration > 0 {
-        let elapsed = max(0, now.timeIntervalSince(shownAt) - part.delay)
-        return start + (motion.fraction - start) * min(1, elapsed / motion.duration)
-      }
-      return try XCTUnwrap(part.fraction ?? part.presentation?.fraction)
-    }
     for pause in [0.0, 8.0] {
       let origin = recordingDate.addingTimeInterval(pause)
       let initial = pause == 0 ? 30.0 : 34.0
@@ -145,14 +147,21 @@ final class LukSystemLyricsTests: XCTestCase {
         let live = try recordedState(at: sample, pausedFor: pause, fullTrack: true)
         for width in 2...4 {
           let old = first.renderSegments(at: start, columns: width, isStale: false)
+          let scheduled = try XCTUnwrap(old.last { ($0.start ?? .distantPast) <= built })
+          let interval = try XCTUnwrap(scheduled.strip?.interval)
           for stale in [false, true] {
             let next = (stale ? first : live).renderSegments(at: built, columns: width, isStale: stale)
+            XCTAssertEqual(next.first?.start, scheduled.start)
+            XCTAssertEqual(next.first?.strip?.interval, interval)
             for delay in [0.36, 0.70] {
               let shown = built.addingTimeInterval(delay)
               for frame in 0...120 {
                 let now = shown.addingTimeInterval(Double(frame) / 60)
-                let expected = try position(old, shownAt: start, now: now)
-                let actual = try position(next, shownAt: shown, now: now)
+                let previous = try XCTUnwrap(old.last { ($0.start ?? .distantPast) <= now })
+                let replacement = try XCTUnwrap(next.last { ($0.start ?? .distantPast) <= now })
+                XCTAssertEqual(replacement.text, previous.text)
+                let expected = try recordedPosition(previous, shownAt: start, now: now)
+                let actual = try recordedPosition(replacement, shownAt: shown, now: now)
                 if abs(actual - expected) > 0.000001 {
                   XCTFail("取景 \(sample)，暂停 \(pause)，\(width) 列，过期 \(stale)，延迟 \(delay)，第 \(frame) 帧 \(expected) → \(actual)")
                   break
@@ -226,22 +235,7 @@ final class LukSystemLyricsTests: XCTestCase {
               XCTFail("\(label)，\(text) 第 \(frame) 帧显示 \(shown.text)")
               break
             }
-#if LUK_G12_FIX
-            if let strip = shown.strip {
-              // 两侧进度经过格子中心时切换，按视口中实际选中的格子计算位移。
-              let elapsed = date.timeIntervalSince(strip.interval.lowerBound)
-              let span = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound)
-              let selected = (min(1, max(0, elapsed / span)) * Double(strip.count - 1)).rounded()
-              positions.append(selected / Double(strip.count))
-              continue
-            }
-#endif
-            if let motion = shown.presentation, let start = motion.startFraction, motion.duration > 0 {
-              let elapsed = max(0, date.timeIntervalSince(built) - shown.delay)
-              positions.append(start + (motion.fraction - start) * min(1, elapsed / motion.duration))
-            } else {
-              positions.append(try XCTUnwrap(shown.fraction ?? shown.presentation?.fraction))
-            }
+            positions.append(try recordedPosition(shown, shownAt: built, now: date))
           }
           guard positions.count == count else { continue }
           let distance = Double(text.count - 3)
