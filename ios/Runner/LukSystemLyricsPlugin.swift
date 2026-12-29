@@ -39,6 +39,23 @@ struct LukLyricsSceneDiscard {
     guard activeScene?.id == id, open.contains(id) else { return }
     activeScene?.observedOpen = true
   }
+
+  // 后台任务只给窗口补查和 end 留出执行时间。是否关闭仍由断开快照和 UIKit 决定。
+  private(set) var cleanup: (ticket: UUID, activity: String)?
+
+  mutating func beginCleanup(_ id: String, local: Item, retiring: Set<String>) -> UUID? {
+    guard cleanup == nil, activeScene?.id == id, activeScene?.observedOpen == true,
+          ids(local: local, listed: [], retiring: retiring).contains(local.id) else { return nil }
+    let ticket = UUID()
+    cleanup = (ticket, local.id)
+    return ticket
+  }
+
+  mutating func finishCleanup(_ ticket: UUID) -> Bool {
+    guard cleanup?.ticket == ticket else { return false }
+    cleanup = nil
+    return true
+  }
 #endif
 
   enum DisconnectResult: String {
@@ -155,7 +172,7 @@ struct LukLyricsPublication {
   }
 
   mutating func request(_ next: Content, staleDate: Date?, reported: Content, reportedDate: Date?,
-                        now: Date, force: Bool = false) -> Int? {
+                        now: Date, force: Bool = false, preferIslandClock: Bool = false) -> Int? {
     // 定位或变速可能只改变换句时间。忽略普通采样抖动，避免每次计时都更新活动。
     func deadlineChanged(from previous: Date?) -> Bool {
       guard let previous, let staleDate else { return previous != staleDate }
@@ -163,10 +180,12 @@ struct LukLyricsPublication {
     }
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
 #if LUK_G10_FIX && LUK_G12_FIX
-    if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate,
-       !next.needsIslandSlide(after: committed) {
+    if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate {
+      let newSlide = next.needsIslandSlide(after: committed)
       // 系统确认了完整区间才跨行复用。缓存已核过的实测句，桌面计时器无需反复解压。
-      if let islandDeadline, let reportedDate, abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001,
+      // 后台及画中画不再为每个短段替换仍在按日期运动的整份视图。
+      if (preferIslandClock || !newSlide), let islandDeadline, let reportedDate,
+         abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001,
          now < islandDeadline {
         if next == coveredMotion, !deadlineChanged(from: coveredRowEnd) { return nil }
         if committed.coversIslandRow(next, at: now, rowEnd: staleDate) {
@@ -175,7 +194,7 @@ struct LukLyricsPublication {
           return nil
         }
       }
-      if islandDeadline == nil, next != committed, !deadlineChanged(from: deadline), !deadlineChanged(from: reportedDate),
+      if !newSlide, islandDeadline == nil, next != committed, !deadlineChanged(from: deadline), !deadlineChanged(from: reportedDate),
          next == coveredMotion || committed.coversIslandMotion(next, at: now) {
         coveredMotion = next
         return nil
@@ -263,6 +282,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   static let activitySession = UUID()
 #if LUK_LYRICS_SCENE_DISCARD
   private var sceneDiscard = LukLyricsSceneDiscard(processSession: LukSystemLyricsPlugin.activitySession)
+#if LUK_G12_FIX
+  private var cleanupTask: UIBackgroundTaskIdentifier = .invalid
+#endif
 #endif
 
   private let channel: FlutterMethodChannel
@@ -363,12 +385,18 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     retirePreviousProcessActivities()
   }
 
-#if LUK_PERSONAL_LYRICS
+#if LUK_PERSONAL_LYRICS || (LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX)
   deinit {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    let cleanup = cleanupTask
+    if cleanup != .invalid { DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(cleanup) } }
+#endif
+#if LUK_PERSONAL_LYRICS
     let task = handoffTask
     if task != .invalid { DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) } }
     if let screenToken { notify_cancel(screenToken) }
     if let blankToken { notify_cancel(blankToken) }
+#endif
   }
 #endif
 
@@ -734,6 +762,15 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
       self?.recheckClosedScene(check, source: "delayed")
     }
+    if let cleanup = sceneDiscard.cleanup {
+      for delay in [0.08, 0.25] {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+          guard let self, self.sceneDiscard.cleanup?.ticket == cleanup.ticket,
+                self.sceneDiscard.pendingCheck == check else { return }
+          self.recheckClosedScene(check, source: "cleanup")
+        }
+      }
+    }
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.discard.queued", activity, detail: "checkID=\(check)")
 #endif
@@ -745,6 +782,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   @objc private func sceneConnecting(_ notification: Notification) {
     guard let scene = notification.object as? UIWindowScene else { return }
     sceneDiscard.willConnect(role: scene.session.role)
+#if LUK_G12_FIX
+    if scene.session.role == .windowApplication, let cleanup = sceneDiscard.cleanup {
+      finishSceneCleanup(cleanup.ticket, reason: "connect")
+    }
+#endif
   }
 
   private func sceneActivityIDs(_ listed: [Activity<LukLyricsActivity>]) -> Set<String> {
@@ -807,6 +849,37 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     sceneDiscard.observeBackground(scene.session.persistentIdentifier, open: openWindowIDs)
   }
 
+  // 播放交接在暂停或画中画时可能根本没启动，且 detachActivity 会在 end 之前释放它。
+  // 只覆盖这次退后台的首秒。普通后台、过期或重连均不构成结束实时活动的依据。
+  private func beginSceneCleanup(_ scene: UISceneSession) {
+    guard let activity, let ticket = sceneDiscard.beginCleanup(scene.persistentIdentifier,
+      local: (activity.id, activity.attributes.session, activity.activityState), retiring: retiring) else { return }
+    cleanupTask = UIApplication.shared.beginBackgroundTask(withName: "LukMusic.LyricsCleanup") { [weak self] in
+      self?.finishSceneCleanup(ticket, reason: "expired")
+    }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.cleanup.begin", activity, scene: scene,
+      detail: "granted=\(cleanupTask != .invalid) playing=\(timeline.speed > 0) desktop=\(picture.desktopLyrics)")
+#endif
+    guard cleanupTask != .invalid else {
+      finishSceneCleanup(ticket, reason: "denied")
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      self?.finishSceneCleanup(ticket, reason: "timeout")
+    }
+  }
+
+  private func finishSceneCleanup(_ ticket: UUID, reason: String) {
+    guard sceneDiscard.finishCleanup(ticket) else { return }
+    let task = cleanupTask
+    cleanupTask = .invalid
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.cleanup.finish", activity, detail: "reason=\(reason)")
+#endif
+    if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+  }
+
   private func recheckClosedScene(_ check: UUID, source: String) {
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.discard.enter", activity, detail: "checkID=\(check) source=\(source)")
@@ -836,6 +909,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
     if let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication {
       sceneDiscard.observeBackground(scene.session.persistentIdentifier, open: openWindowIDs)
+      beginSceneCleanup(scene.session)
     }
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
@@ -853,6 +927,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G12_FIX
     let open = openWindowIDs.contains(scene.session.persistentIdentifier)
     sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role, observedOpen: open)
+    if scene.session.role == .windowApplication, let cleanup = sceneDiscard.cleanup {
+      finishSceneCleanup(cleanup.ticket, reason: "foreground")
+    }
 #else
     sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role)
 #endif
@@ -993,6 +1070,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
       guard let self else { return }
       self.retiring.remove(old.id)
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+      if let cleanup = self.sceneDiscard.cleanup, cleanup.activity == old.id {
+        self.finishSceneCleanup(cleanup.ticket, reason: "end")
+      }
+#endif
       if self.resumeAfterUnlock && !self.waitingForUnlock && self.retiring.isEmpty {
         self.notify()
         self.channel.invokeMethod("refresh", arguments: [:])
@@ -1076,8 +1158,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     let timestamp = Date()
     let sample = currentContent(at: timestamp)
     let reported = current.content
+#if LUK_G10_FIX && LUK_G12_FIX
+    let preferIslandClock = picture.desktopLyrics || UIApplication.shared.applicationState != .active
+#else
+    let preferIslandClock = false
+#endif
     guard let ticket = updates.request(sample.state, staleDate: sample.staleDate,
-      reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force) else { return }
+      reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force,
+      preferIslandClock: preferIslandClock) else { return }
 #if LUK_G10_FIX && LUK_G12_FIX
     let content = ActivityContent(state: sample.state, staleDate: updates.islandDeadline ?? sample.staleDate)
 #else
@@ -1090,7 +1178,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G10_FIX && LUK_G12_FIX
       LukLyricsTrace.record("activity.update.call", current,
         detail: "ticket=\(ticket) date=\(timestamp.timeIntervalSinceReferenceDate) \(content.state.islandTrace) " +
-          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0)")
+          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0) preferClock=\(preferIslandClock)")
 #else
       LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
 #endif

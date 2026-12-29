@@ -216,6 +216,8 @@ jobs:
           xcodebuild test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
             -destination "platform=iOS Simulator,id=$IOS_DEVICE,arch=x86_64" ARCHS=x86_64 EXCLUDED_ARCHS=arm64 -parallel-testing-enabled NO -resultBundlePath "$result" \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardStartsEndBeforeReturningWithAnUpdateQueued \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testSceneCleanupKeepsArchivedActivityUntilConfirmedOrReconnected \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testVisibleLyricsHandoffIsBoundedAndIgnoresLateExpirations \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardChecksImmediatelyButPreservesAnArchivedOrReconnectedWindow \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClaimsEachIDOnceAcrossObserversAndLaterTermination \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement \
@@ -229,6 +231,7 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedStripShowsOnlyTheSelectedPosition \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandAdvancesInOneMountedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandPublishesNewSlidesAndCoalescesRepeatedSamples \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandKeepsConfirmedScheduleAcrossSlideAndRowChanges \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideTravelsContinuouslyUntilTheAbsoluteHandoff \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandReusesOnlyCompleteAcknowledgedRows \
@@ -244,8 +247,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 24 or result['passedTests'] != 24 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 24 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 27 or result['passedTests'] != 27 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 27 项定向 XCTest 结果不完整')
           PY
 
   ios:

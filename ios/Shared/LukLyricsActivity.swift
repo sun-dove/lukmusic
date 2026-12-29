@@ -525,7 +525,7 @@ extension LukLyricsActivity.ContentState {
     return commonEnd
   }
 
-  // 日期排程能保证后续换行，但不能代替下一段的入场动画。相同段的采样仍合并。
+  // 前台可用下一段入场动画，后台优先沿用已确认覆盖对应行的日期条带。
   func needsIslandSlide(after previous: Self) -> Bool {
     guard usesIslandClock, liveSamples == true, let motion = islandMotion, motion.duration > 0 else { return false }
     return motion.lineIndex != previous.islandMotion?.lineIndex || motion.fraction != previous.islandMotion?.fraction
@@ -753,13 +753,14 @@ extension LukLyricsSchedule {
           // 避免从取景时的位置重新入场。每行保留行首、尾字和两个选格进度。
           let following = max(0, rowEnd - cursor.lineIndex - 1)
           let room = limit - parts.count - following
-          let count = min(16, needed)
+          // 在原有适用范围内加密位置，最多 24 格，共用原来的一对日期进度。
+          let steps = min(16, needed)
           // 过期重取时仍沿用相同的进度区间，不能把已经显示的行退回离散位置。
           if let end, end > timing.upperBound, room >= 4,
-             count >= 4, text.count - columns <= count, moving < Double(count) * 0.5 {
+             steps >= 4, text.count - columns <= steps, moving < Double(steps) * 0.5 {
             if current < timing.upperBound {
               start = origin
-              strip = .init(count: count, movement: timing)
+              strip = .init(count: min(24, steps * 2), movement: timing)
             } else {
               // 尾字已由定时段接替。重取时保留该段的起点，避免插入另一层当前行。
               start = timing.upperBound
@@ -1122,7 +1123,7 @@ struct LukIslandStrip<Content: View>: View {
 
   var body: some View {
     let step = strip.count > 8 ? pitch : -pitch
-    let four = VStack(spacing: 0) {
+    let rows = VStack(spacing: 0) {
       ForEach(0..<strip.count, id: \.self) { index in
         content(CGFloat(index) / CGFloat(strip.count))
           .frame(width: viewport, height: pitch)
@@ -1130,6 +1131,15 @@ struct LukIslandStrip<Content: View>: View {
       }
     }
     .mask { selectedRow }
+    // 先把后八格投回前十六格。选格已完成，同一时刻只有一个位置有字形。
+    let four = Group {
+      if strip.count > 16 {
+        rows.compositingGroup()
+          .shadow(color: .white, radius: 0, y: -16 * pitch)
+      } else {
+        rows
+      }
+    }
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: step)
     .compositingGroup()
