@@ -446,21 +446,50 @@ extension LukLyricsActivity.ContentState {
     var delay: TimeInterval = 0
 #if LUK_G12_FIX
     var strip: IslandStrip?
+    var slide: IslandSlide?
 #endif
 #endif
   }
 
 #if LUK_G10_FIX
 #if LUK_G12_FIX
+  // 一次内容更新只驱动当前短段。没有更新，或系统不执行入场动画时，仍显示日期条带。
+  struct IslandSlide {
+    let from: Double
+    let to: Double
+    let delay: TimeInterval
+    let duration: TimeInterval
+    let end: Date
+
+    init?(strip: IslandStrip, motion: LukLyricsActivity.IslandMotion, at date: Date) {
+      let start = strip.movement.lowerBound
+      let span = strip.end.timeIntervalSince(start)
+      let target = motion.fraction
+      guard span > 0, motion.duration > 0, target > 0, target <= 1,
+            date < start.addingTimeInterval(span * target) else { return nil }
+      let elapsed = date.timeIntervalSince(start)
+      delay = max(0, -elapsed)
+      from = max(0, elapsed / span)
+      // 交回日期条带时必须落在同一位置。奇数格的半句优先走到下一格，不能超过两秒。
+      let count = Double(strip.count)
+      let upper = (target * count).rounded(.up) / count
+      to = delay + (upper - from) * span <= 2 ? upper : (target * count).rounded(.down) / count
+      duration = (to - from) * span
+      end = to == 1 ? strip.end : start.addingTimeInterval(to * span)
+      guard duration > 0.001, delay + duration <= 2, end > date else { return nil }
+    }
+  }
+
   // 两个方向相反的日期进度共同选中一格。首格从行首可见，末字由原有的独立段接替。
   struct IslandStrip {
     let count: Int
+    let movement: ClosedRange<Date>
     let interval: ClosedRange<Date>
-    let end: Date
+    var end: Date { movement.upperBound }
 
     init(count: Int, movement: ClosedRange<Date>) {
       self.count = count
-      end = movement.upperBound
+      self.movement = movement
       let halfStep = movement.upperBound.timeIntervalSince(movement.lowerBound) / Double(2 * count)
       interval = movement.lowerBound.addingTimeInterval(halfStep)...movement.upperBound.addingTimeInterval(-halfStep)
     }
@@ -494,6 +523,12 @@ extension LukLyricsActivity.ContentState {
       commonEnd = end
     }
     return commonEnd
+  }
+
+  // 日期排程能保证后续换行，但不能代替下一段的入场动画。相同段的采样仍合并。
+  func needsIslandSlide(after previous: Self) -> Bool {
+    guard usesIslandClock, liveSamples == true, let motion = islandMotion, motion.duration > 0 else { return false }
+    return motion.lineIndex != previous.islandMotion?.lineIndex || motion.fraction != previous.islandMotion?.fraction
   }
 
   // 已发布的视图含有后续整句。逐字区间、译文、控制卡、重锚或续期不能借用旧视图。
@@ -784,6 +819,9 @@ extension LukLyricsSchedule {
       if let strip {
         part.strip = strip
         part.end = strip.end
+        if live.liveSamples == true, let motion, useMotion, firstLineIndex != nil {
+          part.slide = .init(strip: strip, motion: motion, at: current)
+        }
         parts.append(part)
         limit -= 2
         part = Segment(text: text, start: strip.end, end: end, fraction: 1)
@@ -900,7 +938,8 @@ struct LukIslandPage: View {
     let stop = strip?.interval.upperBound.timeIntervalSinceReferenceDate ?? 0
     let next = parts.first?.end?.timeIntervalSinceReferenceDate ?? 0
     let detail = "t=\(date.timeIntervalSinceReferenceDate) cols=\(columns) stale=\(isStale) " +
-      "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next)"
+      "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next) " +
+      "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0)"
     Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
     return parts
   }
@@ -919,8 +958,11 @@ struct LukIslandPage: View {
 #endif
     ZStack {
 #if LUK_G10_FIX && LUK_G12_FIX
-      // 选格和尾字在成为首段时仍按原日期留在下方 ForEach 中。
+      // 平移只作为本次更新的入场动画，保留原日期条带、尾字和所有后续换行。
       let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
+      if let part = segments.first, let slide = part.slide {
+        slidingLine(part.text, slide: slide, viewport: viewport)
+      }
 #else
       let scheduledStart = 1
 #endif
@@ -933,18 +975,20 @@ struct LukIslandPage: View {
             .background(Color.black)
 #if LUK_G10_FIX
             .mask {
-              if state.islandInterval != nil, let start = part.start {
-                ProgressView(timerInterval: start.addingTimeInterval(-0.05)...start, countsDown: false) {
-                  EmptyView()
-                } currentValueLabel: { EmptyView() }
-                  .progressViewStyle(.linear)
-                  .tint(.white)
-                  .contrast(30)
-                  .luminanceToAlpha()
-                  .scaleEffect(x: 120, y: 40)
-              } else {
-                LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120)
+#if LUK_G12_FIX
+              // 原行首已到，用同一个计时名额在绝对段末恢复条带。未执行过渡时白色遮罩直接生效。
+              ZStack {
+                scheduledBoundary(part.slide?.end ?? part.start)
+                if let slide = part.slide {
+                  Color.white
+                    .id(slide.end)
+                    .transition(.asymmetric(insertion: .opacity.animation(
+                      .linear(duration: 0.001).delay(slide.delay + slide.duration - 0.001)), removal: .identity))
+                }
               }
+#else
+              scheduledBoundary(part.start)
+#endif
             }
 #else
             .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
@@ -960,6 +1004,38 @@ struct LukIslandPage: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
+
+#if LUK_G10_FIX
+  @ViewBuilder
+  private func scheduledBoundary(_ date: Date?) -> some View {
+    if state.islandInterval != nil, let start = date {
+      ProgressView(timerInterval: start.addingTimeInterval(-0.05)...start, countsDown: false) {
+        EmptyView()
+      } currentValueLabel: { EmptyView() }
+        .progressViewStyle(.linear)
+        .tint(.white)
+        .contrast(30)
+        .luminanceToAlpha()
+        .scaleEffect(x: 120, y: 40)
+    } else {
+      LukLyricBoundary(date: date, countsDown: false, horizontalScale: 120)
+    }
+  }
+
+#if LUK_G12_FIX
+  private func slidingLine(_ text: String, slide: LukLyricsActivity.ContentState.IslandSlide,
+                           viewport: CGFloat) -> some View {
+    let distance = overflow(text, viewport: viewport)
+    let travel = distance * CGFloat(slide.to - slide.from)
+    let animation = Animation.linear(duration: slide.duration).delay(slide.delay)
+    return lyricText(text)
+      .offset(x: -distance * CGFloat(slide.to))
+      .id(slide.end)
+      .transition(.asymmetric(insertion: .offset(x: travel, y: 0).animation(animation), removal: .identity))
+      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+  }
+#endif
+#endif
 
   private func currentLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {
     let text = part.text

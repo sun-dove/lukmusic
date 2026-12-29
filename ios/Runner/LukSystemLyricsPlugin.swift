@@ -41,10 +41,17 @@ struct LukLyricsSceneDiscard {
   }
 #endif
 
-  mutating func disconnect(_ id: String, role: UISceneSession.Role, ids: Set<String>) {
-    guard role == .windowApplication, let activeScene, activeScene.id == id else { return }
+  enum DisconnectResult: String {
+    case unrelated, noActivity, unobserved, ready
+  }
+
+  @discardableResult
+  mutating func disconnect(_ id: String, role: UISceneSession.Role, ids: Set<String>) -> DisconnectResult {
+    guard role == .windowApplication, let activeScene, activeScene.id == id else { return .unrelated }
     self.activeScene = nil
     pending = (id, ids, activeScene.observedOpen && !ids.isEmpty ? UUID() : nil)
+    if ids.isEmpty { return .noActivity }
+    return activeScene.observedOpen ? .ready : .unobserved
   }
 
   mutating func take(_ id: String, role: UISceneSession.Role, current: Set<String>) -> Set<String> {
@@ -156,7 +163,8 @@ struct LukLyricsPublication {
     }
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
 #if LUK_G10_FIX && LUK_G12_FIX
-    if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate {
+    if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate,
+       !next.needsIslandSlide(after: committed) {
       // 系统确认了完整区间才跨行复用。缓存已核过的实测句，桌面计时器无需反复解压。
       if let islandDeadline, let reportedDate, abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001,
          now < islandDeadline {
@@ -320,6 +328,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     NotificationCenter.default.addObserver(self, selector: #selector(sceneDiscarded(_:)),
       name: LukLyricsDiscardEvent.notification, object: nil)
 #if LUK_G12_FIX
+    NotificationCenter.default.addObserver(self, selector: #selector(sceneDeactivating(_:)),
+      name: UIScene.willDeactivateNotification, object: nil)
     observeForegroundWindow()
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
@@ -689,7 +699,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
     ready = false
     resumeAfterUnlock = false
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    endActivity(terminating: true)
+#else
     endActivity()
+#endif
   }
 
 #if LUK_LYRICS_DIAGNOSTICS || LUK_LYRICS_SCENE_DISCARD
@@ -697,22 +711,32 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     guard let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication else { return }
 #if LUK_LYRICS_SCENE_DISCARD
     let ids = sceneActivityIDs(Activity<LukLyricsActivity>.activities)
-    sceneDiscard.disconnect(scene.session.persistentIdentifier, role: scene.session.role, ids: ids)
+    let result = sceneDiscard.disconnect(scene.session.persistentIdentifier, role: scene.session.role, ids: ids)
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
     LukLyricsTrace.record("scene.disconnected", activity, scene: scene.session,
-      detail: "ids=\(ids.count) check=\(sceneDiscard.pendingCheck != nil) open=\(openWindowIDs.count)")
+      detail: "ids=\(ids.count) check=\(sceneDiscard.pendingCheck != nil) open=\(openWindowIDs.count) result=\(result.rawValue)")
 #else
     LukLyricsTrace.record("scene.disconnected", activity, scene: scene.session)
 #endif
 #endif
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
-    if let check = sceneDiscard.pendingCheck {
-      DispatchQueue.main.async { [weak self] in self?.recheckClosedScene(check) }
-      // 后台去重后可能没有更新回执。留一次短补查，重连、替换和已处理的快照都会失效。
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in self?.recheckClosedScene(check) }
+    guard result == .ready, let check = sceneDiscard.pendingCheck else { return }
+    // 断开通知发出时，UIKit 可能已经移除了最后的会话。不要把首次检查推迟到下轮主队列。
+    recheckClosedScene(check, source: "disconnect")
+    guard sceneDiscard.pendingCheck == check else { return }
+    // 主队列在退出前可能不再排空，当前 run loop 仍有机会处理 UIKit 更新后的窗口集合。
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      self?.recheckClosedScene(check, source: "runLoop")
     }
+    DispatchQueue.main.async { [weak self] in self?.recheckClosedScene(check, source: "main") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+      self?.recheckClosedScene(check, source: "delayed")
+    }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.discard.queued", activity, detail: "checkID=\(check)")
+#endif
 #endif
   }
 
@@ -776,15 +800,30 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     sceneDiscard.observeWindows(foreground: foreground, open: openWindowIDs)
   }
 
-  private func recheckClosedScene(_ check: UUID) {
-    guard sceneDiscard.pendingCheck == check else { return }
+  @objc private func sceneDeactivating(_ notification: Notification) {
+    // 系统可能在进入后台前就撤下打开记录。只补记已激活的同一主窗口，不在这里结束活动。
+    guard let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication else { return }
+    observeForegroundWindow()
+    sceneDiscard.observeBackground(scene.session.persistentIdentifier, open: openWindowIDs)
+  }
+
+  private func recheckClosedScene(_ check: UUID, source: String) {
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.discard.enter", activity, detail: "checkID=\(check) source=\(source)")
+#endif
+    guard sceneDiscard.pendingCheck == check else {
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("scene.discard.rejected", activity, detail: "checkID=\(check) reason=invalidated")
+#endif
+      return
+    }
     let app = UIApplication.shared
     let open = app.openSessions.contains { $0.role == .windowApplication }
     let connected = app.connectedScenes.contains { $0.session.role == .windowApplication }
     let scene = sceneDiscard.closedScene(for: check, hasOpenWindow: open, hasConnectedWindow: connected)
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("scene.discard.recheck", activity,
-      detail: "open=\(open) connected=\(connected) closed=\(scene != nil)")
+      detail: "open=\(open) connected=\(connected) closed=\(scene != nil) checkID=\(check) source=\(source)")
 #endif
     // 同步复用系统丢弃通知的匹配与认领。各观察者分离自己的句柄，同一活动只提交一次。
     guard let scene else { return }
@@ -903,20 +942,20 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     schedule()
   }
 
-  private func endActivity() {
+  private func endActivity(terminating: Bool = false) {
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("end.local", activity)
 #endif
     // 系统枚举和本地句柄可能暂时不一致，两边都要收回。retire 按活动 ID 去重。
     if let current = activity {
       detachActivity()
-      retire(current)
+      retire(current, onDiscard: terminating)
     }
     for item in Activity<LukLyricsActivity>.activities {
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("end.enumerated", item)
 #endif
-      retire(item)
+      retire(item, onDiscard: terminating)
     }
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("end.enumerationComplete")
@@ -1066,7 +1105,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
       // 取消的是更新票号。窗口检查仍以断开快照和当前所有权为准。
-      if let check = self?.sceneDiscard.pendingCheck { self?.recheckClosedScene(check) }
+      if let check = self?.sceneDiscard.pendingCheck { self?.recheckClosedScene(check, source: "update") }
 #endif
       guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
       self.updates.finish(ticket)
