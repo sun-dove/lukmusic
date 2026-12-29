@@ -453,7 +453,7 @@ extension LukLyricsActivity.ContentState {
 
 #if LUK_G10_FIX
 #if LUK_G12_FIX
-  // 一次内容更新只驱动当前短段。没有更新，或系统不执行入场动画时，仍显示日期条带。
+  // 一次内容更新只驱动当前短段。段末恢复日期条带，不依赖后续更新。
   struct IslandSlide {
     let from: Double
     let to: Double
@@ -924,6 +924,10 @@ struct LukIslandPage: View {
   var isStale = false
 
   private let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+#if LUK_G10_FIX && LUK_G12_FIX
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.isLuminanceReduced) private var reducedLuminance
+#endif
 
 #if LUK_G10_FIX && LUK_G12_FIX && LUK_LYRICS_DIAGNOSTICS
   private static let log = Logger(subsystem: "app.videomusic.player", category: "LukMusic.LyricsDiag61")
@@ -960,9 +964,20 @@ struct LukIslandPage: View {
 #if LUK_G10_FIX && LUK_G12_FIX
       // 平移只作为本次更新的入场动画，保留原日期条带、尾字和所有后续换行。
       let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
-      if let part = segments.first, let slide = part.slide {
-        slidingLine(part.text, slide: slide, viewport: viewport)
+      // 动画文字有独立且常驻的容器。只替换里面的文字，避免父视图同时入场吞掉子视图过渡。
+      ZStack(alignment: .leading) {
+        if !reduceMotion, !reducedLuminance, let part = segments.first, let slide = part.slide {
+          let distance = overflow(part.text, viewport: viewport)
+          let travel = distance * CGFloat(slide.to - slide.from)
+          let animation = Animation.linear(duration: slide.duration).delay(slide.delay)
+          lyricText(part.text)
+            .offset(x: distance > 0 ? -distance * CGFloat(slide.to) : 0)
+            .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
+            .id(slide.end)
+            .transition(.asymmetric(insertion: .offset(x: travel, y: 0).animation(animation), removal: .identity))
+        }
       }
+      .frame(width: viewport, height: 13)
 #else
       let scheduledStart = 1
 #endif
@@ -976,16 +991,8 @@ struct LukIslandPage: View {
 #if LUK_G10_FIX
             .mask {
 #if LUK_G12_FIX
-              // 原行首已到，用同一个计时名额在绝对段末恢复条带。未执行过渡时白色遮罩直接生效。
-              ZStack {
-                scheduledBoundary(part.slide?.end ?? part.start)
-                if let slide = part.slide {
-                  Color.white
-                    .id(slide.end)
-                    .transition(.asymmetric(insertion: .opacity.animation(
-                      .linear(duration: 0.001).delay(slide.delay + slide.duration - 0.001)), removal: .identity))
-                }
-              }
+              // 只用系统日期决定交接。遮罩内的过渡可能被忽略，导致静态条带始终盖住平移。
+              scheduledBoundary(reduceMotion || reducedLuminance ? part.start : (part.slide?.end ?? part.start))
 #else
               scheduledBoundary(part.start)
 #endif
@@ -1022,19 +1029,6 @@ struct LukIslandPage: View {
     }
   }
 
-#if LUK_G12_FIX
-  private func slidingLine(_ text: String, slide: LukLyricsActivity.ContentState.IslandSlide,
-                           viewport: CGFloat) -> some View {
-    let distance = overflow(text, viewport: viewport)
-    let travel = distance * CGFloat(slide.to - slide.from)
-    let animation = Animation.linear(duration: slide.duration).delay(slide.delay)
-    return lyricText(text)
-      .offset(x: -distance * CGFloat(slide.to))
-      .id(slide.end)
-      .transition(.asymmetric(insertion: .offset(x: travel, y: 0).animation(animation), removal: .identity))
-      .frame(width: viewport, height: 13, alignment: distance > 0 ? .leading : .center)
-  }
-#endif
 #endif
 
   private func currentLine(_ part: LukLyricsActivity.ContentState.DisplaySegment, viewport: CGFloat) -> some View {

@@ -729,6 +729,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
     var previous = Set<Int>()
     var changes = 0
+    var captures = [String]()
     for tick in 0...12 {
       try await wait(0.36 + Double(tick) * 0.075)
       let image = renderer.image { _ in
@@ -740,10 +741,12 @@ final class LukSystemLyricsTests: XCTestCase {
       let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
       let lit = Set((0..<(92 * 72)).filter { data[$0] > 100 })
       XCTAssertGreaterThan(lit.count, 60)
-      if tick > 0, lit.symmetricDifference(previous).count > 35 { changes += 1 }
+      let delta = lit.symmetricDifference(previous).count
+      captures.append(String(format: "%.3f/%d/%d", Date.now.timeIntervalSince(start), lit.count, delta))
+      if tick > 0, delta > 35 { changes += 1 }
       previous = lit
     }
-    XCTAssertGreaterThanOrEqual(changes, 8, "同句 12 次相邻取样中，只有 \(changes) 次字形位置变化")
+    XCTAssertGreaterThanOrEqual(changes, 8, "同句 12 次相邻取样中，只有 \(changes) 次字形位置变化，秒/亮点/变化 \(captures)")
   }
 
   @MainActor
