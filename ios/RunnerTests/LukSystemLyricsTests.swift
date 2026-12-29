@@ -685,8 +685,14 @@ final class LukSystemLyricsTests: XCTestCase {
     struct Page: View {
       @ObservedObject var source: Source
       var body: some View {
-        LukIslandPage(state: source.state, sizeClass: .compact)
-          .foregroundStyle(.white).background(Color.black).ignoresSafeArea()
+        VStack(spacing: 0) {
+          LukIslandPage(state: source.state, sizeClass: .compact)
+          // 同一张图下方的独立位移用于核对宿主取帧，不能计入歌词像素。
+          Color.white.frame(width: 2, height: 4)
+            .offset(x: source.state.liveSamples == true ? 20 : -20)
+            .animation(.linear(duration: 1.43), value: source.state.liveSamples)
+        }
+        .foregroundStyle(.white).background(Color.black).ignoresSafeArea()
       }
     }
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -711,7 +717,7 @@ final class LukSystemLyricsTests: XCTestCase {
     window.rootViewController = container
     window.isHidden = false
     container.addChild(host)
-    host.view.frame = CGRect(x: 60, y: 100, width: 46, height: 36)
+    host.view.frame = CGRect(x: 60, y: 100, width: 46, height: 40)
     host.view.backgroundColor = .black
     container.view.addSubview(host.view)
     host.didMove(toParent: container)
@@ -730,23 +736,28 @@ final class LukSystemLyricsTests: XCTestCase {
     var previous = Set<Int>()
     var changes = 0
     var captures = [String]()
+    let gray = try XCTUnwrap(CGContext(data: nil, width: 92, height: 80, bitsPerComponent: 8,
+      bytesPerRow: 92, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
     for tick in 0...12 {
       try await wait(0.36 + Double(tick) * 0.075)
       let image = renderer.image { _ in
         XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: false))
       }
-      let gray = try XCTUnwrap(CGContext(data: nil, width: 92, height: 72, bitsPerComponent: 8,
-        bytesPerRow: 92, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 92, height: 72))
-      let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
-      let lit = Set((0..<(92 * 72)).filter { data[$0] > 100 })
+      let elapsed = Date.now.timeIntervalSince(start)
+      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 92, height: 80))
+      // 两端各排除 4 pt，位于中央的 13 pt 歌词视口完整保留，不依赖位图的纵轴方向。
+      let lit = Set((92 * 8 ..< 92 * 72).filter { data[$0] > 100 })
+      let marker = (0..<92).first { data[92 * 4 + $0] > 100 || data[92 * 76 + $0] > 100 }
       XCTAssertGreaterThan(lit.count, 60)
       let delta = lit.symmetricDifference(previous).count
-      captures.append(String(format: "%.3f/%d/%d", Date.now.timeIntervalSince(start), lit.count, delta))
+      captures.append(String(format: "%.3f/%d/%d/%d", elapsed, lit.count, delta, marker ?? -1))
       if tick > 0, delta > 35 { changes += 1 }
       previous = lit
     }
-    XCTAssertGreaterThanOrEqual(changes, 8, "同句 12 次相邻取样中，只有 \(changes) 次字形位置变化，秒/亮点/变化 \(captures)")
+    let report = "同句 12 次相邻取样中，\(changes) 次字形位置变化，秒/亮点/变化/对照横坐标 \(captures)"
+    print(report)
+    XCTAssertGreaterThanOrEqual(changes, 8, report)
   }
 
   @MainActor
