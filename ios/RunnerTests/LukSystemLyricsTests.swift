@@ -442,8 +442,10 @@ final class LukSystemLyricsTests: XCTestCase {
       if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
       return stride(from: pitch / 2, to: height, by: pitch).map { Int(pixels[$0 * width + width / 2]) }
     }
-    // 保留三种视口的原始失败样本，补齐最短行、折返边界和实测样本中的奇数格。
-    for (width, count) in [(24, 12), (32, 10), (42, 16), (24, 4), (32, 8), (42, 9), (32, 11), (24, 13)] {
+    // 保留三种视口的原始失败样本，逐一覆盖排程允许的 4 至 16 格。
+    let cases = [(24, 4), (32, 5), (42, 6), (24, 7), (32, 8), (42, 9), (32, 10),
+                 (32, 11), (24, 12), (24, 13), (32, 14), (42, 15), (42, 16)]
+    for (width, count) in cases {
       for index in 0..<count {
         let start = Date.now.addingTimeInterval(-Double(index) * 100 - 50)
         let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,

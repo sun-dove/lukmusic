@@ -904,7 +904,7 @@ struct LukIslandPage: View {
 
 #if LUK_G10_FIX && LUK_G12_FIX
 // 各位置纵向排成一列。两条日期进度的交集始终只有一格，行间留白缩短扫过字形的时间。
-// 前八格向下投影到第八格，后八格再向上折回。避免从远端直接投影到顶部时漏绘。
+// 短行向上投到首格。超过八格时改在第八格汇合，既避开底边裁切，也缩短远端投影距离。
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
@@ -913,8 +913,8 @@ struct LukIslandStrip<Content: View>: View {
   private var pitch: CGFloat { Self.pitch }
 
   var body: some View {
-    let output = min(strip.count - 1, 7)
-    VStack(spacing: 0) {
+    let step = strip.count > 8 ? pitch : -pitch
+    let four = VStack(spacing: 0) {
       ForEach(0..<strip.count, id: \.self) { index in
         content(CGFloat(index) / CGFloat(strip.count))
           .frame(width: viewport, height: pitch)
@@ -926,14 +926,23 @@ struct LukIslandStrip<Content: View>: View {
         .mask { selection(countsDown: true) }
     }
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: pitch)
+    .shadow(color: .white, radius: 0, y: step)
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: 2 * pitch)
-    .compositingGroup()
-    .shadow(color: .white, radius: 0, y: 4 * pitch)
-    .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -8 * pitch)
-    .offset(y: -CGFloat(output) * pitch)
+    .shadow(color: .white, radius: 0, y: 2 * step)
+    Group {
+      if strip.count > 8 {
+        four.compositingGroup()
+          .shadow(color: .white, radius: 0, y: 4 * pitch)
+          .compositingGroup()
+          .shadow(color: .white, radius: 0, y: -8 * pitch)
+          .offset(y: -7 * pitch)
+      } else if strip.count > 4 {
+        four.compositingGroup()
+          .shadow(color: .white, radius: 0, y: -4 * pitch)
+      } else {
+        four
+      }
+    }
     .frame(height: pitch, alignment: .top)
     .clipped()
     .frame(height: 13)
