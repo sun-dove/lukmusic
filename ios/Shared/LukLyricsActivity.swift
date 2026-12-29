@@ -474,6 +474,43 @@ extension LukLyricsActivity.ContentState {
   }
 #endif
 
+  // 只延长系统重取视图的时间。播放器仍逐句补采，三种宽度都必须已排好整行运动和尾字。
+  func islandClockDeadline(at date: Date, rowEnd: Date) -> Date? {
+    guard usesIslandClock, liveSamples == true, let displayUntil, date < rowEnd,
+          let plan = LukLyricsSchedule.decode(lyricSchedule),
+          plan.matchesIslandRow(self, at: date, rowEnd: rowEnd) else { return nil }
+    var commonEnd = displayUntil
+    for columns in 2...4 {
+      let parts = plan.segments(from: date, columns: columns, live: self, isStale: false)
+      var index = 0
+      var end = date
+      while index + 1 < parts.count, parts[index].strip != nil,
+            parts[index + 1].fraction == 1, let boundary = parts[index + 1].end,
+            boundary <= commonEnd {
+        end = boundary
+        index += 2
+      }
+      guard index >= 4 else { return nil }
+      commonEnd = end
+    }
+    return commonEnd
+  }
+
+  // 已发布的视图含有后续整句。逐字区间、译文、控制卡、重锚或续期不能借用旧视图。
+  func coversIslandRow(_ next: Self, at date: Date, rowEnd: Date) -> Bool {
+    guard let index = islandMotion?.lineIndex, let target = next.islandMotion?.lineIndex,
+          target >= index, let plan = LukLyricsSchedule.decode(lyricSchedule),
+          plan.matchesIslandRow(next, at: date, rowEnd: rowEnd) else { return false }
+    var comparable = next
+    comparable.line = line
+    comparable.detail = detail
+    comparable.islandInterval = islandInterval
+    comparable.islandMotion = islandMotion
+    comparable.islandStart = islandStart
+    comparable.islandCursor = islandCursor
+    return comparable == self
+  }
+
   // 已确认送达的同一行若在三种宽度都按日期选格，后续动画段不会改变画面。
   // 仅忽略这三个位置字段。重锚、歌词、暂停、控制卡及截止变化仍需交付。
   func coversIslandMotion(_ next: Self, at date: Date) -> Bool {
@@ -546,6 +583,19 @@ extension LukLyricsActivity.ContentState {
 
 extension LukLyricsSchedule {
 #if LUK_G10_FIX
+#if LUK_G12_FIX
+  fileprivate func matchesIslandRow(_ state: LukLyricsActivity.ContentState, at date: Date, rowEnd: Date) -> Bool {
+    guard speed > 0, let firstLineIndex else { return false }
+    let cursor = displayCursor(at: date, columns: nil)
+    let index = cursor.lineIndex
+    guard !cursor.truncated, lines.indices.contains(index), state.islandMotion?.lineIndex == firstLineIndex + index,
+          let finish = endTime(for: index), finish > lines[index].time,
+          let boundary = wallDate(forLyricTime: finish), abs(boundary.timeIntervalSince(rowEnd)) <= 0.35 else { return false }
+    let detail = index + 1 < lines.count ? lines[index + 1].text : ""
+    return state.line == lines[index].text && state.detail == detail && state.islandInterval == (lines[index].time...finish)
+  }
+#endif
+
   private func movementDates(_ interval: ClosedRange<Double>) -> ClosedRange<Date>? {
     let span = (interval.upperBound - interval.lowerBound) / speed
     guard span.isFinite, span > 0 else { return nil }
@@ -670,10 +720,16 @@ extension LukLyricsSchedule {
           let room = limit - parts.count - following
           let count = min(16, needed)
           // 过期重取时仍沿用相同的进度区间，不能把已经显示的行退回离散位置。
-          if let end, end > timing.upperBound, current < timing.upperBound, room >= 4,
+          if let end, end > timing.upperBound, room >= 4,
              count >= 4, text.count - columns <= count, moving < Double(count) * 0.5 {
-            start = origin
-            strip = .init(count: count, movement: timing)
+            if current < timing.upperBound {
+              start = origin
+              strip = .init(count: count, movement: timing)
+            } else {
+              // 尾字已由定时段接替。重取时保留该段的起点，避免插入另一层当前行。
+              start = timing.upperBound
+              fraction = 1
+            }
             stops = 0
           }
 #endif
@@ -863,8 +919,8 @@ struct LukIslandPage: View {
 #endif
     ZStack {
 #if LUK_G10_FIX && LUK_G12_FIX
-      // 同一行在成为首段时仍留在下方 ForEach 中，保留日期进度的视图身份。
-      let scheduledStart = segments.first?.strip == nil ? 1 : 0
+      // 选格和尾字在成为首段时仍按原日期留在下方 ForEach 中。
+      let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
 #else
       let scheduledStart = 1
 #endif

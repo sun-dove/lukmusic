@@ -135,6 +135,79 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
 #if LUK_G12_FIX
+  func testRecordedIslandReusesOnlyCompleteAcknowledgedRows() throws {
+    for fullTrack in [false, true] {
+      for pause in [0.0, 8.0] {
+        let origin = recordingDate.addingTimeInterval(pause)
+        let initial = pause == 0 ? 30.0 : 34.4
+        let first = try recordedState(at: initial, pausedFor: pause, fullTrack: fullTrack)
+        let start = origin.addingTimeInterval(initial)
+        let due = origin.addingTimeInterval(pause == 0 ? 34.10 : 37.32)
+        var updates = LukLyricsPublication()
+        let ticket = try XCTUnwrap(updates.request(first, staleDate: due, reported: .retired,
+          reportedDate: nil, now: start))
+        updates.finish(ticket)
+        let end = updates.islandDeadline ?? due
+        XCTAssertGreaterThanOrEqual(end, origin.addingTimeInterval(48))
+        for columns in 2...4 {
+          let archive = first.renderSegments(at: start, columns: columns, isStale: false)
+          for part in archive where (part.start ?? start) < end {
+            XCTAssertTrue(part.strip != nil || part.fraction == 1, "不能越过缺少运动的行")
+          }
+          XCTAssertTrue(archive.contains { $0.end == end && $0.fraction == 1 })
+          let tail = origin.addingTimeInterval(47.94)
+          let previous = try XCTUnwrap(archive.last { ($0.start ?? start) <= tail })
+          XCTAssertEqual(previous.fraction, 1)
+          for stale in [false, true] {
+            let late = try XCTUnwrap(first.renderSegments(at: tail, columns: columns, isStale: stale).first)
+            XCTAssertEqual(late.start, previous.start, "戊尾重取必须保持原图层身份")
+            XCTAssertEqual(late.end, previous.end)
+            XCTAssertEqual(late.fraction, 1)
+          }
+        }
+
+        func request(_ state: LukLyricsActivity.ContentState, at time: Double, due: Double,
+                     force: Bool = false, reported: Bool = true, acknowledged: Date? = nil) -> Int? {
+          var copy = updates
+          return copy.request(state, staleDate: origin.addingTimeInterval(due),
+            reported: reported ? first : .retired, reportedDate: acknowledged ?? end,
+            now: origin.addingTimeInterval(time), force: force)
+        }
+        // 2952 的乙、丁都在中段漏掉一格。完整排好时，换行和半程无需再替换岛上视图。
+        for (time, boundary) in [(34.6, 37.32), (35.8, 37.32), (37.6, 40.54), (41.0, 44.10), (42.6, 44.10)] {
+          var next = try recordedState(at: time, pausedFor: pause, fullTrack: fullTrack)
+          // 单独验证同一份排程，截止续期另测。
+          next.displayUntil = first.displayUntil
+          XCTAssertEqual(next.lyricSchedule, first.lyricSchedule)
+          XCTAssertNil(request(next, at: time, due: boundary))
+          XCTAssertNotNil(request(next, at: time, due: boundary, force: true))
+          if next == first {
+            // 续播后第一个位置样本还在原段内，沿用未满两秒不重试的约定。
+            XCTAssertLessThan(time - initial, 2)
+            XCTAssertNil(request(next, at: time, due: boundary, reported: false))
+            XCTAssertNil(request(next, at: time, due: boundary, acknowledged: due))
+          } else {
+            XCTAssertNotNil(request(next, at: time, due: boundary, reported: false))
+            XCTAssertNotNil(request(next, at: time, due: boundary, acknowledged: due))
+          }
+          XCTAssertNotNil(request(next, at: time, due: boundary + 1))
+          var changed = next
+          changed.islandInterval = time...(boundary - 0.3)
+          XCTAssertNotNil(request(changed, at: time, due: boundary))
+          changed = next
+          changed.playing = false
+          XCTAssertNotNil(request(changed, at: time, due: boundary))
+          changed = next
+          changed.detail += "译"
+          XCTAssertNotNil(request(changed, at: time, due: boundary))
+          changed = next
+          changed.displayUntil = first.displayUntil?.addingTimeInterval(15)
+          XCTAssertNotNil(request(changed, at: time, due: boundary))
+        }
+      }
+    }
+  }
+
   func testRecordedIslandSkipsOnlyAcknowledgedMotionAlreadyOnTheClock() throws {
     let old = try recordedState(at: 34.4, fullTrack: true)
     let sample = try recordedState(at: 36.2, fullTrack: true)
@@ -972,6 +1045,60 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(retiring, ["a", "b"])
     XCTAssertFalse(retiring.insert("a").inserted)
   }
+
+#if LUK_G12_FIX
+  func testSceneDiscardRecoversLateRegistrationWithoutInferringForegroundFromBackground() throws {
+    let process = UUID()
+    let local: LukLyricsSceneDiscard.Item = ("current", process, .active)
+    for foreground in [[], ["other"], ["main", "other"], ["main"]] as [[String]] {
+      var gate = LukLyricsSceneDiscard(processSession: process)
+      gate.observeWindows(foreground: foreground, open: ["main"])
+      gate.observeBackground("main", open: ["main"])
+      let ids = gate.ids(local: local, listed: [("previous", UUID(), .stale)], retiring: [])
+      XCTAssertNil(gate.pendingCheck)
+      gate.disconnect("main", role: .windowApplication, ids: ids)
+      if foreground == ["main"] {
+        let check = try XCTUnwrap(gate.pendingCheck)
+        XCTAssertNil(gate.closedScene(for: check, hasOpenWindow: true, hasConnectedWindow: false))
+        XCTAssertNil(gate.closedScene(for: check, hasOpenWindow: false, hasConnectedWindow: true))
+        let scene = try XCTUnwrap(gate.closedScene(for: check, hasOpenWindow: false, hasConnectedWindow: false))
+        XCTAssertEqual(gate.take(scene, role: .windowApplication, current: ids), ["current"])
+      } else {
+        XCTAssertNil(gate.pendingCheck)
+        XCTAssertTrue(gate.take("main", role: .windowApplication, current: ids).isEmpty)
+      }
+    }
+
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    gate.observeWindows(foreground: ["main"], open: [])
+    gate.observeBackground("main", open: ["main"])
+    gate.disconnect("main", role: .windowApplication, ids: ["current"])
+    XCTAssertNotNil(gate.pendingCheck)
+    gate.willConnect(role: .windowApplication)
+    XCTAssertNil(gate.pendingCheck)
+  }
+
+  func testSceneDiscardKeepsOpenEvidenceForOneConnectionOnly() throws {
+    let process = UUID()
+    var gate = LukLyricsSceneDiscard(processSession: process)
+    let ids = gate.ids(local: ("local", process, .active), listed: [], retiring: [])
+    // 同一主窗口先进入前台再激活，第二次取到的集合不能抹掉第一次的观察。
+    gate.activate("main", role: .windowApplication, observedOpen: true)
+    gate.activate("main", role: .windowApplication, observedOpen: false)
+    gate.disconnect("main", role: .windowApplication, ids: ids)
+    let first = try XCTUnwrap(gate.pendingCheck)
+    XCTAssertNil(gate.closedScene(for: first, hasOpenWindow: true, hasConnectedWindow: false))
+    gate.willConnect(role: .windowApplication)
+    gate.activate("main", role: .windowApplication)
+    gate.disconnect("main", role: .windowApplication, ids: ids)
+    XCTAssertNil(gate.pendingCheck)
+    XCTAssertNil(gate.closedScene(for: first, hasOpenWindow: false, hasConnectedWindow: false))
+    gate.activate("main", role: .windowApplication, observedOpen: true)
+    gate.activate("other", role: .windowApplication)
+    gate.disconnect("other", role: .windowApplication, ids: ids)
+    XCTAssertNil(gate.pendingCheck)
+  }
+#endif
 
   func testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement() throws {
     let process = UUID()
