@@ -62,7 +62,7 @@ final class LukSystemLyricsTests: XCTestCase {
       state = sample(34, 34 + pausedFor)
     }
     let start = pausedFor > 0 ? 34.0 : 30.0
-    for tick in 1...40 {
+    for tick in 1...90 {
       let time = start + Double(tick) / 5
       if time > position { break }
       state = sample(time, time + pausedFor)
@@ -114,8 +114,57 @@ final class LukSystemLyricsTests: XCTestCase {
     try checkRecordedMotion(fullTrack: false)
 #if LUK_G12_FIX
     try checkRecordedMotion(fullTrack: true)
+    try checkDelayedIslandDelivery()
 #endif
   }
+
+#if LUK_G12_FIX
+  // 组件取景和系统真正替换旧画面不是同一时刻。把同一句的新旧取景在同一墙钟下对齐。
+  private func checkDelayedIslandDelivery() throws {
+    typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
+    func position(_ parts: [Segment], shownAt: Date, now: Date) throws -> Double {
+      let part = try XCTUnwrap(parts.last { ($0.start ?? .distantPast) <= now })
+      if let strip = part.strip {
+        let span = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound)
+        let progress = min(1, max(0, now.timeIntervalSince(strip.interval.lowerBound) / span))
+        return (progress * Double(strip.count - 1)).rounded() / Double(strip.count)
+      }
+      if let motion = part.presentation, let start = motion.startFraction, motion.duration > 0 {
+        let elapsed = max(0, now.timeIntervalSince(shownAt) - part.delay)
+        return start + (motion.fraction - start) * min(1, elapsed / motion.duration)
+      }
+      return try XCTUnwrap(part.fraction ?? part.presentation?.fraction)
+    }
+    for pause in [0.0, 8.0] {
+      let origin = recordingDate.addingTimeInterval(pause)
+      let initial = pause == 0 ? 30.0 : 34.0
+      let first = try recordedState(at: initial, pausedFor: pause, fullTrack: true)
+      let start = origin.addingTimeInterval(initial)
+      for sample in [34.4, 37.6, 41.0, 44.6] {
+        let built = origin.addingTimeInterval(sample)
+        let live = try recordedState(at: sample, pausedFor: pause, fullTrack: true)
+        for width in 2...4 {
+          let old = first.renderSegments(at: start, columns: width, isStale: false)
+          for stale in [false, true] {
+            let next = (stale ? first : live).renderSegments(at: built, columns: width, isStale: stale)
+            for delay in [0.36, 0.70] {
+              let shown = built.addingTimeInterval(delay)
+              for frame in 0...120 {
+                let now = shown.addingTimeInterval(Double(frame) / 60)
+                let expected = try position(old, shownAt: start, now: now)
+                let actual = try position(next, shownAt: shown, now: now)
+                if abs(actual - expected) > 0.000001 {
+                  XCTFail("取景 \(sample)，暂停 \(pause)，\(width) 列，过期 \(stale)，延迟 \(delay)，第 \(frame) 帧 \(expected) → \(actual)")
+                  break
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+#endif
 
   private func checkRecordedMotion(fullTrack: Bool) throws {
     let rows = fullTrack ? fullRecording : recordedRows + [(48, "验收")]
@@ -414,7 +463,7 @@ final class LukSystemLyricsTests: XCTestCase {
     window.rootViewController = container
     window.isHidden = false
     defer { window.isHidden = true }
-    func scan<V: View>(_ content: V, width: Int, height: Int) throws -> [Int] {
+    func scan<V: View>(_ content: V, width: Int, height: Int, wholeBar: Bool = false) throws -> [Int] {
       let bounds = CGRect(x: 0, y: 0, width: width, height: height)
       let host = UIHostingController(rootView: content.background(Color.black).ignoresSafeArea())
       host.safeAreaRegions = []
@@ -439,22 +488,26 @@ final class LukSystemLyricsTests: XCTestCase {
         bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
       context.draw(try XCTUnwrap(image.cgImage), in: bounds)
       let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+      if wholeBar { return (2...10).flatMap { y in (0..<width).map { Int(pixels[y * width + $0]) } } }
       if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
       return stride(from: pitch / 2, to: height, by: pitch).map { Int(pixels[$0 * width + width / 2]) }
+    }
+    func bars(width: Int, count: Int, position: Double) -> LukIslandStrip<some View> {
+      let start = Date.now.addingTimeInterval(-(position + 0.5) * 100)
+      let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,
+        movement: start...start.addingTimeInterval(Double(count) * 100))
+      return LukIslandStrip(strip: strip, viewport: CGFloat(width)) { fraction in
+        Color.white.frame(width: 1, height: 9)
+          .frame(width: CGFloat(width), height: 13, alignment: .leading)
+          .offset(x: (fraction * CGFloat(count)).rounded())
+      }
     }
     // 保留三种视口的原始失败样本，逐一覆盖排程允许的 4 至 16 格。
     let cases = [(24, 4), (32, 5), (42, 6), (24, 7), (32, 8), (42, 9), (32, 10),
                  (32, 11), (24, 12), (24, 13), (32, 14), (42, 15), (42, 16)]
     for (width, count) in cases {
       for index in 0..<count {
-        let start = Date.now.addingTimeInterval(-Double(index) * 100 - 50)
-        let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,
-          movement: start...start.addingTimeInterval(Double(count) * 100))
-        let view = LukIslandStrip(strip: strip, viewport: CGFloat(width)) { fraction in
-          Color.white.frame(width: 1, height: 9)
-            .frame(width: CGFloat(width), height: 13, alignment: .leading)
-            .offset(x: (fraction * CGFloat(count)).rounded())
-        }
+        let view = bars(width: width, count: count, position: Double(index))
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
         if columns != [index] {
@@ -463,6 +516,18 @@ final class LukSystemLyricsTests: XCTestCase {
           print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
+      }
+    }
+    // 进度边缘扫到字形时，中线仍可能完全正常。检查选中格的上下边缘及相邻格。
+    for (width, count) in [(24, 4), (32, 8), (32, 10), (42, 16)] {
+      for index in 0..<(count - 1) {
+        for phase in [0.36, 0.64] {
+          let view = bars(width: width, count: count, position: Double(index) + phase)
+          let pixels = try scan(view, width: width, height: 13, wholeBar: true)
+          let lit = pixels.indices.filter { pixels[$0] > 127 }.map { $0 % width }
+          let selected = phase < 0.5 ? index : index + 1
+          XCTAssertEqual(lit, Array(repeating: selected, count: 9), "\(width) pt，\(count) 格，\(index) + \(phase)")
+        }
       }
     }
   }
