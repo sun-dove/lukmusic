@@ -904,7 +904,7 @@ struct LukIslandPage: View {
 
 #if LUK_G10_FIX && LUK_G12_FIX
 // 各位置纵向排成一列。两条日期进度的交集始终只有一格，行间留白缩短扫过字形的时间。
-// 用无模糊的白色投影把选中的一格复制到顶部，每次折半，最多容纳 16 格。
+// 前八格向下投影到第八格，后八格再向上折回。避免从远端直接投影到顶部时漏绘。
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
@@ -913,6 +913,7 @@ struct LukIslandStrip<Content: View>: View {
   private var pitch: CGFloat { Self.pitch }
 
   var body: some View {
+    let output = min(strip.count - 1, 7)
     VStack(spacing: 0) {
       ForEach(0..<strip.count, id: \.self) { index in
         content(CGFloat(index) / CGFloat(strip.count))
@@ -925,13 +926,14 @@ struct LukIslandStrip<Content: View>: View {
         .mask { selection(countsDown: true) }
     }
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -pitch)
+    .shadow(color: .white, radius: 0, y: pitch)
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -2 * pitch)
+    .shadow(color: .white, radius: 0, y: 2 * pitch)
     .compositingGroup()
-    .shadow(color: .white, radius: 0, y: -4 * pitch)
+    .shadow(color: .white, radius: 0, y: 4 * pitch)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: -8 * pitch)
+    .offset(y: -CGFloat(output) * pitch)
     .frame(height: pitch, alignment: .top)
     .clipped()
     .frame(height: 13)

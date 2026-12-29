@@ -442,7 +442,8 @@ final class LukSystemLyricsTests: XCTestCase {
       if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
       return stride(from: pitch / 2, to: height, by: pitch).map { Int(pixels[$0 * width + width / 2]) }
     }
-    for (width, count) in [(24, 12), (32, 10), (42, 16)] {
+    // 保留三种视口的原始失败样本，补齐最短行、折返边界和实测样本中的奇数格。
+    for (width, count) in [(24, 12), (32, 10), (42, 16), (24, 4), (32, 8), (42, 9), (32, 11), (24, 13)] {
       for index in 0..<count {
         let start = Date.now.addingTimeInterval(-Double(index) * 100 - 50)
         let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,
@@ -454,12 +455,12 @@ final class LukSystemLyricsTests: XCTestCase {
         }
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
-        if width == 24 {
+        if columns != [index] {
           let a = try scan(Color.white.mask { view.selection(countsDown: false) }, width: width, height: count * pitch)
           let b = try scan(Color.white.mask { view.selection(countsDown: true) }, width: width, height: count * pitch)
-          print("G12-pixels index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
+          print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
-        XCTAssertEqual(columns, [index], "\(width) pt，第 \(index) 格")
+        XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
       }
     }
   }
