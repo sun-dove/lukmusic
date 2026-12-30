@@ -484,6 +484,7 @@ extension LukLyricsActivity.ContentState {
   // 两段日期进度共用一个步长。首格从行首可见，末字由原有的独立段接替。
   struct IslandStrip {
     let count: Int
+    var rows: Int { count - count / 2 }
     let movement: ClosedRange<Date>
     let interval: ClosedRange<Date>
     var end: Date { movement.upperBound }
@@ -982,19 +983,38 @@ struct LukIslandPage: View {
       if scheduledStart == 1, let current = segments.first {
         currentLine(current, viewport: viewport)
       }
+#if LUK_G10_FIX && LUK_G12_FIX
+      let scheduled = segments.dropFirst(scheduledStart)
+      if let rows = scheduled.compactMap({ $0.strip?.rows }).max() {
+        // 首次播放可能仍显示暂停时的静态行。播放排程用独立的视图分支，
+        // 所有行先按日期叠合，整页只做一次投影，保留原来的换句与截止。
+        let first = scheduled.first
+        let start = slide?.end ?? first?.start
+        LukIslandProjection(viewport: viewport, rows: rows) {
+          Color.white
+            .frame(width: 2 * viewport, height: CGFloat(rows) * LukIslandGrid.pitch)
+            .mask {
+              scheduledLayers(scheduled, viewport: viewport, rows: rows)
+                .foregroundStyle(.white)
+                .compositingGroup()
+                .luminanceToAlpha()
+            }
+        }
+        // 首个边界放在投影之后，整行黑底在平移结束时一并遮住入场文字。
+        .background(Color.black)
+        .mask { scheduledBoundary(start).id(start).transition(.identity) }
+        .transition(.identity)
+      } else {
+        scheduledLayers(scheduled, viewport: viewport, rows: nil)
+      }
+#else
       ZStack {
         ForEach(segments.dropFirst(scheduledStart), id: \.start) { part in
           scheduledLine(part, viewport: viewport)
             .background(Color.black)
 #if LUK_G10_FIX
             .mask {
-#if LUK_G12_FIX
-              // 换段时直接替换旧进度，避免已经打开的遮罩在过渡期间盖住平移。
-              let start = reduceMotion || reducedLuminance ? part.start : (part.slide?.end ?? part.start)
-              scheduledBoundary(start).id(start).transition(.identity)
-#else
               scheduledBoundary(part.start)
-#endif
             }
 #else
             .mask { LukLyricBoundary(date: part.start, countsDown: false, horizontalScale: 120) }
@@ -1003,6 +1023,7 @@ struct LukIslandPage: View {
         }
       }
       .transition(.identity)
+#endif
     }
     .clipped()
     .frame(width: width, height: height)
@@ -1010,6 +1031,33 @@ struct LukIslandPage: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: segments.first?.text ?? state.lyricLabel))
   }
+
+#if LUK_G10_FIX && LUK_G12_FIX
+  private func scheduledLayers(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>,
+                               viewport: CGFloat, rows: Int?) -> some View {
+    let width = rows == nil ? viewport : 2 * viewport
+    let height = rows.map { CGFloat($0) * LukIslandGrid.pitch } ?? 13
+    return ZStack {
+      ForEach(parts, id: \.start) { part in
+        let start = rows != nil && part.start == parts.first?.start ? nil : part.start
+        scheduledLine(part, viewport: viewport)
+          .frame(height: part.strip == nil && rows != nil ? LukIslandGrid.pitch : nil)
+          .frame(width: width, height: height, alignment: .topLeading)
+          .background(Color.black)
+          .mask {
+            // 边界仍按一行的宽高取样，放大后一次覆盖两列的全部位置。
+            scheduledBoundary(start)
+              .frame(width: viewport, height: 13)
+              .scaleEffect(x: width / viewport, y: height / 13)
+              .id(start)
+              .transition(.identity)
+          }
+          .transition(.identity)
+      }
+    }
+    .transition(.identity)
+  }
+#endif
 
 #if LUK_G10_FIX
   @ViewBuilder
@@ -1107,28 +1155,26 @@ struct LukIslandPage: View {
 }
 
 #if LUK_G10_FIX && LUK_G12_FIX
-// 前半和后半并排放置，每列最多十二格，后半倒排。两列共用格心采样和
-// 纵向投影。先折到一行，再把右侧投到左侧，避免在视口外铺二十四行字。
-struct LukIslandStrip<Content: View>: View {
-  let strip: LukLyricsActivity.ContentState.IslandStrip
+private enum LukIslandGrid {
+  static let pitch: CGFloat = 17
+}
+
+// 先合成当前可见的整张位置表，再把选中的格子投回唯一视口。
+// 栅格中第一格也用于固定行、末字和过期占位。
+struct LukIslandProjection<Content: View>: View {
   let viewport: CGFloat
-  @ViewBuilder var content: (CGFloat) -> Content
-  static var pitch: CGFloat { 17 }
-  private var pitch: CGFloat { Self.pitch }
-  private var rows: Int { strip.count - strip.count / 2 }
+  let rows: Int
+  @ViewBuilder var content: () -> Content
   @Environment(\.layoutDirection) private var direction
 
   var body: some View {
+    let pitch = LukIslandGrid.pitch
     let step = rows > 8 ? pitch : -pitch
-    let four = HStack(alignment: .top, spacing: 0) {
-      column(countsDown: false)
-      column(countsDown: true)
-    }
-    .mask { selectedRow }
-    .compositingGroup()
-    .shadow(color: .white, radius: 0, y: step)
-    .compositingGroup()
-    .shadow(color: .white, radius: 0, y: 2 * step)
+    let four = content()
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: step)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, y: 2 * step)
     Group {
       if rows > 8 {
         four.compositingGroup()
@@ -1149,6 +1195,23 @@ struct LukIslandStrip<Content: View>: View {
     .shadow(color: .white, radius: 0, x: direction == .leftToRight ? -viewport : viewport)
     .frame(width: viewport, height: 13, alignment: .leading)
     .clipped()
+  }
+
+// 前半正排、后半倒排。每行只保留自己的两条日期进度和格心遮罩。
+struct LukIslandStrip<Content: View>: View {
+  let strip: LukLyricsActivity.ContentState.IslandStrip
+  let viewport: CGFloat
+  @ViewBuilder var content: (CGFloat) -> Content
+  static var pitch: CGFloat { LukIslandGrid.pitch }
+  private var pitch: CGFloat { Self.pitch }
+  private var rows: Int { strip.rows }
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 0) {
+      column(countsDown: false)
+      column(countsDown: true)
+    }
+    .mask { selectedRow }
   }
 
   private func column(countsDown: Bool) -> some View {

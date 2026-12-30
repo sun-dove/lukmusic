@@ -750,13 +750,35 @@ final class LukSystemLyricsTests: XCTestCase {
                                          5.6, 6.05, 6.5, 6.95, 7.4, 7.85, 8.3, 8.75, 9.2]) { _ in 45...90 }
   }
 
+  // 3048 的六个长停都与播放前的静态位置相符。先把暂停画面真正画出来，
+  // 再在原宿主内替换成整曲排程，逐次比较亮点，不能一直沿用暂停位置。
   @MainActor
-  private func checkMountedPage(_ page: LukIslandPage, start: Date, width: Int,
+  func testRecordedMinimalPageReplacesPausedPositionOnPlayback() async throws {
+    for (position, fraction, row) in [(30.8, 0.539, 4), (34.82, 0.188, 5)] {
+      let start = Date.now.addingTimeInterval(1)
+      let state = try recordedState(at: position, fullTrack: true, origin: start.addingTimeInterval(-position))
+      var paused = state
+      paused.playing = false
+      paused.lyricSchedule = nil
+      paused.islandInterval = nil
+      paused.liveSamples = nil
+      paused.islandMotion = .init(fraction: fraction, duration: 0, startFraction: fraction, lineIndex: row)
+      XCTAssertEqual(state.islandMotion?.lineIndex, row)
+      let parts = state.renderSegments(at: start, columns: 3, isStale: false)
+      XCTAssertGreaterThanOrEqual(parts.compactMap(\.strip).count, 5)
+      try await checkMountedPage(LukIslandPage(state: state, sizeClass: .minimal), start: start, width: 36,
+                                 paused: LukIslandPage(state: paused, sizeClass: .minimal),
+                                 samples: [0.8, 1.5, 2.2, 3.6, 4.3, 5.2, 6.9, 8.2]) { _ in 32...70 }
+    }
+  }
+
+  @MainActor
+  private func checkMountedPage(_ page: LukIslandPage, start: Date, width: Int, paused: LukIslandPage? = nil,
                                 samples: [Double], expectedWidth: (Double) -> ClosedRange<Int>) async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     defer { window.isHidden = true }
-    let host = UIHostingController(rootView: page.foregroundStyle(.white).background(Color.black).ignoresSafeArea())
+    let host = UIHostingController(rootView: (paused ?? page).foregroundStyle(.white).background(Color.black).ignoresSafeArea())
     host.safeAreaRegions = []
     let container = UIViewController()
     window.rootViewController = container
@@ -771,14 +793,9 @@ final class LukSystemLyricsTests: XCTestCase {
     format.scale = 2
     let bounds = host.view.bounds
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
-    var previous = Set<Int>()
     let stride = 2 * width
-    // 抓图本身可能持续几百毫秒。过点后不可在同一轮主线程连续补抓旧帧。
     var lastCapture = Date.distantPast
-    for elapsed in samples {
-      let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
-      let wait = due.timeIntervalSinceNow
-      if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+    func capture() throws -> Set<Int> {
       let image = renderer.image { _ in
         XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
       }
@@ -787,7 +804,21 @@ final class LukSystemLyricsTests: XCTestCase {
         bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
       gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: stride, height: 72))
       let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
-      let lit = Set((0..<(stride * 72)).filter { data[$0] > 100 })
+      return Set((0..<(stride * 72)).filter { data[$0] > 100 })
+    }
+    var previous = Set<Int>()
+    if paused != nil {
+      previous = try capture()
+      XCTAssertGreaterThan(previous.count, 80)
+      host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
+      host.view.layoutIfNeeded()
+    }
+    // 抓图本身可能持续几百毫秒。过点后不可在同一轮主线程连续补抓旧帧。
+    for elapsed in samples {
+      let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
+      let wait = due.timeIntervalSinceNow
+      if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+      let lit = try capture()
       let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
       let expected = expectedWidth(elapsed)
@@ -934,6 +965,9 @@ final class LukSystemLyricsTests: XCTestCase {
           .offset(x: (fraction * CGFloat(count)).rounded())
       }
     }
+    func projected<V: View>(_ view: LukIslandStrip<V>) -> some View {
+      LukIslandProjection(viewport: view.viewport, rows: view.strip.rows) { view }
+    }
     // 保留三种视口的原始失败样本，另核对加密后超过 16 格的投影。
     let cases = [(24, 4), (32, 5), (42, 6), (24, 7), (32, 8), (42, 9), (32, 10),
                  (32, 11), (24, 12), (24, 13), (32, 14), (42, 15), (42, 16),
@@ -941,7 +975,7 @@ final class LukSystemLyricsTests: XCTestCase {
     for (width, count) in cases {
       for index in 0..<count {
         let view = bars(width: width, count: count, position: Double(index))
-        let line = try scan(view, width: width, height: 13)
+        let line = try scan(projected(view), width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
         if columns != [index] {
           let a = try scan(Color.white.mask { view.progress(countsDown: false) },
@@ -958,7 +992,7 @@ final class LukSystemLyricsTests: XCTestCase {
       for index in 0..<(count - 1) {
         for phase in [0.36, 0.64] {
           let view = bars(width: width, count: count, position: Double(index) + phase)
-          let pixels = try scan(view, width: width, height: 13, wholeBar: true)
+          let pixels = try scan(projected(view), width: width, height: 13, wholeBar: true)
           let lit = pixels.indices.filter { pixels[$0] > 127 }.map { $0 % width }
           let selected = phase < 0.5 ? index : index + 1
           XCTAssertEqual(lit, Array(repeating: selected, count: 9), "\(width) pt，\(count) 格，\(index) + \(phase)")
