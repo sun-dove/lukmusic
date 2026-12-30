@@ -92,8 +92,8 @@ jobs:
         if: env.LYRICS_DEVICE == 'true'
         run: |
           set -euo pipefail
-          # 537dfcc 的 39 项定向 XCTest 已通过（运行 52762832293）。
-          test "$(git rev-parse HEAD:ios)" = 2ac264144f577c45abf204682219de09b74a4131
+          # 5252c35 的 42 项定向 XCTest 已通过（运行 52808063717）。
+          test "$(git rev-parse HEAD:ios)" = 01f3853aadf13f5b00e30d7bdf58d8d485d6c413
           echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
         with:
