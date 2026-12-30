@@ -963,8 +963,10 @@ final class LukSystemLyricsTests: XCTestCase {
     host.didMove(toParent: container)
     host.view.layoutIfNeeded()
     func wait(_ time: Double) async throws {
-      let delay = start.addingTimeInterval(time).timeIntervalSinceNow
-      if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+      // 抓图超过 75 ms 时，连续补抓会让歌词和独立对照都停在上一帧。
+      // 仍按原来的绝对时间取样，迟到也给主线程至少一个 60 Hz 刷新周期。
+      let delay = max(1.0 / 60, start.addingTimeInterval(time).timeIntervalSinceNow)
+      try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
     }
     try await wait(0.1)
     state.liveSamples = true
@@ -973,30 +975,41 @@ final class LukSystemLyricsTests: XCTestCase {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 2
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
-    var previous = Set<Int>()
-    var changes = 0
-    var captures = [String]()
-    let gray = try XCTUnwrap(CGContext(data: nil, width: 92, height: 80, bitsPerComponent: 8,
-      bytesPerRow: 92, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-    let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
+    // 先抓完原定的 13 帧，再做灰度转换和亮点集合运算，避免分析占用下一帧的时间。
+    var frames: [(elapsed: TimeInterval, image: CGImage)] = []
     for tick in 0...12 {
       try await wait(0.36 + Double(tick) * 0.075)
       let image = renderer.image { _ in
         XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: false))
       }
-      let elapsed = Date.now.timeIntervalSince(start)
-      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 92, height: 80))
+      frames.append((Date.now.timeIntervalSince(start), try XCTUnwrap(image.cgImage)))
+    }
+    var previous = Set<Int>()
+    var previousMarker: Int?
+    var changes = 0
+    var markerChanges = 0
+    var captures = [String]()
+    let gray = try XCTUnwrap(CGContext(data: nil, width: 92, height: 80, bitsPerComponent: 8,
+      bytesPerRow: 92, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
+    for (tick, frame) in frames.enumerated() {
+      gray.draw(frame.image, in: CGRect(x: 0, y: 0, width: 92, height: 80))
       // 两端各排除 4 pt，位于中央的 13 pt 歌词视口完整保留，不依赖位图的纵轴方向。
       let lit = Set((92 * 8 ..< 92 * 72).filter { data[$0] > 100 })
       let marker = (0..<92).first { data[92 * 4 + $0] > 100 || data[92 * 76 + $0] > 100 }
       XCTAssertGreaterThan(lit.count, 60)
       let delta = lit.symmetricDifference(previous).count
-      captures.append(String(format: "%.3f/%d/%d/%d", elapsed, lit.count, delta, marker ?? -1))
-      if tick > 0, delta > 35 { changes += 1 }
+      captures.append(String(format: "%.3f/%d/%d/%d", frame.elapsed, lit.count, delta, marker ?? -1))
+      if tick > 0, frame.elapsed - frames[0].elapsed < 1 {
+        if delta > 35 { changes += 1 }
+        if let marker, let previousMarker, marker > previousMarker { markerChanges += 1 }
+      }
       previous = lit
+      previousMarker = marker
     }
-    let report = "同句 12 次相邻取样中，\(changes) 次字形位置变化，秒/亮点/变化/对照横坐标 \(captures)"
+    let report = "同句 12 次相邻取样中，\(changes) 次字形位置变化，\(markerChanges) 次对照前移，秒/亮点/变化/对照横坐标 \(captures)"
     print(report)
+    XCTAssertGreaterThanOrEqual(markerChanges, 8, report)
     XCTAssertGreaterThanOrEqual(changes, 8, report)
   }
 
