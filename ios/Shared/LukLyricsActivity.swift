@@ -454,6 +454,8 @@ extension LukLyricsActivity.ContentState {
 
 #if LUK_G10_FIX
 #if LUK_G12_FIX
+  static let islandTimerLimit = 48
+
   // 一次内容更新只驱动当前短段。段末恢复日期条带，不依赖后续更新。
   struct IslandSlide {
     let from: Double
@@ -682,7 +684,7 @@ extension LukLyricsSchedule {
     var start: Date?
     // 限制一个系统视图内的定时器数量。每次系统取新视图都从当时的播放位置重新铺排。
 #if LUK_G10_FIX && LUK_G12_FIX
-    var limit = 48
+    var limit = LukLyricsActivity.ContentState.islandTimerLimit
 #else
     let limit = 48
 #endif
@@ -846,6 +848,13 @@ private struct LukLyricBoundary: View {
   let countsDown: Bool
   var horizontalScale: CGFloat = 1.5
 
+#if LUK_G10_FIX && LUK_G12_FIX
+  static func islandEnd(_ date: Date?) -> Self {
+    // 50 毫秒倒计时的中点对齐实际撤下时刻。
+    Self(date: date?.addingTimeInterval(0.025), countsDown: true, horizontalScale: 120)
+  }
+#endif
+
   var body: some View {
     if let date {
       let interval = date.addingTimeInterval(-0.05)...date
@@ -921,6 +930,7 @@ struct LukIslandPage: View {
 
   private let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
 #if LUK_G10_FIX && LUK_G12_FIX
+  typealias Segment = LukLyricsActivity.ContentState.DisplaySegment
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.isLuminanceReduced) private var reducedLuminance
 #endif
@@ -929,10 +939,8 @@ struct LukIslandPage: View {
   private static let log = Logger(subsystem: "app.videomusic.player", category: "LukMusic.LyricsDiag61")
 
   // 取景时间与播放器提交时间分开记录。日期进度是此刻的理论值，实际位置以画面为准。
-  private func tracedSegments() -> [LukLyricsActivity.ContentState.DisplaySegment] {
-    let date = Date.now
+  private func trace(_ parts: [Segment], at date: Date, positions: [Segment]) {
     let columns = sizeClass.scheduledColumns
-    let parts = state.renderSegments(at: date, columns: columns, isStale: isStale)
     let strip = parts.first?.strip
     let start = strip?.interval.lowerBound.timeIntervalSinceReferenceDate ?? 0
     let stop = strip?.interval.upperBound.timeIntervalSinceReferenceDate ?? 0
@@ -940,9 +948,8 @@ struct LukIslandPage: View {
     let detail = "t=\(date.timeIntervalSinceReferenceDate) cols=\(columns) stale=\(isStale) " +
       "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next) " +
       "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
-      "scheduledRow=\(parts.first?.scheduledRow ?? -1)"
+      "scheduledRow=\(parts.first?.scheduledRow ?? -1) direct=\(positions.count) first=\(positions.last?.fraction ?? -1)"
     Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
-    return parts
   }
 #endif
 
@@ -950,18 +957,25 @@ struct LukIslandPage: View {
     let height: CGFloat = sizeClass == .limited ? 28 : 36
     let width: CGFloat = sizeClass == .compact ? 46 : height
     let viewport = width - 4
-#if LUK_G10_FIX && LUK_G12_FIX && LUK_LYRICS_DIAGNOSTICS
-    let segments = tracedSegments()
+#if LUK_G10_FIX && LUK_G12_FIX
+    let date = Date.now
+    let segments = state.renderSegments(at: date, columns: sizeClass.scheduledColumns, isStale: isStale)
+    let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
+    let scheduled = segments.dropFirst(scheduledStart)
+    let slide = reduceMotion || reducedLuminance ? nil : segments.first?.slide
+    let handoff = slide?.end ?? (scheduledStart == 0 ? nil : scheduled.first?.start)
+    let layers = Self.projectedSegments(scheduled)
+    let positions = scheduledStart == 0 ? Self.foregroundPositions(in: layers, at: date, handoff: handoff) : []
+#if LUK_LYRICS_DIAGNOSTICS
+    let _ = trace(segments, at: date, positions: positions)
+#endif
 #elseif LUK_G10_FIX
     let segments = state.renderSegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #else
     let segments = state.displaySegments(at: .now, columns: sizeClass.scheduledColumns, isStale: isStale)
 #endif
     ZStack {
-#if LUK_G10_FIX && LUK_G12_FIX
-      // 平移只作为本次更新的入场动画，日期条带负责尾字和所有后续换行。
-      let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
-#else
+#if !(LUK_G10_FIX && LUK_G12_FIX)
       let scheduledStart = 1
 #endif
       if scheduledStart == 1, let current = segments.first {
@@ -974,7 +988,6 @@ struct LukIslandPage: View {
 #if LUK_G10_FIX && LUK_G12_FIX
       // 由常驻容器为整次换段指定时长。只给非对称过渡的入场分支设置动画时，
       // 外层较短的更新动画仍可能提前结束位移。同段重绘不改变终点，也不重新入场。
-      let slide = reduceMotion || reducedLuminance ? nil : segments.first?.slide
       ZStack(alignment: .leading) {
         if let slide, let part = segments.first {
           let distance = overflow(part.text, viewport: viewport)
@@ -992,14 +1005,20 @@ struct LukIslandPage: View {
       .background(scheduledStart == 0 ? Color.black : Color.clear)
       .animation(nil, value: scheduledStart)
 
-      let scheduled = segments.dropFirst(scheduledStart)
       if let rows = scheduled.compactMap({ $0.strip?.rows }).max() {
-        // 取景时首行已经生效。只有仍需露出平移或当前静态行时才等交接。
-        let start = slide?.end ?? (scheduledStart == 0 ? nil : scheduled.first?.start)
-        projectedLayers(scheduled, viewport: viewport, rows: rows)
-          .background(Color.black)
-          .mask { scheduledBoundary(start).id(start).transition(.identity) }
-          .transition(.identity)
+        ZStack {
+          projectedLayers(layers.dropLast(positions.isEmpty ? 0 : 1), viewport: viewport, rows: rows)
+          if let current = positions.last {
+            let distance = overflow(current.text, viewport: viewport)
+            LukIslandPositions(positions: positions) { part in
+              fixedLine(part, distance: distance, viewport: viewport)
+            }
+            .foregroundStyle(.white)
+          }
+        }
+        .background(Color.black)
+        .mask { scheduledBoundary(handoff).id(handoff).transition(.identity) }
+        .transition(.identity)
       } else {
         scheduledLayers(scheduled, viewport: viewport, rows: nil)
       }
@@ -1037,9 +1056,8 @@ struct LukIslandPage: View {
 #if LUK_G10_FIX && LUK_G12_FIX
   // 排程仍单独记录尾字，供截止、重取和无运动的行使用。已铺好条带时，末格一直
   // 保留到换句，避免上一格和独立尾字同时投回视口。当前行放在所有未来行上面。
-  static func projectedSegments(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>)
-    -> [LukLyricsActivity.ContentState.DisplaySegment] {
-    var layers: [LukLyricsActivity.ContentState.DisplaySegment] = []
+  static func projectedSegments(_ parts: ArraySlice<Segment>) -> [Segment] {
+    var layers: [Segment] = []
     for var part in parts.reversed() {
       if let strip = part.strip, let tail = layers.last, tail.start == strip.end,
          tail.fraction == 1, tail.scheduledRow == part.scheduledRow, tail.text == part.text {
@@ -1051,13 +1069,39 @@ struct LukIslandPage: View {
     return layers
   }
 
-  func projectedLayers(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>,
-                       viewport: CGFloat, rows: Int) -> some View {
+  // 已过的字位不用再归档。当前行能放进剩余时钟时，直接在视口内逐个撤下实底文字，
+  // 避免把行末的多个位置一起投回。排程截断或预算不足时仍由原条带绘制整行。
+  static func foregroundPositions(in layers: [Segment], at date: Date, handoff: Date?) -> [Segment] {
+    guard let row = layers.last, let strip = row.strip, let start = row.start,
+          let end = row.end, end > strip.end else { return [] }
+    var available = LukLyricsActivity.ContentState.islandTimerLimit
+    if handoff != nil { available -= 1 }
+    for layer in layers.dropLast() {
+      if layer.end != nil { available -= 1 }
+      if layer.strip != nil { available -= 1 }
+    }
+    let visible = max(date, handoff ?? date)
+    let duration = strip.end.timeIntervalSince(strip.movement.lowerBound)
+    var next = end
+    var positions: [Segment] = []
+    for index in (0...strip.count).reversed() {
+      if next <= visible { break }
+      guard positions.count < available else { return [] }
+      let fraction = Double(index) / Double(strip.count)
+      let boundary = index == 0 ? start : strip.movement.lowerBound.addingTimeInterval(duration * fraction)
+      positions.append(Segment(text: row.text, start: boundary, end: next, fraction: fraction,
+                               scheduledRow: row.scheduledRow))
+      next = boundary
+    }
+    return positions
+  }
+
+  func projectedLayers(_ layers: ArraySlice<Segment>, viewport: CGFloat, rows: Int) -> some View {
     LukIslandProjection(viewport: viewport, rows: rows) {
       Color.white
         .frame(width: 2 * viewport, height: CGFloat(rows) * LukIslandGrid.pitch)
         .mask {
-          scheduledLayers(Self.projectedSegments(parts)[...], viewport: viewport, rows: rows)
+          scheduledLayers(layers, viewport: viewport, rows: rows)
             .foregroundStyle(.white)
             .compositingGroup()
             .luminanceToAlpha()
@@ -1080,8 +1124,7 @@ struct LukIslandPage: View {
             // 边界仍按一行的宽高取样，放大后一次覆盖两列的全部位置。
             Group {
               if rows != nil {
-                // 投影层在换句时从顶层撤下，让 50 毫秒进度的中点对齐句末。
-                LukLyricBoundary(date: boundary?.addingTimeInterval(0.025), countsDown: true, horizontalScale: 120)
+                LukLyricBoundary.islandEnd(boundary)
               } else {
                 scheduledBoundary(boundary)
               }
@@ -1192,6 +1235,25 @@ struct LukIslandPage: View {
 }
 
 #if LUK_G10_FIX && LUK_G12_FIX
+// 同行只有最上方尚未到期的位置可见。遮罩同时撤下文字和底色，末位保留到换句。
+struct LukIslandPositions<Content: View>: View {
+  let positions: [LukLyricsActivity.ContentState.DisplaySegment]
+  @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
+
+  var body: some View {
+    ZStack {
+      ForEach(positions, id: \.end) { part in
+        content(part)
+          .clipped()
+          .background(Color.black)
+          .mask { LukLyricBoundary.islandEnd(part.end) }
+          .transition(.identity)
+      }
+    }
+    .transition(.identity)
+  }
+}
+
 private enum LukIslandGrid {
   // 每格两个 9 pt 的取样区，奇偶列均按整点平移。文字仍居中放在前 17 pt。
   static let pitch: CGFloat = 18
@@ -1351,7 +1413,10 @@ struct LukIslandStrip<Content: View>: View {
     .colorMultiply(.black)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: slot)
+    // 两个半透明进度相减仍会留下灰带。在复制格心前只保留亮边，避免放大残影。
+    .background(Color.black)
     .compositingGroup()
+    .contrast(30)
     .luminanceToAlpha()
     .frame(height: length + slot, alignment: .bottom)
     .clipped()

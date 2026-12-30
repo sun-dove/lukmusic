@@ -188,6 +188,28 @@ struct LukLyricsPublication {
     return generation
   }
 
+#if LUK_G10_FIX && LUK_G12_FIX
+  private func confirmedIslandClock(_ reportedDate: Date?, at now: Date) -> Bool {
+    guard let islandDeadline, let reportedDate, now < islandDeadline else { return false }
+    return abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001
+  }
+
+  func canSampleIsland(reported: Content, reportedDate: Date?, at now: Date) -> Bool {
+    guard pending == nil, let deadline, now < deadline, confirmedIslandClock(reportedDate, at: now) else { return false }
+    return committed == reported
+  }
+
+  // 暂停时位置样本仍可能相差约 1 毫秒。始终与上一次确认的位置比，防止吞掉累计拖动。
+  private func matchesPausedPosition(_ next: Content, previous: Content) -> Bool {
+    guard !previous.playing, let frozen = previous.islandMotion, let motion = next.islandMotion,
+          frozen.lineIndex != nil, frozen.duration == 0, abs(motion.fraction - frozen.fraction) <= 0.0005 else { return false }
+    var comparable = next
+    comparable.islandMotion = .init(fraction: frozen.fraction, duration: motion.duration,
+                                    startFraction: motion.startFraction, lineIndex: motion.lineIndex)
+    return comparable == previous
+  }
+#endif
+
   mutating func request(_ next: Content, staleDate: Date?, reported: Content, reportedDate: Date?,
                         now: Date, force: Bool = false, preferIslandClock: Bool = false) -> Int? {
     // 定位或变速可能只改变换句时间。忽略普通采样抖动，避免每次计时都更新活动。
@@ -198,12 +220,12 @@ struct LukLyricsPublication {
     let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
 #if LUK_G10_FIX && LUK_G12_FIX
     if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate {
+      if #available(iOS 18.0, *), deadline == staleDate, reportedDate == staleDate, committed.displayUntil == staleDate,
+         matchesPausedPosition(next, previous: committed) { return nil }
       let newSlide = next.needsIslandSlide(after: committed)
       // 确认收到排程并不保证系统时钟一直在绘制。后台同句可沿用条带，
       // 实测换句则重新交付，不能一直等到显示截止续期才唤起下一次更新。
-      if preferIslandClock || !newSlide, let islandDeadline, let reportedDate,
-         abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001,
-         now < islandDeadline, !deadlineChanged(from: deadline),
+      if preferIslandClock || !newSlide, confirmedIslandClock(reportedDate, at: now), !deadlineChanged(from: deadline),
          committed.matchesIslandRow(next) { return nil }
       if !newSlide, islandDeadline == nil, next != committed, !deadlineChanged(from: deadline), !deadlineChanged(from: reportedDate),
          next == coveredMotion || committed.coversIslandMotion(next, at: now) {
@@ -385,7 +407,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       let active = self.picture.desktopLyrics && self.picture.active
       if self.desktopActive != active {
         self.desktopActive = active
-        self.refreshVisibleLyrics()
+        self.refreshVisibleLyrics(preferSample: active)
       }
     }
     picture.command = { [weak self] action, value, completion in
@@ -928,7 +950,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     // 画中画仍在前台时，播放器所在场景可先于应用进入后台。
     guard desktopActive || picture.desktopLyrics, let scene = notification.object as? UIWindowScene,
           scene.session.role == .windowApplication else { return }
-    refreshVisibleLyrics()
+    refreshVisibleLyrics(preferSample: true)
   }
 
   @objc private func sceneActivated(_ notification: Notification) {
@@ -950,12 +972,31 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     picture.returnToInline(in: scene)
   }
 
-  private func refreshVisibleLyrics() {
+  private func refreshVisibleLyrics(preferSample: Bool = false) {
     guard keepLyricsOnLock, ready, activity != nil else { return }
+#if LUK_G10_FIX && LUK_G12_FIX
+    // 桌面条启动和主窗口退后台可能同时到达。补采不能取消锁屏等场景要求的完整刷新。
+    if preferSample, pendingRefresh != nil { return }
+#endif
     pendingRefresh?.cancel()
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.activity != nil, self.keepLyricsOnLock else { return }
+      guard let self else { return }
       self.pendingRefresh = nil
+      guard self.ready, self.activity != nil, self.keepLyricsOnLock else { return }
+#if LUK_G10_FIX && LUK_G12_FIX
+      if preferSample, self.timeline.measuredLyrics, self.timeline.speed > 0,
+         let activity = self.activity, activity.activityState == .active {
+        let content = activity.content
+        // 已确认的当前行仍在播放时，补采实测位置。换行、变速、偏差过大仍走普通发布。
+        if self.updates.canSampleIsland(reported: content.state, reportedDate: content.staleDate, at: Date()) {
+#if LUK_LYRICS_DIAGNOSTICS
+          LukLyricsTrace.record("activity.desktop.sample", activity)
+#endif
+          self.channel.invokeMethod("sample", arguments: ["key": self.timeline.key])
+          return
+        }
+      }
+#endif
       self.channel.invokeMethod("refresh", arguments: [:])
     }
     pendingRefresh = work
@@ -1190,7 +1231,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G10_FIX && LUK_G12_FIX
       LukLyricsTrace.record("activity.update.call", current,
         detail: "ticket=\(ticket) date=\(timestamp.timeIntervalSinceReferenceDate) \(content.state.islandTrace) " +
-          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0) preferClock=\(preferIslandClock)")
+          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0) preferClock=\(preferIslandClock) force=\(force)")
 #else
       LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
 #endif
