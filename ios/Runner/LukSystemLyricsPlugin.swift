@@ -151,11 +151,30 @@ struct LukLyricsPublication {
   private(set) var islandDeadline: Date?
 #endif
 
+  private static func displayWindow(scheduled: Bool) -> (lifetime: TimeInterval, step: TimeInterval) {
+    scheduled ? (90, 15) : (30, 10)
+  }
+
   static func displayDeadline(at date: Date, scheduled: Bool) -> Date {
-    // 排程可跨过播放器短时停更，保留至少 75 秒。时间分段避免每次采样都发布相同内容。
-    let step: TimeInterval = scheduled ? 15 : 10
-    let start = (date.timeIntervalSinceReferenceDate / step).rounded(.down) * step
-    return Date(timeIntervalSinceReferenceDate: start + (scheduled ? 90 : 30))
+    let window = displayWindow(scheduled: scheduled)
+    let start = (date.timeIntervalSinceReferenceDate / window.step).rounded(.down) * window.step
+    return Date(timeIntervalSinceReferenceDate: start + window.lifetime)
+  }
+
+  func nextDisplayDeadline(at date: Date, scheduled: Bool, playing: Bool, keepLyricsOnLock: Bool) -> Date {
+#if LUK_G10_FIX && LUK_G12_FIX
+    if #available(iOS 18.0, *), keepLyricsOnLock {
+      // 从本轮播放或暂停的提交起算。等待回执时也复用截止，避免刚续播就跨过全局续期点。
+      let window = Self.displayWindow(scheduled: scheduled)
+      if let previous = pending ?? committed, previous.playing == playing,
+         (previous.lyricSchedule != nil) == scheduled, let expiry = previous.displayUntil {
+        let remaining = expiry.timeIntervalSince(date)
+        if remaining > window.lifetime - window.step && remaining <= window.lifetime { return expiry }
+      }
+      return Date(timeIntervalSinceReferenceDate: date.timeIntervalSinceReferenceDate.rounded(.down) + window.lifetime)
+    }
+#endif
+    return Self.displayDeadline(at: date, scheduled: scheduled)
   }
 
   mutating func request(_ next: Content, force: Bool = false) -> Int? {
@@ -1113,7 +1132,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       islandCursor: cursor ?? timeline.islandCursor(for: row, at: now), islandMotion: motion)
     if #available(iOS 18.0, *), keepLyricsOnLock, state.playing {
       // 压缩前计入新字段的大小，避免长歌超出实时活动的内容上限。
-      state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: true)
+      state.displayUntil = updates.nextDisplayDeadline(at: timestamp, scheduled: true, playing: state.playing,
+                                                      keepLyricsOnLock: keepLyricsOnLock)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)
@@ -1123,7 +1143,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       scheduleCache = LukActivityScheduleCache()
     }
     if state.lyricSchedule == nil {
-      state.displayUntil = LukLyricsPublication.displayDeadline(at: timestamp, scheduled: false)
+      state.displayUntil = updates.nextDisplayDeadline(at: timestamp, scheduled: false, playing: state.playing,
+                                                      keepLyricsOnLock: keepLyricsOnLock)
     }
 #if LUK_G10_FIX
     if #available(iOS 18.0, *), keepLyricsOnLock {

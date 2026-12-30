@@ -233,6 +233,14 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandPublishesNewSlidesAndCoalescesRepeatedSamples \
             -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandReusesOnlyTheSameConfirmedRow \
             -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandDeliversEachMeasuredRowOnce \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedResumeKeepsDeadlineThroughTheFirstMeasuredRow \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedProjectionKeepsTheLastStepUntilTheNextRow \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testLyricsExpireWithoutFurtherCallbacksAndRenewOnTheNextPublication \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testDeadlineChangesAndSingleRetryForUnacknowledgedContent \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testHungActivityUpdateRetriesOnlyOnceAndIgnoresLateCompletion \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testPauseAndForcedTrackChangeCanReplaceSlowUpdates \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testResumePublishesCurrentLineWithoutWaitingForOldUpdate \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testIslandFallbackDoesNotOutrunSameTextOnResuming \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedFullTrackMovesThroughRowsInOneMountedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedMinimalPageReplacesPausedPositionOnPlayback \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPlaybackCoversPausedGlyphsOnSlideAndLateDelivery \
@@ -251,8 +259,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 31 or result['passedTests'] != 31 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 31 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 39 or result['passedTests'] != 39 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 39 项定向 XCTest 结果不完整')
           PY
 
   ios:
