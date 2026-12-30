@@ -968,6 +968,16 @@ final class LukSystemLyricsTests: XCTestCase {
     func projected<V: View>(_ view: LukIslandStrip<V>) -> some View {
       LukIslandProjection(viewport: view.viewport, rows: view.strip.rows) { view }
     }
+    // 两行在第一列完全相同，第二列的不同文字不能折回第一列。
+    let page = LukIslandPage(state: .retired, sizeClass: .minimal)
+    func fixedPixels(_ text: String) throws -> [Int] {
+      let part = LukLyricsActivity.ContentState.DisplaySegment(text: text, start: nil, end: nil, fraction: 0)
+      let view = page.projectedLayers([part], viewport: 32, rows: 12)
+      return try scan(view, width: 32, height: 13, wholeBar: true)
+    }
+    let prefix = try fixedPixels("田田田田口口口口")
+    XCTAssertTrue(prefix.contains { $0 > 127 })
+    XCTAssertEqual(prefix, try fixedPixels("田田田田十十十十"))
     // 保留三种视口的原始失败样本，另核对加密后超过 16 格的投影。
     let cases = [(24, 4), (32, 5), (42, 6), (24, 7), (32, 8), (42, 9), (32, 10),
                  (32, 11), (24, 12), (24, 13), (32, 14), (42, 15), (42, 16),

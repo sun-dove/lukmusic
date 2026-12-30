@@ -988,22 +988,12 @@ struct LukIslandPage: View {
       if let rows = scheduled.compactMap({ $0.strip?.rows }).max() {
         // 首次播放可能仍显示暂停时的静态行。播放排程用独立的视图分支，
         // 所有行先按日期叠合，整页只做一次投影，保留原来的换句与截止。
-        let first = scheduled.first
-        let start = slide?.end ?? first?.start
-        LukIslandProjection(viewport: viewport, rows: rows) {
-          Color.white
-            .frame(width: 2 * viewport, height: CGFloat(rows) * LukIslandGrid.pitch)
-            .mask {
-              scheduledLayers(scheduled, viewport: viewport, rows: rows)
-                .foregroundStyle(.white)
-                .compositingGroup()
-                .luminanceToAlpha()
-            }
-        }
+        let start = slide?.end ?? scheduled.first?.start
         // 首个边界放在投影之后，整行黑底在平移结束时一并遮住入场文字。
-        .background(Color.black)
-        .mask { scheduledBoundary(start).id(start).transition(.identity) }
-        .transition(.identity)
+        projectedLayers(scheduled, viewport: viewport, rows: rows)
+          .background(Color.black)
+          .mask { scheduledBoundary(start).id(start).transition(.identity) }
+          .transition(.identity)
       } else {
         scheduledLayers(scheduled, viewport: viewport, rows: nil)
       }
@@ -1033,6 +1023,20 @@ struct LukIslandPage: View {
   }
 
 #if LUK_G10_FIX && LUK_G12_FIX
+  func projectedLayers(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>,
+                       viewport: CGFloat, rows: Int) -> some View {
+    LukIslandProjection(viewport: viewport, rows: rows) {
+      Color.white
+        .frame(width: 2 * viewport, height: CGFloat(rows) * LukIslandGrid.pitch)
+        .mask {
+          scheduledLayers(parts, viewport: viewport, rows: rows)
+            .foregroundStyle(.white)
+            .compositingGroup()
+            .luminanceToAlpha()
+        }
+    }
+  }
+
   private func scheduledLayers(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>,
                                viewport: CGFloat, rows: Int?) -> some View {
     let width = rows == nil ? viewport : 2 * viewport
@@ -1130,7 +1134,9 @@ struct LukIslandPage: View {
           .frame(width: viewport, height: 13, alignment: .leading)
       }
     } else {
+      // 固定位置只占第一列。未裁掉的后文会从第二列投回同一个视口。
       fixedLine(part, distance: distance, viewport: viewport)
+        .clipped()
     }
 #else
     fixedLine(part, distance: distance, viewport: viewport)
@@ -1196,6 +1202,7 @@ struct LukIslandProjection<Content: View>: View {
     .frame(width: viewport, height: 13, alignment: .leading)
     .clipped()
   }
+}
 
 // 前半正排、后半倒排。每行只保留自己的两条日期进度和格心遮罩。
 struct LukIslandStrip<Content: View>: View {
