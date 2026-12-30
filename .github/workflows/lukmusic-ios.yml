@@ -235,6 +235,7 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandDeliversEachMeasuredRowOnce \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedFullTrackMovesThroughRowsInOneMountedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedMinimalPageReplacesPausedPositionOnPlayback \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPlaybackCoversPausedGlyphsOnSlideAndLateDelivery \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideTravelsContinuouslyUntilTheAbsoluteHandoff \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandReusesOnlyCompleteAcknowledgedRows \
@@ -250,8 +251,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 30 or result['passedTests'] != 30 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 30 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 31 or result['passedTests'] != 31 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 31 项定向 XCTest 结果不完整')
           PY
 
   ios:

@@ -810,9 +810,12 @@ final class LukSystemLyricsTests: XCTestCase {
     if paused != nil {
       previous = try capture()
       XCTAssertGreaterThan(previous.count, 80)
-      host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
+      withAnimation(.linear(duration: 1)) {
+        host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
+      }
       host.view.layoutIfNeeded()
     }
+    let pausedInk = previous
     // 抓图本身可能持续几百毫秒。过点后不可在同一轮主线程连续补抓旧帧。
     for elapsed in samples {
       let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
@@ -827,7 +830,88 @@ final class LukSystemLyricsTests: XCTestCase {
                    Date.now.timeIntervalSince(start), width, lit.count, delta))
       XCTAssertTrue(expected.contains(width), "单次挂载 \(elapsed) 秒，亮字宽度 \(width) px")
       XCTAssertGreaterThan(delta, 35, "单次挂载 \(elapsed) 秒")
+      if !pausedInk.isEmpty {
+        let retained = lit.intersection(pausedInk).count
+        print("续播保留暂停亮点 \(retained)/\(pausedInk.count)")
+        XCTAssertLessThan(retained * 10, pausedInk.count * 9, "续播时暂停字形仍在")
+      }
       previous = lit
+    }
+  }
+
+  // 3056 双开续播第 1801～1802 帧保留了暂停字形的 874/876 个亮点。
+  // 在白色播放页下方保留红色乙行。同一帧的红通道含两层，绿通道只含播放层，
+  // 避免两份播放页分别取景时跨格。先用左侧单独的暂停页核实颜色与原始位置。
+  @MainActor
+  func testRecordedPlaybackCoversPausedGlyphsOnSlideAndLateDelivery() throws {
+    let paused = LukLyricsActivity.ContentState(title: "LM628Pulse", artist: "", line: recordedRows[1].1,
+      detail: recordedRows[2].1, playing: false,
+      islandMotion: .init(fraction: 0.14860139860139757, duration: 0, lineIndex: 5))
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true }
+    let container = UIViewController()
+    window.rootViewController = container
+    window.isHidden = false
+    let bounds = CGRect(x: 0, y: 0, width: 72, height: 36)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 3
+    let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+    for position in [44.2, 47.07] {
+      let now = Date.now
+      let state = try recordedState(at: 44.2, fullTrack: true, origin: now.addingTimeInterval(-position))
+      let first = try XCTUnwrap(state.renderSegments(at: now, columns: 3, isStale: false).first)
+      XCTAssertEqual(first.scheduledRow, 8)
+      XCTAssertNotNil(first.strip)
+      XCTAssertEqual(first.slide != nil, position == 44.2)
+      let old = LukIslandPage(state: paused, sizeClass: .minimal)
+        .foregroundStyle(Color(red: 1, green: 0, blue: 0))
+      let views = HStack(spacing: 0) {
+        old
+        ZStack {
+          old
+          LukIslandPage(state: state, sizeClass: .minimal).foregroundStyle(.white)
+        }
+      }.background(Color.black).ignoresSafeArea()
+      let host = UIHostingController(rootView: views)
+      host.safeAreaRegions = []
+      container.addChild(host)
+      host.view.frame = bounds.offsetBy(dx: 60, dy: 100)
+      container.view.addSubview(host.view)
+      host.didMove(toParent: container)
+      defer {
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+      }
+      host.view.layoutIfNeeded()
+      let image = renderer.image { _ in
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+      }
+      let bitmap = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+      let rgba = try XCTUnwrap(CGContext(data: nil, width: 216, height: 108, bitsPerComponent: 8,
+        bytesPerRow: 216 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap))
+      rgba.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 216, height: 108))
+      let pixels = try XCTUnwrap(rgba.data).assumingMemoryBound(to: UInt8.self)
+      func ink(page: Int, channel: Int) -> Set<Int> {
+        Set((0..<(108 * 108)).filter { index in
+          let pixel = (index / 108) * 216 + page * 108 + index % 108
+          return pixels[pixel * 4 + channel] > 124
+        })
+      }
+      let previous = ink(page: 0, channel: 0)
+      XCTAssertTrue(ink(page: 0, channel: 1).isEmpty)
+      let expected = ink(page: 1, channel: 1)
+      let actual = ink(page: 1, channel: 0)
+      let oldOnly = previous.subtracting(expected)
+      let added = expected.subtracting(previous).count
+      let residual = actual.intersection(oldOnly).count
+      let delta = actual.symmetricDifference(expected).count
+      print("暂停交接 \(position) 秒，旧字独有 \(oldOnly.count)，新增 \(added)，旧字残留 \(residual)，与播放对照差 \(delta)")
+      XCTAssertGreaterThan(oldOnly.count, 120)
+      XCTAssertGreaterThan(added, 120)
+      XCTAssertLessThan(residual, 10)
+      XCTAssertLessThan(delta, 20)
     }
   }
 
@@ -955,14 +1039,16 @@ final class LukSystemLyricsTests: XCTestCase {
       if height == 13 { return (0..<width).map { Int(pixels[6 * width + $0]) } }
       return stride(from: pitch / 2, to: height, by: pitch).map { Int(pixels[$0 * width + width / 2]) }
     }
-    func bars(width: Int, count: Int, position: Double) -> LukIslandStrip<some View> {
+    func clock(count: Int, position: Double) -> LukLyricsActivity.ContentState.IslandStrip {
       let start = Date.now.addingTimeInterval(-(position + 0.5) * 100)
-      let strip = LukLyricsActivity.ContentState.IslandStrip(count: count,
-        movement: start...start.addingTimeInterval(Double(count) * 100))
-      return LukIslandStrip(strip: strip, viewport: CGFloat(width)) { fraction in
+      return .init(count: count, movement: start...start.addingTimeInterval(Double(count) * 100))
+    }
+    func bars(width: Int, count: Int, position: Double) -> LukIslandStrip<some View> {
+      // 标记随整句从右向左移动，每格一像素。
+      let strip = clock(count: count, position: position)
+      return LukIslandStrip(strip: strip, viewport: CGFloat(width), distance: CGFloat(count)) {
         Color.white.frame(width: 1, height: 9)
-          .frame(width: CGFloat(width), height: 13, alignment: .leading)
-          .offset(x: (fraction * CGFloat(count)).rounded())
+          .offset(x: CGFloat(width - 1))
       }
     }
     func projected<V: View>(_ view: LukIslandStrip<V>) -> some View {
@@ -987,14 +1073,15 @@ final class LukSystemLyricsTests: XCTestCase {
         let view = bars(width: width, count: count, position: Double(index))
         let line = try scan(projected(view), width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
-        if columns != [index] {
+        let expected = width - 1 - index
+        if columns != [expected] {
           let a = try scan(Color.white.mask { view.progress(countsDown: false) },
                            width: width, height: (count / 2) * pitch)
           let b = try scan(Color.white.mask { view.progress(countsDown: true) },
                            width: width, height: (count - count / 2) * pitch)
           print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
-        XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
+        XCTAssertEqual(columns, [expected], "\(width) pt，\(count) 格中的第 \(index) 格")
       }
     }
     // 进度边缘扫到字形时，中线仍可能完全正常。检查选中格的上下边缘及相邻格。
@@ -1005,7 +1092,28 @@ final class LukSystemLyricsTests: XCTestCase {
           let pixels = try scan(projected(view), width: width, height: 13, wholeBar: true)
           let lit = pixels.indices.filter { pixels[$0] > 127 }.map { $0 % width }
           let selected = phase < 0.5 ? index : index + 1
-          XCTAssertEqual(lit, Array(repeating: selected, count: 9), "\(width) pt，\(count) 格，\(index) + \(phase)")
+          XCTAssertEqual(lit, Array(repeating: width - 1 - selected, count: 9), "\(width) pt，\(count) 格，\(index) + \(phase)")
+        }
+      }
+    }
+    // 按乙行的实际字宽把标记放到视口外，检查两列交接与末格能否带回正确字位。
+    let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+    let lineWidth = ceil((recordedRows[1].1 as NSString).size(withAttributes: [.font: font]).width)
+    for (width, count) in [(24, 24), (32, 22), (42, 20)] {
+      let distance = lineWidth - CGFloat(width)
+      for index in [0, count / 2 - 1, count / 2, count - 1] {
+        let strip = clock(count: count, position: Double(index))
+        let advance = distance * CGFloat(index) / CGFloat(count)
+        let view = LukIslandStrip(strip: strip, viewport: CGFloat(width), distance: distance) {
+          Color.white.frame(width: 3, height: 9).padding(.leading, 5 + advance)
+        }
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+          let line = try scan(projected(view).environment(\.layoutDirection, direction), width: width, height: 13)
+          let columns = line.indices.filter { line[$0] > 127 }
+          let center = direction == .leftToRight ? 6 : width - 7
+          let context = "\(width) pt，\(count) 格中的第 \(index) 格，\(direction)，亮列 \(columns)"
+          XCTAssertTrue((2...4).contains(columns.count), context)
+          XCTAssertTrue(columns.allSatisfy { abs($0 - center) <= 2 }, context)
         }
       }
     }

@@ -961,6 +961,17 @@ struct LukIslandPage: View {
 #if LUK_G10_FIX && LUK_G12_FIX
       // 平移只作为本次更新的入场动画，保留原日期条带、尾字和所有后续换行。
       let scheduledStart = state.usesIslandClock && segments.first?.start != nil ? 0 : 1
+#else
+      let scheduledStart = 1
+#endif
+      if scheduledStart == 1, let current = segments.first {
+        currentLine(current, viewport: viewport)
+#if LUK_G10_FIX && LUK_G12_FIX
+          // 外层 frame 也要立即撤下，避免系统给整个暂停行补上淡出。
+          .transition(.identity)
+#endif
+      }
+#if LUK_G10_FIX && LUK_G12_FIX
       // 由常驻容器为整次换段指定时长。只给非对称过渡的入场分支设置动画时，
       // 外层较短的更新动画仍可能提前结束位移。同段重绘不改变终点，也不重新入场。
       let slide = reduceMotion || reducedLuminance ? nil : segments.first?.slide
@@ -977,13 +988,10 @@ struct LukIslandPage: View {
       }
       .frame(width: viewport, height: 13)
       .animation(slide.map { Animation.linear(duration: $0.duration).delay($0.delay) }, value: slide?.end)
-#else
-      let scheduledStart = 1
-#endif
-      if scheduledStart == 1, let current = segments.first {
-        currentLine(current, viewport: viewport)
-      }
-#if LUK_G10_FIX && LUK_G12_FIX
+      // 播放接管视口时先盖住暂停字形。黑底独立于平移和交接遮罩，迟到时也立即生效。
+      .background(scheduledStart == 0 ? Color.black : Color.clear)
+      .animation(nil, value: scheduledStart)
+
       let scheduled = segments.dropFirst(scheduledStart)
       if let rows = scheduled.compactMap({ $0.strip?.rows }).max() {
         // 首次播放可能仍显示暂停时的静态行。播放排程用独立的视图分支，
@@ -1016,6 +1024,12 @@ struct LukIslandPage: View {
 #endif
     }
     .clipped()
+#if LUK_G10_FIX && LUK_G12_FIX
+    // 暂停和播放整幅切换，段内平移仍由上面的常驻容器驱动。
+    .compositingGroup()
+    .transition(.identity)
+    .animation(nil, value: state.playing)
+#endif
     .frame(width: width, height: height)
     .clipShape(Capsule().inset(by: 0.7))
     .accessibilityElement(children: .ignore)
@@ -1128,11 +1142,7 @@ struct LukIslandPage: View {
     let distance = overflow(part.text, viewport: viewport)
 #if LUK_G10_FIX && LUK_G12_FIX
     if let strip = part.strip, distance > 0 {
-      LukIslandStrip(strip: strip, viewport: viewport) { fraction in
-        lyricText(part.text)
-          .offset(x: -distance * fraction)
-          .frame(width: viewport, height: 13, alignment: .leading)
-      }
+      LukIslandStrip(strip: strip, viewport: viewport, distance: distance) { lyricText(part.text) }
     } else {
       // 固定位置只占第一列。未裁掉的后文会从第二列投回同一个视口。
       fixedLine(part, distance: distance, viewport: viewport)
@@ -1208,7 +1218,9 @@ struct LukIslandProjection<Content: View>: View {
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
-  @ViewBuilder var content: (CGFloat) -> Content
+  let distance: CGFloat
+  @ViewBuilder var content: () -> Content
+  @Environment(\.layoutDirection) private var direction
   static var pitch: CGFloat { LukIslandGrid.pitch }
   private var pitch: CGFloat { Self.pitch }
   private var rows: Int { strip.rows }
@@ -1222,14 +1234,37 @@ struct LukIslandStrip<Content: View>: View {
   }
 
   private func column(countsDown: Bool) -> some View {
-    VStack(spacing: 0) {
-      ForEach(0..<(countsDown ? rows : strip.count / 2), id: \.self) { row in
-        let index = countsDown ? strip.count - 1 - row : row
-        content(CGFloat(index) / CGFloat(strip.count))
-          .frame(width: viewport, height: pitch)
-          .clipped()
+    // 每列只排版一次整句。按 1、2、4、8 格复制字形，横向每格恰走全程的 1/count。
+    // 后半列从最后一格反向铺开。超过八格时从第九格向上复制，最远只投八格。
+    let count = countsDown ? rows : strip.count / 2
+    let step = distance / CGFloat(strip.count)
+    let advance = countsDown ? step : -step
+    let dx = direction == .leftToRight ? advance : -advance
+    let origin: CGFloat = count > 8 ? 8 : 0
+    let four = content()
+      .frame(width: viewport + distance, height: 13, alignment: .leading)
+      .clipped()
+      .frame(height: pitch)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, x: dx, y: pitch)
+      .compositingGroup()
+      .shadow(color: .white, radius: 0, x: 2 * dx, y: 2 * pitch)
+    return Group {
+      if count > 8 {
+        four.compositingGroup()
+          .shadow(color: .white, radius: 0, x: 4 * dx, y: 4 * pitch)
+          .compositingGroup()
+          .shadow(color: .white, radius: 0, x: -8 * dx, y: -8 * pitch)
+      } else if count > 4 {
+        four.compositingGroup()
+          .shadow(color: .white, radius: 0, x: 4 * dx, y: 4 * pitch)
+      } else {
+        four
       }
     }
+    .offset(x: (countsDown ? step - distance : 0) + origin * advance, y: origin * pitch)
+    .frame(width: viewport, height: CGFloat(count) * pitch, alignment: .topLeading)
+    .clipped()
   }
 
   private var selection: some View {
