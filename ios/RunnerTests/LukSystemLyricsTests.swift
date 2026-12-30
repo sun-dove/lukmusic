@@ -744,14 +744,14 @@ final class LukSystemLyricsTests: XCTestCase {
     let parts = state.renderSegments(at: start, columns: 4, isStale: false)
     let strips = parts.compactMap(\.strip)
     XCTAssertGreaterThanOrEqual(strips.count, 5)
-    print("整曲首份 \(parts.count) 段，运动行 \(strips.count)，选格进度 \(strips.count)")
-    try await checkMountedPage(LukIslandPage(state: state, sizeClass: .compact), start: start, width: 46, afterScreenUpdates: false,
+    print("整曲首份 \(parts.count) 段，运动行 \(strips.count)，选格进度 \(2 * strips.count)")
+    try await checkMountedPage(LukIslandPage(state: state, sizeClass: .compact), start: start, width: 46,
                                samples: [1.1, 1.55, 2, 2.45, 2.9, 3.35, 3.8, 4.25, 4.7, 5.15,
                                          5.6, 6.05, 6.5, 6.95, 7.4, 7.85, 8.3, 8.75, 9.2]) { _ in 45...90 }
   }
 
   @MainActor
-  private func checkMountedPage(_ page: LukIslandPage, start: Date, width: Int, afterScreenUpdates: Bool = true,
+  private func checkMountedPage(_ page: LukIslandPage, start: Date, width: Int,
                                 samples: [Double], expectedWidth: (Double) -> ClosedRange<Int>) async throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
@@ -773,12 +773,16 @@ final class LukSystemLyricsTests: XCTestCase {
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
     var previous = Set<Int>()
     let stride = 2 * width
+    // 抓图本身可能持续几百毫秒。过点后不可在同一轮主线程连续补抓旧帧。
+    var lastCapture = Date.distantPast
     for elapsed in samples {
-      let wait = start.addingTimeInterval(elapsed).timeIntervalSinceNow
+      let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
+      let wait = due.timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
       let image = renderer.image { _ in
-        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: afterScreenUpdates))
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
       }
+      lastCapture = Date.now
       let gray = try XCTUnwrap(CGContext(data: nil, width: stride, height: 72, bitsPerComponent: 8,
         bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
       gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: stride, height: 72))
@@ -940,8 +944,11 @@ final class LukSystemLyricsTests: XCTestCase {
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
         if columns != [index] {
-          let mask = try scan(Color.white.mask { view.selection }, width: width, height: count * pitch)
-          print("G12-pixels width=\(width) count=\(count) index=\(index) mask=\(mask) gray=\(line)")
+          let a = try scan(Color.white.mask { view.progress(countsDown: false) },
+                           width: width, height: (count / 2) * pitch)
+          let b = try scan(Color.white.mask { view.progress(countsDown: true) },
+                           width: width, height: (count - count / 2) * pitch)
+          print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
       }

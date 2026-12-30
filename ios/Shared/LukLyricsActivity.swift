@@ -481,7 +481,7 @@ extension LukLyricsActivity.ContentState {
     }
   }
 
-  // 整行共用一条日期进度。首格从行首可见，末字由原有的独立段接替。
+  // 两段日期进度共用一个步长。首格从行首可见，末字由原有的独立段接替。
   struct IslandStrip {
     let count: Int
     let movement: ClosedRange<Date>
@@ -818,7 +818,6 @@ extension LukLyricsSchedule {
           part.slide = .init(strip: strip, motion: motion, at: current)
         }
         parts.append(part)
-        // 沿用旧预算，省下的一条日期进度不再用于扩充远期图层。
         limit -= 2
         part = Segment(text: text, start: strip.end, end: end, fraction: 1, scheduledRow: scheduledRow)
       }
@@ -1108,48 +1107,36 @@ struct LukIslandPage: View {
 }
 
 #if LUK_G10_FIX && LUK_G12_FIX
-// 一整行共用一条日期进度。先把后十二格折回前十二格，再在可见范围内汇合。
-// 单次投影不跨十六格，避免长条带远端的字形被系统裁掉。
+// 前半和后半并排放置，每列最多十二格，后半倒排。两列共用格心采样和
+// 纵向投影。先折到一行，再把右侧投到左侧，避免在视口外铺二十四行字。
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
   @ViewBuilder var content: (CGFloat) -> Content
   static var pitch: CGFloat { 17 }
   private var pitch: CGFloat { Self.pitch }
+  private var rows: Int { strip.count - strip.count / 2 }
+  @Environment(\.layoutDirection) private var direction
 
   var body: some View {
-    let count = strip.count
-    let step = count > 8 ? pitch : -pitch
-    let rows = VStack(spacing: 0) {
-      ForEach(0..<count, id: \.self) { index in
-        content(CGFloat(index) / CGFloat(count))
-          .frame(width: viewport, height: pitch)
-          .clipped()
-      }
+    let step = rows > 8 ? pitch : -pitch
+    let four = HStack(alignment: .top, spacing: 0) {
+      column(countsDown: false)
+      column(countsDown: true)
     }
     .mask { selectedRow }
-    let four = Group {
-      if count > 12 {
-        rows.compositingGroup()
-          .shadow(color: .white, radius: 0, y: -12 * pitch)
-          .frame(height: 12 * pitch, alignment: .top)
-          .clipped()
-      } else {
-        rows
-      }
-    }
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: step)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: 2 * step)
     Group {
-      if count > 8 {
+      if rows > 8 {
         four.compositingGroup()
           .shadow(color: .white, radius: 0, y: 4 * pitch)
           .compositingGroup()
           .shadow(color: .white, radius: 0, y: -8 * pitch)
           .offset(y: -7 * pitch)
-      } else if count > 4 {
+      } else if rows > 4 {
         four.compositingGroup()
           .shadow(color: .white, radius: 0, y: -4 * pitch)
       } else {
@@ -1158,8 +1145,28 @@ struct LukIslandStrip<Content: View>: View {
     }
     .frame(height: pitch, alignment: .top)
     .clipped()
-    .frame(height: 13)
+    .compositingGroup()
+    .shadow(color: .white, radius: 0, x: direction == .leftToRight ? -viewport : viewport)
+    .frame(width: viewport, height: 13, alignment: .leading)
     .clipped()
+  }
+
+  private func column(countsDown: Bool) -> some View {
+    VStack(spacing: 0) {
+      ForEach(0..<(countsDown ? rows : strip.count / 2), id: \.self) { row in
+        let index = countsDown ? strip.count - 1 - row : row
+        content(CGFloat(index) / CGFloat(strip.count))
+          .frame(width: viewport, height: pitch)
+          .clipped()
+      }
+    }
+  }
+
+  private var selection: some View {
+    HStack(alignment: .top, spacing: 0) {
+      progress(countsDown: false)
+      progress(countsDown: true)
+    }
   }
 
   private var selectedRow: some View {
@@ -1167,9 +1174,9 @@ struct LukIslandStrip<Content: View>: View {
     selection
       .mask {
         Path { path in
-          for index in 0..<strip.count {
+          for index in 0..<rows {
             let y = CGFloat(index) * pitch + (pitch - 1) / 2
-            path.addRect(CGRect(x: 0, y: y, width: viewport, height: 1))
+            path.addRect(CGRect(x: 0, y: y, width: 2 * viewport, height: 1))
           }
         }
       }
@@ -1183,13 +1190,18 @@ struct LukIslandStrip<Content: View>: View {
       .shadow(color: .white, radius: 0, y: 8)
   }
 
-  var selection: some View {
-    let length = pitch * CGFloat(strip.count - 1)
-    // 黑色进度遮住自己的白色投影，只露出末端一格。头部保证零进度时
-    // 首格完整，末端留出一格接住满进度的投影，直到独立的尾字接替。
+  func progress(countsDown: Bool) -> some View {
+    let count = countsDown ? rows : strip.count / 2
+    let length = pitch * CGFloat(count)
+    let start = strip.interval.lowerBound
+    let end = strip.interval.upperBound
+    let duration = end.timeIntervalSince(start) * Double(count) / Double(strip.count - 1)
+    let interval = countsDown ? end.addingTimeInterval(-duration)...end : start...start.addingTimeInterval(duration)
+    // 黑色进度遮住自己的白色投影，仅露出末端一格。顶部补一格保证零进度时
+    // 首格完整可见，满进度时投影恰好离开本列，不会停在交接处。
     return VStack(spacing: 0) {
       Color.white.frame(height: pitch)
-      ProgressView(timerInterval: strip.interval, countsDown: false) {
+      ProgressView(timerInterval: interval, countsDown: countsDown) {
         EmptyView()
       } currentValueLabel: { EmptyView() }
         .progressViewStyle(.linear)
@@ -1206,14 +1218,13 @@ struct LukIslandStrip<Content: View>: View {
         .frame(width: viewport, height: length)
         .clipped()
         .environment(\.layoutDirection, .leftToRight)
-      Color.clear.frame(height: pitch)
     }
     .colorMultiply(.black)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: pitch)
     .compositingGroup()
     .luminanceToAlpha()
-    .frame(height: length + pitch, alignment: .bottom)
+    .frame(height: length, alignment: .bottom)
     .clipped()
   }
 }
