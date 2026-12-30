@@ -26,8 +26,9 @@ final class LukSystemLyricsTests: XCTestCase {
     return intro + recordedRows + later
   }
 
-  private func recordedState(at position: Double, pausedFor: Double = 0, fullTrack: Bool = false)
-    throws -> LukLyricsActivity.ContentState {
+  private func recordedState(at position: Double, pausedFor: Double = 0, fullTrack: Bool = false,
+                             origin: Date? = nil) throws -> LukLyricsActivity.ContentState {
+    let recordingDate = origin ?? self.recordingDate
     var timeline = LukLyricsTimeline()
     var cache = LukActivityScheduleCache()
     let rows = fullTrack ? fullRecording : recordedRows
@@ -263,7 +264,7 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertNotNil(request(next, after: legacy))
   }
 
-  func testBackgroundIslandKeepsConfirmedScheduleAcrossSlideAndRowChanges() throws {
+  func testBackgroundIslandReusesOnlyTheSameConfirmedRow() throws {
     for pause in [0.0, 8.0] {
       let origin = recordingDate.addingTimeInterval(pause)
       let initial = pause == 0 ? 30.0 : 34.4
@@ -307,9 +308,53 @@ final class LukSystemLyricsTests: XCTestCase {
         changed = next
         changed.detail += "译"
         XCTAssertNotNil(request(changed))
-        XCTAssertNil(updates.request(next, staleDate: end, reported: first, reportedDate: horizon,
-          now: now, preferIslandClock: true), "已确认日期条带不应在 \(position) 秒被换掉")
+        if next.islandMotion?.lineIndex == first.islandMotion?.lineIndex {
+          XCTAssertNil(request(next), "同一行已确认的条带不应在 \(position) 秒被换掉")
+        } else {
+          XCTAssertNotNil(request(next), "实测换句必须交付 \(position)")
+        }
       }
+    }
+  }
+
+  func testBackgroundIslandDeliversEachMeasuredRowOnce() throws {
+    // 2976 的两段主屏静止都跨了多个实测换句。固定同一份排程和截止，
+    // 即使系统已经确认远期条带，也不能从甲直接合并到戊。
+    for pause in [0.0, 8.0] {
+      let origin = recordingDate.addingTimeInterval(pause)
+      let initial = pause == 0 ? 30.0 : 34.4
+      let first = try recordedState(at: initial, pausedFor: pause, fullTrack: true)
+      var updates = LukLyricsPublication()
+      var delivered = [Int]()
+      var reported = LukLyricsActivity.ContentState.retired
+      var reportedDate: Date?
+      for tick in Int(initial * 5)..<240 {
+        let position = Double(tick) / 5
+        let now = origin.addingTimeInterval(position)
+        let row = try XCTUnwrap(fullRecording.lastIndex { $0.0 <= position })
+        let end = origin.addingTimeInterval(fullRecording[row + 1].0)
+        var next = try recordedState(at: position, pausedFor: pause, fullTrack: true)
+        next.displayUntil = first.displayUntil
+        XCTAssertEqual(next.lyricSchedule, first.lyricSchedule)
+        let ticket = updates.request(next, staleDate: end, reported: reported, reportedDate: reportedDate,
+                                     now: now, preferIslandClock: true)
+        if delivered.last == row {
+          XCTAssertNil(ticket, "同句重复交付 \(position)")
+        } else {
+          updates.finish(try XCTUnwrap(ticket, "漏交换句 \(position)"))
+          reported = next
+          reportedDate = updates.islandDeadline ?? end
+          delivered.append(row)
+        }
+        for columns in 2...4 {
+          let active = try XCTUnwrap(reported.renderSegments(at: now, columns: columns, isStale: false).first)
+          XCTAssertEqual(active.scheduledRow, row)
+          XCTAssertEqual(active.text, fullRecording[row].1)
+          XCTAssertTrue(active.strip != nil || active.fraction == 1)
+        }
+      }
+      XCTAssertEqual(delivered, pause == 0 ? [4, 5, 6, 7, 8] : [5, 6, 7, 8])
+      print("后台每 200 毫秒送样，暂停 \(pause) 秒，交付行 \(delivered)")
     }
   }
 
@@ -423,8 +468,8 @@ final class LukSystemLyricsTests: XCTestCase {
         XCTAssertEqual(parts.last?.start, end, label)
         XCTAssertEqual(parts.last?.text, "♫", label)
 #if LUK_G12_FIX
-        let extraTimers = parts.filter { $0.strip != nil }.count * 2
-        XCTAssertLessThanOrEqual(parts.count + extraTimers, 50, label) // 另有歌名和截止占位。
+        let strips = parts.filter { $0.strip != nil }.count
+        XCTAssertLessThanOrEqual(parts.count + 2 * strips, 50, label) // 另有歌名和截止占位。
 #else
         XCTAssertLessThanOrEqual(parts.count, 50, label)
 #endif
@@ -674,9 +719,6 @@ final class LukSystemLyricsTests: XCTestCase {
   // 只挂载一次。既检查同一行内的位移，也检查尾字之后的两次换句。
   @MainActor
   func testRecordedIslandAdvancesInOneMountedPage() async throws {
-    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-    let window = UIWindow(windowScene: scene)
-    defer { window.isHidden = true }
     let start = Date.now.addingTimeInterval(0.5)
     let text = recordedRows[1].1
     let plan = LukLyricsSchedule(anchorDate: start, anchorPosition: 34.1, speed: 1, offset: 0,
@@ -688,14 +730,39 @@ final class LukSystemLyricsTests: XCTestCase {
     state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
     state.islandInterval = 34.10...37.32
     state.liveSamples = true
-    let page = LukIslandPage(state: state, sizeClass: .minimal)
+    try await checkMountedPage(LukIslandPage(state: state, sizeClass: .minimal), start: start, width: 36,
+                               samples: [0.45, 1.55, 2.9, 3.9, 7.1]) { elapsed in
+      elapsed < 3.22 ? 43...70 : (elapsed < 6.44 ? 12...21 : 29...40)
+    }
+  }
+
+  // 让 218 秒原样本只挂载首份视图，跨过 2976 主屏长停所涉及的甲、乙、丙。
+  @MainActor
+  func testRecordedFullTrackMovesThroughRowsInOneMountedPage() async throws {
+    let start = Date.now.addingTimeInterval(2)
+    let state = try recordedState(at: 30, fullTrack: true, origin: start.addingTimeInterval(-30))
+    let parts = state.renderSegments(at: start, columns: 4, isStale: false)
+    let strips = parts.compactMap(\.strip)
+    XCTAssertGreaterThanOrEqual(strips.count, 5)
+    print("整曲首份 \(parts.count) 段，运动行 \(strips.count)，选格进度 \(strips.count)")
+    try await checkMountedPage(LukIslandPage(state: state, sizeClass: .compact), start: start, width: 46, afterScreenUpdates: false,
+                               samples: [1.1, 1.55, 2, 2.45, 2.9, 3.35, 3.8, 4.25, 4.7, 5.15,
+                                         5.6, 6.05, 6.5, 6.95, 7.4, 7.85, 8.3, 8.75, 9.2]) { _ in 45...90 }
+  }
+
+  @MainActor
+  private func checkMountedPage(_ page: LukIslandPage, start: Date, width: Int, afterScreenUpdates: Bool = true,
+                                samples: [Double], expectedWidth: (Double) -> ClosedRange<Int>) async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    defer { window.isHidden = true }
     let host = UIHostingController(rootView: page.foregroundStyle(.white).background(Color.black).ignoresSafeArea())
     host.safeAreaRegions = []
     let container = UIViewController()
     window.rootViewController = container
     window.isHidden = false
     container.addChild(host)
-    host.view.frame = CGRect(x: 60, y: 100, width: 36, height: 36)
+    host.view.frame = CGRect(x: 60, y: 100, width: width, height: 36)
     host.view.backgroundColor = .black
     container.view.addSubview(host.view)
     host.didMove(toParent: container)
@@ -705,20 +772,21 @@ final class LukSystemLyricsTests: XCTestCase {
     let bounds = host.view.bounds
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
     var previous = Set<Int>()
-    for elapsed in [0.45, 1.55, 2.9, 3.9, 7.1] {
+    let stride = 2 * width
+    for elapsed in samples {
       let wait = start.addingTimeInterval(elapsed).timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
       let image = renderer.image { _ in
-        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: afterScreenUpdates))
       }
-      let gray = try XCTUnwrap(CGContext(data: nil, width: 72, height: 72, bitsPerComponent: 8,
-        bytesPerRow: 72, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 72, height: 72))
+      let gray = try XCTUnwrap(CGContext(data: nil, width: stride, height: 72, bitsPerComponent: 8,
+        bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+      gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: stride, height: 72))
       let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
-      let lit = Set((0..<(72 * 72)).filter { data[$0] > 100 })
-      let columns = lit.map { $0 % 72 }
+      let lit = Set((0..<(stride * 72)).filter { data[$0] > 100 })
+      let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
-      let expected = elapsed < 3.22 ? 43...70 : (elapsed < 6.44 ? 12...21 : 29...40)
+      let expected = expectedWidth(elapsed)
       let delta = lit.symmetricDifference(previous).count
       print(String(format: "单次挂载 %.3f 秒，宽度 %d px，亮点 %d，变化 %d",
                    Date.now.timeIntervalSince(start), width, lit.count, delta))
@@ -872,11 +940,8 @@ final class LukSystemLyricsTests: XCTestCase {
         let line = try scan(view, width: width, height: 13)
         let columns = line.indices.filter { line[$0] > 127 }
         if columns != [index] {
-          let a = try scan(Color.white.mask { view.selection(countsDown: false) },
-                           width: width, height: (count / 2) * pitch)
-          let b = try scan(Color.white.mask { view.selection(countsDown: true) },
-                           width: width, height: (count - count / 2) * pitch)
-          print("G12-pixels width=\(width) count=\(count) index=\(index) forward=\(a) reverse=\(b) gray=\(line)")
+          let mask = try scan(Color.white.mask { view.selection }, width: width, height: count * pitch)
+          print("G12-pixels width=\(width) count=\(count) index=\(index) mask=\(mask) gray=\(line)")
         }
         XCTAssertEqual(columns, [index], "\(width) pt，\(count) 格中的第 \(index) 格")
       }

@@ -231,7 +231,9 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedStripShowsOnlyTheSelectedPosition \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandAdvancesInOneMountedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandPublishesNewSlidesAndCoalescesRepeatedSamples \
-            -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandKeepsConfirmedScheduleAcrossSlideAndRowChanges \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandReusesOnlyTheSameConfirmedRow \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testBackgroundIslandDeliversEachMeasuredRowOnce \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedFullTrackMovesThroughRowsInOneMountedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideTravelsContinuouslyUntilTheAbsoluteHandoff \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSlideDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandReusesOnlyCompleteAcknowledgedRows \
@@ -247,8 +249,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 27 or result['passedTests'] != 27 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 27 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 29 or result['passedTests'] != 29 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 29 项定向 XCTest 结果不完整')
           PY
 
   ios:

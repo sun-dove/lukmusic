@@ -149,7 +149,6 @@ struct LukLyricsPublication {
 #if LUK_G10_FIX && LUK_G12_FIX
   private var coveredMotion: Content?
   private(set) var islandDeadline: Date?
-  private var coveredRowEnd: Date?
 #endif
 
   static func displayDeadline(at date: Date, scheduled: Bool) -> Date {
@@ -164,7 +163,6 @@ struct LukLyricsPublication {
 #if LUK_G10_FIX && LUK_G12_FIX
     coveredMotion = nil
     islandDeadline = nil
-    coveredRowEnd = nil
 #endif
     generation += 1
     pending = next
@@ -182,18 +180,12 @@ struct LukLyricsPublication {
 #if LUK_G10_FIX && LUK_G12_FIX
     if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate {
       let newSlide = next.needsIslandSlide(after: committed)
-      // 系统确认了完整区间才跨行复用。缓存已核过的实测句，桌面计时器无需反复解压。
-      // 后台及画中画不再为每个短段替换仍在按日期运动的整份视图。
-      if (preferIslandClock || !newSlide), let islandDeadline, let reportedDate,
+      // 确认收到排程并不保证系统时钟一直在绘制。后台同句可沿用条带，
+      // 实测换句则重新交付，不能一直等到显示截止续期才唤起下一次更新。
+      if preferIslandClock || !newSlide, let islandDeadline, let reportedDate,
          abs(reportedDate.timeIntervalSince(islandDeadline)) < 0.001,
-         now < islandDeadline {
-        if next == coveredMotion, !deadlineChanged(from: coveredRowEnd) { return nil }
-        if committed.coversIslandRow(next, at: now, rowEnd: staleDate) {
-          coveredMotion = next
-          coveredRowEnd = staleDate
-          return nil
-        }
-      }
+         now < islandDeadline, !deadlineChanged(from: deadline),
+         committed.matchesIslandRow(next) { return nil }
       if !newSlide, islandDeadline == nil, next != committed, !deadlineChanged(from: deadline), !deadlineChanged(from: reportedDate),
          next == coveredMotion || committed.coversIslandMotion(next, at: now) {
         coveredMotion = next
@@ -233,7 +225,6 @@ struct LukLyricsPublication {
 #if LUK_G10_FIX && LUK_G12_FIX
     coveredMotion = nil
     islandDeadline = nil
-    coveredRowEnd = nil
 #endif
     generation += 1
     pending = nil

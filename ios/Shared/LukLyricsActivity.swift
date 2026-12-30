@@ -447,6 +447,7 @@ extension LukLyricsActivity.ContentState {
 #if LUK_G12_FIX
     var strip: IslandStrip?
     var slide: IslandSlide?
+    var scheduledRow: Int?
 #endif
 #endif
   }
@@ -480,7 +481,7 @@ extension LukLyricsActivity.ContentState {
     }
   }
 
-  // 两段日期进度共用同一个步长。首格从行首可见，末字由原有的独立段接替。
+  // 整行共用一条日期进度。首格从行首可见，末字由原有的独立段接替。
   struct IslandStrip {
     let count: Int
     let movement: ClosedRange<Date>
@@ -525,37 +526,27 @@ extension LukLyricsActivity.ContentState {
     return commonEnd
   }
 
-  // 前台可用下一段入场动画，后台优先沿用已确认覆盖对应行的日期条带。
+  // 同句换段只在前台单开时触发平移。后台换句仍需交付新的实测行。
   func needsIslandSlide(after previous: Self) -> Bool {
     guard usesIslandClock, liveSamples == true, let motion = islandMotion, motion.duration > 0 else { return false }
     return motion.lineIndex != previous.islandMotion?.lineIndex || motion.fraction != previous.islandMotion?.fraction
   }
 
-  // 已发布的视图含有后续整句。逐字区间、译文、控制卡、重锚或续期不能借用旧视图。
-  func coversIslandRow(_ next: Self, at date: Date, rowEnd: Date) -> Bool {
-    guard let index = islandMotion?.lineIndex, let target = next.islandMotion?.lineIndex,
-          target >= index, let plan = LukLyricsSchedule.decode(lyricSchedule),
-          plan.matchesIslandRow(next, at: date, rowEnd: rowEnd) else { return false }
-    var comparable = next
-    comparable.line = line
-    comparable.detail = detail
-    comparable.islandInterval = islandInterval
-    comparable.islandMotion = islandMotion
-    comparable.islandStart = islandStart
-    comparable.islandCursor = islandCursor
-    return comparable == self
-  }
-
-  // 已确认送达的同一行若在三种宽度都按日期选格，后续动画段不会改变画面。
-  // 仅忽略这三个位置字段。重锚、歌词、暂停、控制卡及截止变化仍需交付。
-  func coversIslandMotion(_ next: Self, at date: Date) -> Bool {
+  // 同一实测行只允许位置字段不同。换句、译文、逐字区间、控制卡和重锚都必须交付。
+  func matchesIslandRow(_ next: Self) -> Bool {
     guard usesIslandClock, liveSamples == true, let index = islandMotion?.lineIndex,
           next.islandMotion?.lineIndex == index else { return false }
     var comparable = next
     comparable.islandMotion = islandMotion
     comparable.islandStart = islandStart
     comparable.islandCursor = islandCursor
-    guard comparable == self, let plan = LukLyricsSchedule.decode(lyricSchedule),
+    return comparable == self
+  }
+
+  // 没有整句确认时，仍须核对三种宽度在此刻都有运动。
+  func coversIslandMotion(_ next: Self, at date: Date) -> Bool {
+    guard matchesIslandRow(next), let index = islandMotion?.lineIndex,
+          let plan = LukLyricsSchedule.decode(lyricSchedule),
           plan.speed > 0, plan.firstLineIndex != nil else { return false }
     return (2...4).allSatisfy { columns in
       let first = plan.segments(from: date, columns: columns, live: self, isStale: false, firstOnly: true).first
@@ -750,10 +741,10 @@ extension LukLyricsSchedule {
           stops = useMotion ? 0 : min(availableSteps(after: cursor.lineIndex), needed)
 #if LUK_G12_FIX
           // 取景后可能过一段时间才上屏。即使从预排变为当前行，也沿用原行首和选格区间，
-          // 避免从取景时的位置重新入场。每行保留行首、尾字和两个选格进度。
+          // 避免从取景时的位置重新入场。仍按原预算保留行首、尾字和后续换句。
           let following = max(0, rowEnd - cursor.lineIndex - 1)
           let room = limit - parts.count - following
-          // 在原有适用范围内加密位置，最多 24 格，共用原来的一对日期进度。
+          // 在原有适用范围内加密位置，最多 24 格。
           let steps = min(16, needed)
           // 过期重取时仍沿用相同的进度区间，不能把已经显示的行退回离散位置。
           if let end, end > timing.upperBound, room >= 4,
@@ -813,6 +804,9 @@ extension LukLyricsSchedule {
       }
 #endif
 #if LUK_G10_FIX && LUK_G12_FIX
+      let scheduledRow = lines.indices.contains(cursor.lineIndex) && !cursor.truncated
+        ? firstLineIndex.map { $0 + cursor.lineIndex } : nil
+      part.scheduledRow = scheduledRow
       if firstOnly {
         part.strip = strip
         return [part]
@@ -824,8 +818,9 @@ extension LukLyricsSchedule {
           part.slide = .init(strip: strip, motion: motion, at: current)
         }
         parts.append(part)
+        // 沿用旧预算，省下的一条日期进度不再用于扩充远期图层。
         limit -= 2
-        part = Segment(text: text, start: strip.end, end: end, fraction: 1)
+        part = Segment(text: text, start: strip.end, end: end, fraction: 1, scheduledRow: scheduledRow)
       }
 #endif
       parts.append(part)
@@ -944,7 +939,8 @@ struct LukIslandPage: View {
     let next = parts.first?.end?.timeIntervalSinceReferenceDate ?? 0
     let detail = "t=\(date.timeIntervalSinceReferenceDate) cols=\(columns) stale=\(isStale) " +
       "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next) " +
-      "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0)"
+      "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
+      "scheduledRow=\(parts.first?.scheduledRow ?? -1)"
     Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
     return parts
   }
@@ -1112,8 +1108,8 @@ struct LukIslandPage: View {
 }
 
 #if LUK_G10_FIX && LUK_G12_FIX
-// 前半按顺序排列，后半倒排并倒计时。每列最多十二格，各用一个日期进度。
-// 两列的交接共用一个格间区间，位置仍按整行编号，避免远端字形被裁掉。
+// 一整行共用一条日期进度。先把后十二格折回前十二格，再在可见范围内汇合。
+// 单次投影不跨十六格，避免长条带远端的字形被系统裁掉。
 struct LukIslandStrip<Content: View>: View {
   let strip: LukLyricsActivity.ContentState.IslandStrip
   let viewport: CGFloat
@@ -1122,33 +1118,31 @@ struct LukIslandStrip<Content: View>: View {
   private var pitch: CGFloat { Self.pitch }
 
   var body: some View {
-    ZStack {
-      column(countsDown: false)
-      column(countsDown: true)
-    }
-  }
-
-  private func columnCount(countsDown: Bool) -> Int {
-    countsDown ? strip.count - strip.count / 2 : strip.count / 2
-  }
-
-  private func column(countsDown: Bool) -> some View {
-    let count = columnCount(countsDown: countsDown)
+    let count = strip.count
     let step = count > 8 ? pitch : -pitch
-    let four = VStack(spacing: 0) {
-      ForEach(0..<count, id: \.self) { row in
-        let index = countsDown ? strip.count - 1 - row : row
-        content(CGFloat(index) / CGFloat(strip.count))
+    let rows = VStack(spacing: 0) {
+      ForEach(0..<count, id: \.self) { index in
+        content(CGFloat(index) / CGFloat(count))
           .frame(width: viewport, height: pitch)
           .clipped()
       }
     }
-    .mask { selectedRow(countsDown: countsDown) }
+    .mask { selectedRow }
+    let four = Group {
+      if count > 12 {
+        rows.compositingGroup()
+          .shadow(color: .white, radius: 0, y: -12 * pitch)
+          .frame(height: 12 * pitch, alignment: .top)
+          .clipped()
+      } else {
+        rows
+      }
+    }
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: step)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: 2 * step)
-    return Group {
+    Group {
       if count > 8 {
         four.compositingGroup()
           .shadow(color: .white, radius: 0, y: 4 * pitch)
@@ -1168,13 +1162,12 @@ struct LukIslandStrip<Content: View>: View {
     .clipped()
   }
 
-  private func selectedRow(countsDown: Bool) -> some View {
-    // 进度的边缘会跨过相邻两格。只取各格正中 1 pt，向两侧铺满 16 pt，
-    // 覆盖 13 pt 字高且不碰上下格。进度边缘经过时不再把两处文字拼成上下半行。
-    selection(countsDown: countsDown)
+  private var selectedRow: some View {
+    // 只取每格正中 1 pt，再铺满字高，避免进度边缘拼出上下两行。
+    selection
       .mask {
         Path { path in
-          for index in 0..<columnCount(countsDown: countsDown) {
+          for index in 0..<strip.count {
             let y = CGFloat(index) * pitch + (pitch - 1) / 2
             path.addRect(CGRect(x: 0, y: y, width: viewport, height: 1))
           }
@@ -1190,18 +1183,13 @@ struct LukIslandStrip<Content: View>: View {
       .shadow(color: .white, radius: 0, y: 8)
   }
 
-  func selection(countsDown: Bool) -> some View {
-    let count = columnCount(countsDown: countsDown)
-    let length = pitch * CGFloat(count)
-    let start = strip.interval.lowerBound
-    let end = strip.interval.upperBound
-    let duration = end.timeIntervalSince(start) * Double(count) / Double(strip.count - 1)
-    let interval = countsDown ? end.addingTimeInterval(-duration)...end : start...start.addingTimeInterval(duration)
-    // 黑色进度遮住自己的白色投影，仅露出末端一格。顶部补一格保证零进度时
-    // 首格完整可见，满进度时投影恰好离开本列，不会停在交接处。
+  var selection: some View {
+    let length = pitch * CGFloat(strip.count - 1)
+    // 黑色进度遮住自己的白色投影，只露出末端一格。头部保证零进度时
+    // 首格完整，末端留出一格接住满进度的投影，直到独立的尾字接替。
     return VStack(spacing: 0) {
       Color.white.frame(height: pitch)
-      ProgressView(timerInterval: interval, countsDown: countsDown) {
+      ProgressView(timerInterval: strip.interval, countsDown: false) {
         EmptyView()
       } currentValueLabel: { EmptyView() }
         .progressViewStyle(.linear)
@@ -1218,13 +1206,14 @@ struct LukIslandStrip<Content: View>: View {
         .frame(width: viewport, height: length)
         .clipped()
         .environment(\.layoutDirection, .leftToRight)
+      Color.clear.frame(height: pitch)
     }
     .colorMultiply(.black)
     .compositingGroup()
     .shadow(color: .white, radius: 0, y: pitch)
     .compositingGroup()
     .luminanceToAlpha()
-    .frame(height: length, alignment: .bottom)
+    .frame(height: length + pitch, alignment: .bottom)
     .clipped()
   }
 }
