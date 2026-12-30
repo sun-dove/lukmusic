@@ -1319,16 +1319,22 @@ struct LukIslandStrip<Content: View>: View {
   private var selection: some View {
     let slot = pitch / 2
     let length = slot * CGFloat(strip.count)
+    // 系统进度刚起步时的短条会越过首个取样点。向前多铺一步并从左裁掉，
+    // 让可见区从条内开始，保留每个字位原定的换格时刻。
+    let step = strip.interval.upperBound.timeIntervalSince(strip.interval.lowerBound) / Double(strip.count)
+    let start = strip.interval.lowerBound.addingTimeInterval(-step)
     // 黑色进度遮住自己的白色投影，仅露出末端一格。顶部补首格，底部接住满进度的尾字。
     return VStack(spacing: 0) {
       Color.white.frame(height: slot)
-      ProgressView(timerInterval: strip.interval, countsDown: false) {
+      ProgressView(timerInterval: start...strip.interval.upperBound, countsDown: false) {
         EmptyView()
       } currentValueLabel: { EmptyView() }
         .progressViewStyle(.linear)
         .labelsHidden()
         .tint(.white)
-        .frame(width: length, height: 8)
+        .frame(width: length + slot, height: 8)
+        .frame(width: length, alignment: .trailing)
+        .clipped()
         .environment(\.colorScheme, .dark)
         .background(Color.black)
         .compositingGroup()

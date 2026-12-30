@@ -1198,7 +1198,7 @@ final class LukSystemLyricsTests: XCTestCase {
       return Set(pixels.indices.filter { pixels[$0] > 127 })
     }
     var previous = Set<Int>()
-    for index in [0, 19, 20] {
+    for index in [0, 1, 19, 20] {
       let strip = clock(count: 20, position: Double(index))
       let start = strip.movement.lowerBound
       let change = strip.end.addingTimeInterval(100)
@@ -1252,6 +1252,15 @@ final class LukSystemLyricsTests: XCTestCase {
     let font = UIFont.systemFont(ofSize: 9.5, weight: .medium)
     let lineWidth = ceil((recordedRows[1].1 as NSString).size(withAttributes: [.font: font]).width)
     for (width, count) in [(24, 24), (32, 22), (42, 20)] {
+      // 提前挂载、行首等候和行末停留时也只能选中一个端点。
+      for position in [-2.0, -0.5, Double(count) + 1] {
+        let selected = position < 0 ? 0 : count
+        let marker = max(width - 1, selected)
+        let view = bars(width: width, count: count, position: position, marker: marker)
+        let line = try scan(projected(view), width: width, height: 13, wholeBar: true)
+        let lit = line.indices.filter { line[$0] > 127 }.map { $0 % width }
+        XCTAssertEqual(lit, Array(repeating: marker - selected, count: 9), "\(width) pt，端点 \(position)")
+      }
       let distance = lineWidth - CGFloat(width)
       for index in [0, count / 2 - 1, count / 2, count - 1, count] {
         let strip = clock(count: count, position: Double(index))
