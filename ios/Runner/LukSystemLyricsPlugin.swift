@@ -84,6 +84,12 @@ struct LukLyricsSceneDiscard {
   // 同一会话可再次连接并断开。排队的检查只对原断开快照有效。
   var pendingCheck: UUID? { pending?.check }
 
+#if LUK_G12_FIX
+  func pendingCheck(for scene: String) -> UUID? {
+    pending?.scene == scene ? pending?.check : nil
+  }
+#endif
+
   func closedScene(for check: UUID, hasOpenWindow: Bool, hasConnectedWindow: Bool) -> String? {
     guard pendingCheck == check, !hasOpenWindow, !hasConnectedWindow else { return nil }
     return pending?.scene
@@ -108,13 +114,31 @@ struct LukLyricsSceneDiscard {
 struct LukLyricsEndings {
   static let willTerminate = Notification.Name("LukMusic.LyricsWillTerminate")
   var terminating = false
+  private var observed = Set<String>()
   private var started = Set<String>()
+
+  // 本进程创建或接管的活动都经过 observe。分离句柄不等于活动已结束。
+  mutating func observe(_ id: String) {
+    observed.insert(id)
+  }
+
+  mutating func ended(_ id: String) {
+    observed.remove(id)
+  }
+
+  func onlyLocal(_ id: String?) -> Bool {
+    guard let id else { return false }
+    return observed.count == 1 && observed.contains(id)
+  }
+
+  func hasStarted(_ id: String) -> Bool { started.contains(id) }
 
   mutating func claim(_ id: String) -> Bool {
     started.insert(id).inserted
   }
 
   mutating func finish(_ id: String) {
+    ended(id)
     if !terminating { started.remove(id) }
   }
 }
@@ -169,6 +193,7 @@ struct LukLyricsPublication {
   private var retryAfter: Date?
 #if LUK_G10_FIX && LUK_G12_FIX
   private var coveredMotion: Content?
+  private var priorReport: (state: Content, expiry: Date)?
   private(set) var islandDeadline: Date?
 #endif
 
@@ -202,6 +227,7 @@ struct LukLyricsPublication {
     guard force || next != (pending ?? committed) else { return nil }
 #if LUK_G10_FIX && LUK_G12_FIX
     coveredMotion = nil
+    priorReport = nil
     islandDeadline = nil
 #endif
     generation += 1
@@ -220,20 +246,40 @@ struct LukLyricsPublication {
     return committed == reported
   }
 
+  // 同步入口已经交付了这一行。退后台通知里不再同步读取 ActivityKit，逐句补采仍由原定时器负责。
+  func coversBackgroundEntry(at now: Date, playing: Bool) -> Bool {
+    guard let state = pending ?? committed, state.playing == playing,
+          let deadline, now < deadline, let until = state.displayUntil, now < until else { return false }
+    if !playing { return true }
+    guard let islandDeadline else { return false }
+    return now < islandDeadline
+  }
+
+  // 暂停续期只延长显示截止，系统仍可能回报上一份未到期的相同字位。
+  private func samePause(_ state: Content, as reported: Content, at date: Date) -> Bool {
+    guard let expiry = state.displayUntil, date < expiry else { return false }
+    var visible = state
+    visible.displayUntil = reported.displayUntil
+    return matchesPausedPosition(visible, previous: reported)
+  }
+
   // 续播送样与实际取景可相隔一秒以上。只把系统确认过的同曲、同句暂停位置带进本次排程。
   func resumingIsland(_ next: Content, reported: Content, at date: Date, force: Bool) -> Content {
     guard next.usesIslandClock, let data = next.lyricSchedule, let motion = next.islandMotion,
           let row = motion.lineIndex, let previous = pending ?? committed,
           previous.islandMotion?.lineIndex == row, previous.line == next.line,
-          previous.title == next.title, previous.artist == next.artist else { return next }
+          previous.title == next.title, previous.artist == next.artist,
+          previous.playback?.trackID == next.playback?.trackID else { return next }
     var resumed = next
     if previous.playing {
       guard let frozen = previous.islandResumeFraction, previous.lyricSchedule == data,
             previous.islandMotion?.fraction == motion.fraction else { return next }
       resumed.islandResumeFraction = frozen
     } else {
-      guard !force, previous == committed, previous == reported, let expiry = previous.displayUntil, date < expiry,
-            let frozen = previous.islandMotion, frozen.duration == 0, (0...1).contains(frozen.fraction),
+      guard !force, let committed, let expiry = reported.displayUntil, date < expiry,
+            samePause(committed, as: reported, at: date),
+            pending == nil || samePause(previous, as: reported, at: date),
+            let frozen = reported.islandMotion, (0...1).contains(frozen.fraction),
             next.liveSamples == true, motion.duration > 0, let start = motion.startFraction,
             motion.fraction > start else { return next }
       // 拖动后即便仍是同一句，也不能从拖动前的位置入场。
@@ -262,8 +308,16 @@ struct LukLyricsPublication {
       guard let previous, let staleDate else { return previous != staleDate }
       return abs(staleDate.timeIntervalSince(previous)) > 0.35 || (previous <= now && staleDate > now)
     }
-    let changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
+    var changed = next != (pending ?? committed) || deadlineChanged(from: deadline)
 #if LUK_G10_FIX && LUK_G12_FIX
+    // 系统仍回报提交前的有效快照时，同句换段不能重新启动两秒补发窗口。
+    // 只有已铺好整句的后台排程可以等，换行、换曲、重锚或过期仍立即交付。
+    if preferIslandClock, pending == nil, let committed, let priorReport,
+       reported == priorReport.state, reportedDate == priorReport.expiry, now < priorReport.expiry,
+       let islandDeadline, now < islandDeadline, let staleDate, now < staleDate,
+       !deadlineChanged(from: deadline), committed.matchesIslandRow(next) {
+      changed = false
+    }
     if !force, pending == nil, let committed, committed == reported, let staleDate, now < staleDate {
       if #available(iOS 18.0, *), deadline == staleDate, reportedDate == staleDate, committed.displayUntil == staleDate,
          matchesPausedPosition(next, previous: committed) { return nil }
@@ -296,6 +350,11 @@ struct LukLyricsPublication {
     let ticket = request(next, force: true)
 #if LUK_G10_FIX && LUK_G12_FIX
     if let staleDate { islandDeadline = next.islandClockDeadline(at: now, rowEnd: staleDate) }
+    if preferIslandClock, islandDeadline != nil, reported != next, let reportedDate, now < reportedDate,
+       let until = reported.displayUntil, now < until, reported.title == next.title, reported.artist == next.artist,
+       reported.playback?.trackID == next.playback?.trackID {
+      priorReport = (reported, reportedDate)
+    }
 #endif
     return ticket
   }
@@ -310,6 +369,7 @@ struct LukLyricsPublication {
   mutating func reset(_ content: Content? = nil) {
 #if LUK_G10_FIX && LUK_G12_FIX
     coveredMotion = nil
+    priorReport = nil
     islandDeadline = nil
 #endif
     generation += 1
@@ -400,6 +460,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(name: "ik.music/ios.systemLyrics", binaryMessenger: registrar.messenger())
     let plugin = LukSystemLyricsPlugin(channel)
     registrar.addMethodCallDelegate(plugin, channel: channel)
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    registrar.addSceneDelegate(plugin)
+#endif
   }
 
   private init(_ channel: FlutterMethodChannel) {
@@ -801,8 +864,19 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
     guard ready, activity != nil else { return }
 #if LUK_G12_FIX
-    // 上划和普通切后台都到这里。已确认的内容不再排一次相同更新与 end 竞争。
+#if LUK_G10_FIX
+    if keepLyricsOnLock, timeline.measuredLyrics, timer?.isValid == true,
+       updates.coversBackgroundEntry(at: Date(), playing: timeline.speed > 0) {
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("application.background.covered")
+#endif
+      return
+    }
+#endif
     publish()
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("application.background.published")
+#endif
 #else
     publish(force: true)
 #endif
@@ -827,9 +901,24 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
 #if LUK_LYRICS_DIAGNOSTICS || LUK_LYRICS_SCENE_DISCARD
   @objc private func sceneDisconnected(_ notification: Notification) {
-    guard let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication else { return }
+    guard let scene = notification.object as? UIScene else { return }
+    handleDisconnect(scene, source: "notification")
+  }
+
+  private func handleDisconnect(_ scene: UIScene, source: String) {
+    guard scene is UIWindowScene, scene.session.role == .windowApplication else { return }
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.disconnect.begin", scene: scene.session, detail: "source=\(source)")
+#endif
 #if LUK_LYRICS_SCENE_DISCARD
-    let ids = sceneActivityIDs(Activity<LukLyricsActivity>.activities)
+#if LUK_G12_FIX
+    // 代理和系统通知可能先后到达。重复通知只复查第一次冻结的活动集合。
+    if let check = sceneDiscard.pendingCheck(for: scene.session.persistentIdentifier) {
+      recheckClosedScene(check, source: source)
+      return
+    }
+#endif
+    let ids = sceneActivityIDs(otherSceneActivities())
     let result = sceneDiscard.disconnect(scene.session.persistentIdentifier, role: scene.session.role, ids: ids)
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
@@ -887,6 +976,14 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
   }
 
+  private func otherSceneActivities() -> [Activity<LukLyricsActivity>] {
+#if LUK_G12_FIX
+    // 单活动时本地句柄已足够。缺少句柄或存在其他候选时仍向系统复核。
+    if Self.endings.onlyLocal(activity?.id) { return [] }
+#endif
+    return Activity<LukLyricsActivity>.activities
+  }
+
   private func sceneActivityIDs(_ listed: [Activity<LukLyricsActivity>]) -> Set<String> {
     func item(_ value: Activity<LukLyricsActivity>) -> LukLyricsSceneDiscard.Item {
       (value.id, value.attributes.session, value.activityState)
@@ -896,7 +993,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func sceneDiscarded(_ notification: Notification) {
     guard let event = notification.object as? LukLyricsDiscardEvent, event.role == .windowApplication else { return }
-    let listed = Activity<LukLyricsActivity>.activities
+    let listed = otherSceneActivities()
     let currentIDs = sceneActivityIDs(listed)
     var matched = sceneDiscard.take(event.id, role: event.role, current: currentIDs)
 #if LUK_G12_FIX
@@ -1105,6 +1202,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func observe(_ current: Activity<LukLyricsActivity>) {
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    Self.endings.observe(current.id)
     observeForegroundWindow()
 #endif
     publication?.cancel(); publication = nil
@@ -1120,6 +1218,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
         guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
         if status == .ended || status == .dismissed {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+          Self.endings.ended(current.id)
+#endif
           self.dismissed = status == .dismissed
           self.detachActivity(); self.notify(); return
         }
@@ -1179,7 +1280,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
     // 终止时允许接管还排在主队列、尚未调用 end 的普通关闭。
-    guard old.activityState != .dismissed, retiring.insert(old.id).inserted || Self.endings.terminating else { return }
+    guard !Self.endings.hasStarted(old.id), old.activityState != .dismissed,
+          retiring.insert(old.id).inserted || Self.endings.terminating else { return }
 #else
     guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
 #endif
@@ -1321,7 +1423,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G10_FIX && LUK_G12_FIX
       LukLyricsTrace.record("activity.update.call", current,
         detail: "ticket=\(ticket) date=\(timestamp.timeIntervalSinceReferenceDate) \(content.state.islandTrace) " +
-          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0) preferClock=\(preferIslandClock) force=\(force)")
+          "staleAt=\(content.staleDate?.timeIntervalSinceReferenceDate ?? 0) preferClock=\(preferIslandClock) force=\(force) " +
+          "echoRow=\(reported.state.islandMotion?.lineIndex ?? -1) echoTarget=\(reported.state.islandMotion?.fraction ?? -1) " +
+          "echoPlaying=\(reported.state.playing) echoUntil=\(reported.state.displayUntil?.timeIntervalSinceReferenceDate ?? 0)")
 #else
       LukLyricsTrace.record("activity.update.call", current, detail: "ticket=\(ticket)")
 #endif
@@ -1346,3 +1450,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     }
   }
 }
+
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+extension LukSystemLyricsPlugin: FlutterSceneLifeCycleDelegate {
+  func sceneDidDisconnect(_ scene: UIScene) {
+    handleDisconnect(scene, source: "flutter")
+  }
+}
+#endif
