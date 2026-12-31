@@ -466,6 +466,7 @@ class _PlayerPullState extends State<_PlayerPull> {
 class IkMobilePlayerPage extends ConsumerStatefulWidget {
   const IkMobilePlayerPage({
     super.key,
+    this.preferCover = false,
     required this.onAudio,
     this.onBack,
     this.onLyricsSettings,
@@ -476,6 +477,7 @@ class IkMobilePlayerPage extends ConsumerStatefulWidget {
   });
 
   final VoidCallback onAudio;
+  final bool preferCover;
   final VoidCallback? onBack, onLyricsSettings, onSleepTimer;
   final ValueChanged<Song>? onSongMore;
   final IkPlayerLyricsPreferences? lyricsPreferences;
@@ -914,7 +916,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final discEnabled = mobileScope?.compactDetails == true;
     final refined = mobileScope?.refinedPages == true;
     final vinylDefault = ref.watch(ikMobileVinylPlayerProvider);
-    final discStage = _showDisc ?? discEnabled;
+    final discStage = _showDisc ?? (discEnabled && !widget.preferCover);
     final gramophone =
         _useGramophone ??
         (!vinylDefault && ref.watch(ikMobileGramophoneProvider));
@@ -2128,8 +2130,9 @@ class _MobileLyricsState extends State<_MobileLyrics> {
     Widget lyricPair(int index) {
       final line = lines[index];
       final current = index == active;
-      final distance = _timed && active >= 0
-          ? (active - index).abs().clamp(0, 3)
+      final separation = (active - index).abs();
+      final distance = _timed && active >= 0 && _following
+          ? separation.clamp(0, 3)
           : 0;
       final textKey = ValueKey('ik-mobile-lyric-text-$index');
       final style = TextStyle(
@@ -2147,7 +2150,7 @@ class _MobileLyricsState extends State<_MobileLyrics> {
       );
       final pair = Column(
         children: [
-          if (widget.refined && _timed)
+          if (widget.refined && _timed && separation <= 3)
             IkTimedLyricText(
               key: textKey,
               active: current,
@@ -2171,7 +2174,12 @@ class _MobileLyricsState extends State<_MobileLyrics> {
               trackDuration: widget.duration,
             )
           else
-            _lyricText(line.text, key: textKey, style: style),
+            Text(
+              line.text,
+              key: textKey,
+              style: style,
+              textAlign: TextAlign.center,
+            ),
           if (widget.showTranslation && line.hasTranslation)
             _lyricText(
               line.translation!,
@@ -2190,8 +2198,9 @@ class _MobileLyricsState extends State<_MobileLyrics> {
       if (_timed && current && line.text.trim().isEmpty) {
         return IkInterludeDots(playing: widget.playing);
       }
+      if (!_timed || active < 0 || !_following) return pair;
       return IkLyricStageStyle.depth(
-        distance: distance,
+        distance: separation,
         reduceMotion: reduceMotion,
         child: pair,
       );

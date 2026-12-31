@@ -205,7 +205,10 @@ class _MobileFrameState extends State<_MobileFrame> {
                                                 ? Duration.zero
                                                 : AppMotion.routeForward,
                                             curve: AppMotion.routeCurve,
-                                            child: shell.pages[i],
+                                            child: TickerMode(
+                                              enabled: i == index,
+                                              child: shell.pages[i],
+                                            ),
                                             builder: (_, t, child) =>
                                                 Transform.translate(
                                                   offset: Offset(

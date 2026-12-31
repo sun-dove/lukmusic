@@ -899,7 +899,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                     math.max(
                                       widget.refinedLayout ? 96.0 : 160.0,
                                       constraints.maxHeight -
-                                          (widget.refinedLayout ? 230 : 210),
+                                          (widget.refinedLayout ? 194 : 210),
                                     ),
                                   )
                                 : 68.0;
@@ -955,8 +955,6 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                           ],
                                         ),
                                       const SizedBox(height: 10),
-                                      if (widget.refinedLayout)
-                                        _stageTransport(context),
                                       _compactSourceInfo(context),
                                     ],
                                   ),
@@ -1061,39 +1059,6 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
               },
             ),
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _stageTransport(BuildContext context) {
-    final source = widget.sourceDetails;
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      children: [
-        IkQualityBadge(
-          format: source?.format,
-          bitrate: source?.bitrate,
-          source: source?.sourceName,
-        ),
-        IconButton(
-          tooltip: VideoStrings.previousSong,
-          onPressed: widget.onPrevious,
-          icon: const Icon(Icons.skip_previous_rounded),
-        ),
-        IconButton.filled(
-          tooltip: widget.isPlaying ? VideoStrings.pause : VideoStrings.play,
-          onPressed: widget.isLoading ? null : widget.onToggle,
-          icon: Icon(
-            widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          ),
-        ),
-        IconButton(
-          tooltip: VideoStrings.nextSong,
-          onPressed: widget.onNext,
-          icon: const Icon(Icons.skip_next_rounded),
         ),
       ],
     );
@@ -1490,6 +1455,12 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
+                if (widget.refinedLayout)
+                  IkQualityBadge(
+                    format: details?.format,
+                    bitrate: details?.bitrate,
+                    source: source,
+                  ),
                 const SizedBox(width: 8),
                 Icon(
                   _sourceExpanded
@@ -2231,9 +2202,10 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     final reduceMotion = ikReduceEffects(context);
     int distance(int i) =>
         !widget.timedLyrics || !_following ? 0 : (i - active).abs().clamp(0, 3);
-    Widget lyricGroup(int index, Widget child) => preview
+    Widget lyricGroup(int index, Widget child) =>
+        preview && widget.timedLyrics && _following && active >= 0
         ? IkLyricStageStyle.depth(
-            distance: distance(index),
+            distance: (index - active).abs(),
             reduceMotion: reduceMotion,
             child: child,
           )
@@ -2383,6 +2355,10 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                       context,
                                       widget.lyrics[i].text,
                                       active: i == active,
+                                      staticLine:
+                                          preview &&
+                                          widget.timedLyrics &&
+                                          (i - active).abs() > 3,
                                       timedIndex: preview && widget.timedLyrics
                                           ? i
                                           : null,
@@ -2435,6 +2411,10 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                       _lyricText(
                                         context,
                                         widget.lyrics[i].translation!,
+                                        staticLine:
+                                            preview &&
+                                            widget.timedLyrics &&
+                                            (i - active).abs() > 3,
                                         active: i == active,
                                         textAlign: widget.refinedLayout
                                             ? TextAlign.center
@@ -2494,8 +2474,12 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     required TextStyle style,
     TextAlign? textAlign,
     int? timedIndex,
+    bool staticLine = false,
     Color? pendingColor,
   }) {
+    if (staticLine) {
+      return Text(text, style: style, textAlign: textAlign ?? TextAlign.center);
+    }
     if (timedIndex != null) {
       return Semantics(
         selected: active,

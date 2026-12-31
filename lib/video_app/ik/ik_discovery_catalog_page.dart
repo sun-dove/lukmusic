@@ -19,11 +19,14 @@ class IkDiscoveryCatalogPage extends ConsumerStatefulWidget {
     super.key,
     required this.onNavigate,
     this.header,
+    this.featuredBuilder,
     this.compactPlatformSelector = false,
     this.spaciousDesktopCards = false,
   });
   final ValueChanged<String> onNavigate;
   final Widget? header;
+  final Widget Function(PlatformType platform, Widget selector)?
+  featuredBuilder;
   final bool compactPlatformSelector;
   final bool spaciousDesktopCards;
 
@@ -69,6 +72,23 @@ class _IkDiscoveryCatalogPageState
     final spaciousCards = widget.spaciousDesktopCards && !mobile;
     final refined =
         spaciousCards || IkMobileScope.of(context)?.refinedPages == true;
+    final selector = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 440),
+      child: IkGlassSegments(
+        key: const Key('ik-catalog-platform-select'),
+        index: PlatformType.musicServices.toList().indexOf(platform),
+        itemKey: (i) => ValueKey(
+          'ik-catalog-platform-${PlatformType.musicServices.elementAt(i).name}',
+        ),
+        tint: ikPlatformTint(platform),
+        onChanged: (i) =>
+            setState(() => _selected = PlatformType.musicServices.elementAt(i)),
+        children: [
+          for (final source in PlatformType.musicServices)
+            Text(IkPersonalDailyStrings.platformLabel(source)),
+        ],
+      ),
+    );
     return RefreshIndicator(
       onRefresh: notifier.refresh,
       child: Scrollbar(
@@ -82,12 +102,19 @@ class _IkDiscoveryCatalogPageState
             SliverPadding(
               padding: mobile
                   ? const EdgeInsets.fromLTRB(16, 8, 16, 12)
-                  : EdgeInsets.fromLTRB(24, 24, 24, spaciousCards ? 14 : 18),
+                  : EdgeInsets.fromLTRB(
+                      24,
+                      spaciousCards ? 12 : 24,
+                      24,
+                      spaciousCards ? 4 : 18,
+                    ),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (widget.header case final header?)
+                    if (widget.featuredBuilder case final buildFeatured?)
+                      buildFeatured(platform, selector)
+                    else if (widget.header case final header?)
                       header
                     else ...[
                       Text(
@@ -160,27 +187,7 @@ class _IkDiscoveryCatalogPageState
                         ),
                       ],
                     ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 440),
-                      child: IkGlassSegments(
-                        key: const Key('ik-catalog-platform-select'),
-                        index: PlatformType.musicServices.toList().indexOf(
-                          platform,
-                        ),
-                        itemKey: (i) => ValueKey(
-                          'ik-catalog-platform-${PlatformType.musicServices.elementAt(i).name}',
-                        ),
-                        tint: ikPlatformTint(platform),
-                        onChanged: (i) => setState(
-                          () => _selected = PlatformType.musicServices
-                              .elementAt(i),
-                        ),
-                        children: [
-                          for (final source in PlatformType.musicServices)
-                            Text(IkPersonalDailyStrings.platformLabel(source)),
-                        ],
-                      ),
-                    ),
+                    if (widget.featuredBuilder == null) selector,
                     const SizedBox(height: 12),
                     if (!refined) ...[
                       const SizedBox(height: 6),

@@ -21,15 +21,17 @@ abstract final class IkLyricStageStyle {
     required bool reduceMotion,
     required Widget child,
   }) {
-    final d = distance.clamp(0, 3);
-    final duration = reduceMotion ? Duration.zero : AppMotion.lyricLineFade;
-    final blur = reduceMotion ? 0.0 : const [0.0, .8, 1.8, 2.8][d];
+    // 仅在当前行附近保留景深。远处使用普通文本，保留完整行高和跳转锚点。
+    if (distance > 3 || reduceMotion) return child;
+    final d = distance;
+    const duration = AppMotion.lyricLineFade;
+    final blur = const [0.0, .5, .9, 1.2][d];
     return AnimatedOpacity(
-      opacity: reduceMotion && d != 0 ? .62 : const [1.0, .52, .32, .2][d],
+      opacity: const [1.0, .86, .76, .68][d],
       duration: duration,
       child: AnimatedScale(
         duration: duration,
-        scale: reduceMotion ? 1 : const [1.0, .97, .95, .93][d],
+        scale: const [1.0, .98, .97, .96][d],
         child: ImageFiltered(
           enabled: blur > 0,
           imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),

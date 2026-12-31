@@ -90,29 +90,37 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
         onNavigate: widget.onNavigate,
         compactPlatformSelector: true,
         spaciousDesktopCards: widget.radioDiscovery,
-        header: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _DiscoveryHeading(
-              onNavigate: widget.onNavigate,
-              showEyebrow: !widget.radioDiscovery,
-            ),
-            const SizedBox(height: 16),
-            _DiscoveryHero(onExplore: () => widget.onNavigate('/new-songs')),
-            if (widget.radioDiscovery) ...[
-              const SizedBox(height: 24),
-              IkDiscoveryRadios(onPlay: widget.onPlay, onMore: widget.onMore),
-            ] else if (player?.currentSong case final song?) ...[
-              const SizedBox(height: 12),
-              _ContinueCard(
-                song: song,
-                playing: player!.isPlaying,
-                onOpen: widget.onPlayer,
-                onToggle: ref.read(playerProvider.notifier).togglePlay,
+        featuredBuilder: widget.radioDiscovery
+            ? (platform, selector) => IkDiscoveryHighlights(
+                platform: platform,
+                selector: selector,
+                onNavigate: widget.onNavigate,
+                onPlay: widget.onPlay,
+                onMore: widget.onMore,
+                onMoreWithContext: widget.onMoreWithContext,
+              )
+            : null,
+        header: widget.radioDiscovery
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _DiscoveryHeading(onNavigate: widget.onNavigate),
+                  const SizedBox(height: 16),
+                  _DiscoveryHero(
+                    onExplore: () => widget.onNavigate('/new-songs'),
+                  ),
+                  if (player?.currentSong case final song?) ...[
+                    const SizedBox(height: 12),
+                    _ContinueCard(
+                      song: song,
+                      playing: player!.isPlaying,
+                      onOpen: widget.onPlayer,
+                      onToggle: ref.read(playerProvider.notifier).togglePlay,
+                    ),
+                  ],
+                ],
               ),
-            ],
-          ],
-        ),
       );
     }
     final aligned = widget.workspace && widget.alignToDesign;
@@ -472,26 +480,23 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
 }
 
 class _DiscoveryHeading extends StatelessWidget {
-  const _DiscoveryHeading({required this.onNavigate, this.showEyebrow = true});
+  const _DiscoveryHeading({required this.onNavigate});
   final ValueChanged<String> onNavigate;
-  final bool showEyebrow;
 
   @override
   Widget build(BuildContext context) {
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (showEyebrow) ...[
-          Text(
-            IkAlignmentShellStrings.discoveryEyebrow,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: VideoTheme.textAccent(context),
-            ),
+        Text(
+          IkAlignmentShellStrings.discoveryEyebrow,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: VideoTheme.textAccent(context),
           ),
-          const SizedBox(height: 7),
-        ],
+        ),
+        const SizedBox(height: 7),
         const Text(
           IkWorkspaceStrings.discoveryTitle,
           style: TextStyle(
@@ -544,6 +549,157 @@ class _DiscoveryHeading extends StatelessWidget {
   }
 }
 
+/// 首屏曲目、播放队列和下方歌单始终使用同一个平台。
+class IkDiscoveryHighlights extends ConsumerStatefulWidget {
+  const IkDiscoveryHighlights({
+    super.key,
+    required this.platform,
+    required this.selector,
+    required this.onNavigate,
+    required this.onPlay,
+    required this.onMore,
+    this.onMoreWithContext,
+  });
+
+  final PlatformType platform;
+  final Widget selector;
+  final ValueChanged<String> onNavigate;
+  final void Function(Song, List<Song>) onPlay;
+  final ValueChanged<Song> onMore;
+  final void Function(BuildContext, Song)? onMoreWithContext;
+
+  @override
+  ConsumerState<IkDiscoveryHighlights> createState() =>
+      _DiscoveryHighlightsState();
+}
+
+class _DiscoveryHighlightsState extends ConsumerState<IkDiscoveryHighlights> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = ref.read(newSongsProvider);
+      if (!state.isLoading &&
+          !state.hasAnyData &&
+          state.errorsByPlatform.isEmpty &&
+          state.noticesByPlatform.isEmpty) {
+        unawaited(ref.read(newSongsProvider.notifier).load());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mobile = IkMobileScope.isEnabled(context);
+    final platform = widget.platform;
+    final state = ref.watch(newSongsProvider);
+    final songs = state.songsForPlatform(platform);
+    final current = ref.watch(
+      playerProvider.select((value) => value.currentSong),
+    );
+    final error = state.errorForPlatform(platform);
+    final notice = state.noticeForPlatform(platform);
+    final label = IkPersonalDailyStrings.platformLabel(platform);
+    final open = widget.onNavigate;
+    final theme = Theme.of(context);
+    final title = Text(
+      IkRecommendationCatalogStrings.heading,
+      style: theme.textTheme.headlineMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.6,
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) {
+            if (mobile) return widget.selector;
+            if (box.maxWidth < MediaQuery.textScalerOf(context).scale(550)) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [title, const SizedBox(height: 10), widget.selector],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: title),
+                SizedBox(width: 340, child: widget.selector),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        IkDiscoveryHero(
+          title: IkStrings.newSongs,
+          subtitle: '$label  ·  ${newSongRegionLabels[state.region]}',
+          onExplore: () => open('/new-songs'),
+          onPlaySelection: songs.isEmpty
+              ? null
+              : () => widget.onPlay(songs.first, songs),
+          featured: true,
+        ),
+        const SizedBox(height: 8),
+        if (songs.isNotEmpty)
+          for (final (index, song) in songs.take(mobile ? 3 : 4).indexed)
+            IkSongTableRow(
+              key: ValueKey((platform, song.id, index)),
+              song: song,
+              index: index,
+              playing: current == song,
+              onPlay: () => widget.onPlay(song, songs),
+              onMore: () => widget.onMore(song),
+              onMoreWithContext: widget.onMoreWithContext == null
+                  ? null
+                  : (context) => widget.onMoreWithContext!(context, song),
+            )
+        else if (state.isLoading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: LinearProgressIndicator(minHeight: 2),
+          )
+        else
+          Row(
+            children: [
+              Expanded(child: Text(error ?? notice ?? '这个平台暂无新歌')),
+              if (notice == null)
+                TextButton(
+                  onPressed: () =>
+                      ref.read(newSongsProvider.notifier).refresh(),
+                  child: const Text(IkRecommendationCatalogStrings.retry),
+                ),
+            ],
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              key: const Key('ik-personal-daily-entry'),
+              onPressed: () => open('/daily'),
+              icon: const Icon(Icons.wb_sunny_outlined, size: 17),
+              label: const Text(IkPersonalDailyStrings.title),
+            ),
+            TextButton.icon(
+              onPressed: () => open('/toplists'),
+              icon: const Icon(Icons.leaderboard_outlined, size: 17),
+              label: const Text(IkStrings.toplists),
+            ),
+            TextButton(
+              onPressed: () => open('/new-songs'),
+              child: const Text('全部新歌'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        IkDiscoveryRadios(onPlay: widget.onPlay, onMore: widget.onMore),
+      ],
+    );
+  }
+}
+
 class _DiscoveryHero extends StatelessWidget {
   const _DiscoveryHero({required this.onExplore});
   final VoidCallback onExplore;
@@ -562,8 +718,11 @@ class IkDiscoveryHero extends ConsumerStatefulWidget {
     required this.subtitle,
     required this.onExplore,
     this.daily = false,
+    this.onPlaySelection,
+    this.featured = false,
   });
-  final bool daily;
+  final VoidCallback? onPlaySelection;
+  final bool daily, featured;
   final String title, subtitle;
   final VoidCallback onExplore;
   @override
@@ -626,20 +785,22 @@ class _DiscoveryHeroState extends ConsumerState<IkDiscoveryHero> {
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
+    final browse = widget.featured && widget.onPlaySelection == null;
     return IkPress(
       card: true,
       child: IkGlassSurface(
         blur: false,
-        radius: 24,
+        radius: 22,
+        noise: false,
         child: Ink(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                const Color(0xff503c93),
+                const Color(0xff342266),
+                const Color(0xff7b285e),
                 Color.alphaBlend(Colors.black26, accent),
-                const Color(0xff430f38),
               ],
             ),
           ),
@@ -657,7 +818,12 @@ class _DiscoveryHeroState extends ConsumerState<IkDiscoveryHero> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 58, 18, 20),
+                  padding: !widget.featured
+                      ? const EdgeInsets.fromLTRB(20, 58, 18, 20)
+                      : const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 26,
+                        ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
@@ -683,8 +849,12 @@ class _DiscoveryHeroState extends ConsumerState<IkDiscoveryHero> {
                         blur: false,
                         color: Colors.white24,
                         child: IconButton(
-                          tooltip: '立即播放',
-                          onPressed: _loading ? null : _start,
+                          tooltip: browse ? '查看新歌' : '立即播放',
+                          onPressed: _loading
+                              ? null
+                              : browse
+                              ? widget.onExplore
+                              : widget.onPlaySelection ?? _start,
                           icon: _loading
                               ? const SizedBox.square(
                                   dimension: 22,
@@ -693,8 +863,10 @@ class _DiscoveryHeroState extends ConsumerState<IkDiscoveryHero> {
                                     color: Colors.white,
                                   ),
                                 )
-                              : const Icon(
-                                  Icons.play_arrow_rounded,
+                              : Icon(
+                                  browse
+                                      ? Icons.chevron_right_rounded
+                                      : Icons.play_arrow_rounded,
                                   color: Colors.white,
                                   size: 30,
                                 ),

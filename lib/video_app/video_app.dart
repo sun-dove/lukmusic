@@ -1387,9 +1387,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
 
   Widget _playerPage() => Consumer(
     builder: (context, ref, _) {
-      final player = ref.watch(playerProvider);
       if (widget.mobileExperience) {
         return IkMobilePlayerPage(
+          preferCover: ikAndroidPagePreviewEnabled,
           lyricsPreferences: _playerLyricsStyle,
           systemFonts: widget.windowsAppearance?.fonts ?? const [],
           onAudio: () => context.push('/settings/audio'),
@@ -1398,6 +1398,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           onSongMore: (song) => unawaited(_ikSongMore(song)),
         );
       }
+      final player = ref.watch(playerProvider);
       final song = player.currentSong;
       if (song == null) {
         return Scaffold(
@@ -3971,7 +3972,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authProvider);
-    final player = ref.watch(playerProvider);
+    final currentSong = ref.watch(
+      playerProvider.select((state) => state.currentSong),
+    );
     ref.listen(authProvider, (previous, next) {
       if (widget.redesign) {
         for (final platform in _platforms) {
@@ -4022,36 +4025,43 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             key: const ValueKey('ik-mobile-discovery'),
             compactPlatformSelector: true,
             onNavigate: (path) => context.push(path),
-            header: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                IkDiscoveryHero(
-                  daily: true,
-                  title: IkMobileStrings.daily,
-                  subtitle: IkMobileStrings.listen,
-                  onExplore: () => context.push('/daily'),
-                ),
-                Wrap(
-                  spacing: 12,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => context.push('/new-songs'),
-                      icon: const Icon(Icons.album_outlined),
-                      label: const Text(IkMobileStrings.newSongs),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => context.push('/toplists'),
-                      icon: const Icon(Icons.leaderboard_outlined),
-                      label: const Text(IkMobileStrings.toplists),
-                    ),
-                  ],
-                ),
-                if (ikAndroidPagePreviewEnabled || ikIosUiEnabled) ...[
-                  const SizedBox(height: 12),
-                  IkDiscoveryRadios(onPlay: _play, onMore: _ikSongMore),
-                ],
-              ],
-            ),
+            featuredBuilder: ikAndroidPagePreviewEnabled || ikIosUiEnabled
+                ? (platform, selector) => IkDiscoveryHighlights(
+                    platform: platform,
+                    selector: selector,
+                    onNavigate: (path) => context.push(path),
+                    onPlay: _play,
+                    onMore: _ikSongMore,
+                  )
+                : null,
+            header: ikAndroidPagePreviewEnabled || ikIosUiEnabled
+                ? null
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      IkDiscoveryHero(
+                        daily: true,
+                        title: IkMobileStrings.daily,
+                        subtitle: IkMobileStrings.listen,
+                        onExplore: () => context.push('/daily'),
+                      ),
+                      Wrap(
+                        spacing: 12,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () => context.push('/new-songs'),
+                            icon: const Icon(Icons.album_outlined),
+                            label: const Text(IkMobileStrings.newSongs),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => context.push('/toplists'),
+                            icon: const Icon(Icons.leaderboard_outlined),
+                            label: const Text(IkMobileStrings.toplists),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
           )
         else
           IkHomePage(
@@ -4117,7 +4127,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 : null,
             onAccount: _account,
             likedKeys: liked,
-            currentSong: player.currentSong,
+            currentSong: currentSong,
           )
         else
           IkSearchPage(
@@ -4127,7 +4137,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             onMore: _ikSongMore,
             onAccount: _account,
             likedKeys: liked,
-            currentSong: player.currentSong,
+            currentSong: currentSong,
           ),
         if (widget.workspace)
           IkLibraryWorkspace(
@@ -4178,7 +4188,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             localError: localLikes.error,
             onRetryLocal: () =>
                 unawaited(ref.read(likesProvider.notifier).loadAllLikes()),
-            currentSong: player.currentSong,
+            currentSong: currentSong,
           )
         else
           IkLibraryPage(
@@ -4200,7 +4210,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             localError: localLikes.error,
             onRetryLocal: () =>
                 unawaited(ref.read(likesProvider.notifier).loadAllLikes()),
-            currentSong: player.currentSong,
+            currentSong: currentSong,
           ),
         if (widget.workspace)
           IkRecentPage(
@@ -4258,12 +4268,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 : null,
             pages: pages,
             miniPlayer: miniPlayer,
-            secondaryMiniPlayer: _index == 3 && player.currentSong != null
+            secondaryMiniPlayer: _index == 3 && currentSong != null
                 ? miniPlayer
                 : null,
             routeMiniPlayer:
                 ikMobileListRouteShowsMiniPlayer(widget.routePath) &&
-                    player.currentSong != null
+                    currentSong != null
                 ? miniPlayer
                 : null,
             routeBody: widget.routeBody,
@@ -4352,6 +4362,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           ),
         );
       }
+      final player = ref.watch(playerProvider);
       return IkShell(
         index: _index,
         onSelect: (index) => setState(() => _index = index),
@@ -4368,6 +4379,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         ),
       );
     }
+    final player = ref.watch(playerProvider);
     return VideoShell(
       expandedPlatforms: widget.expandedPlatforms,
       platformIcons: widget.windowsAppearance != null,

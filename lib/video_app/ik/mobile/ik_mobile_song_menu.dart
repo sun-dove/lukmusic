@@ -74,7 +74,7 @@ Future<SongActionResult?> showIkMobileSongMenu(
     for (final (index, item) in extraActions.indexed)
       (index, item.label, item.iconWidget ?? Icon(item.icon), item.enabled),
   ];
-  IkMenuBackdrop.open.value = true;
+  if (!mobile) IkMenuBackdrop.open.value = true;
   final Object? selected;
   try {
     selected = await showGeneralDialog<Object>(
@@ -85,7 +85,7 @@ Future<SongActionResult?> showIkMobileSongMenu(
       barrierColor: Colors.black38,
       transitionDuration: reduce
           ? Duration.zero
-          : const Duration(milliseconds: 380),
+          : Duration(milliseconds: mobile ? 230 : 380),
       transitionBuilder: (_, animation, secondary, child) => FadeTransition(
         opacity: animation,
         child: ScaleTransition(
@@ -103,6 +103,9 @@ Future<SongActionResult?> showIkMobileSongMenu(
           shadow: true,
           radius: 22,
           capsule: mobile,
+          blur: !mobile,
+          noise: !mobile,
+          color: mobile ? IkGlassTheme.of(sheet).cardSurface : null,
           padding: const EdgeInsets.all(12),
           child: SingleChildScrollView(
             key: const ValueKey('ik-mobile-song-menu'),
@@ -221,7 +224,7 @@ Future<SongActionResult?> showIkMobileSongMenu(
       },
     );
   } finally {
-    IkMenuBackdrop.open.value = false;
+    if (!mobile) IkMenuBackdrop.open.value = false;
   }
   if (selected == null || !context.mounted) return null;
   SongActionResult result;

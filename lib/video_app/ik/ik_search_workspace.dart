@@ -742,6 +742,13 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
         ),
     ];
     return [
+      if (mobile && IkMobileScope.of(context)?.refinedPages == true)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          sliver: SliverToBoxAdapter(
+            child: _GenreGrid(onSearch: _submitPageSearch),
+          ),
+        ),
       if (widget.onRetryHot != null ||
           widget.hotTerms.isNotEmpty ||
           widget.hotLoading ||
@@ -1030,5 +1037,85 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
     ];
+  }
+}
+
+class _GenreGrid extends StatelessWidget {
+  const _GenreGrid({required this.onSearch});
+  final ValueChanged<String> onSearch;
+
+  static const _genres = [
+    ('华语流行', Icons.mic_rounded, Color(0xffac3258)),
+    ('独立摇滚', Icons.graphic_eq_rounded, Color(0xff573899)),
+    ('轻音乐', Icons.piano_rounded, Color(0xff136762)),
+    ('电子乐', Icons.headphones_rounded, Color(0xff31579c)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('热门曲风', style: theme.textTheme.titleLarge),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, box) {
+            final columns =
+                (box.maxWidth / MediaQuery.textScalerOf(context).scale(138))
+                    .floor()
+                    .clamp(1, 4);
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final (name, icon, color) in _genres)
+                  SizedBox(
+                    width: (box.maxWidth - (columns - 1) * 10) / columns,
+                    child: Material(
+                      borderRadius: BorderRadius.circular(16),
+                      clipBehavior: Clip.antiAlias,
+                      color: color,
+                      child: InkWell(
+                        onTap: () => onSearch(name),
+                        child: Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            Positioned(
+                              right: -8,
+                              bottom: -14,
+                              child: Transform.rotate(
+                                angle: -.25,
+                                child: Icon(
+                                  icon,
+                                  size: 76,
+                                  color: Colors.white.withValues(alpha: .16),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 22,
+                              ),
+                              child: Text(
+                                name,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
   }
 }

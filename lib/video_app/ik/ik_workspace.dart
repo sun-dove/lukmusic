@@ -70,7 +70,7 @@ class IkDesktopWorkspace extends StatelessWidget {
               key: ValueKey('ik-workspace-page-overlay-${page.$1}'),
               clipBehavior: Clip.none,
               child: _constrainContent(
-                page.$2,
+                TickerMode(enabled: page.$1 == index, child: page.$2),
                 page.$1 >= 1 && page.$1 <= 3 ? songPageMaxWidth : null,
               ),
             ),
@@ -214,6 +214,9 @@ class _WorkspaceFrameState extends State<_WorkspaceFrame> {
       child: Overlay.wrap(
         clipBehavior: Clip.none,
         child: IkGlassSurface(
+          blur: IkGlassTheme.wallpaper(Theme.of(context)),
+          color: IkGlassTheme.of(context).thickGlass,
+          noise: false,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
           child: CustomScrollView(
             primary: false,
@@ -520,17 +523,20 @@ class _WorkspaceFrameState extends State<_WorkspaceFrame> {
                         children: [
                           Offstage(
                             offstage: hidden,
-                            child: _sidebar(
-                              context,
-                              narrow || _collapsed,
-                              narrow,
+                            child: TickerMode(
+                              enabled: !hidden,
+                              child: _sidebar(
+                                context,
+                                narrow || _collapsed,
+                                narrow,
+                              ),
                             ),
                           ),
                           Expanded(
                             child: IkGlassSurface(
                               radius: page.fullPage ? 0 : 20,
-                              blur: !page.fullPage,
-                              noise: !page.fullPage,
+                              blur: wallpaper && !page.fullPage,
+                              noise: false,
                               color: page.fullPage
                                   ? Colors.transparent
                                   : glass.thickGlass.withValues(alpha: .54),
@@ -576,59 +582,27 @@ class _WorkspaceFrameState extends State<_WorkspaceFrame> {
   }
 }
 
-class _SourceIndicator extends StatefulWidget {
+class _SourceIndicator extends StatelessWidget {
   const _SourceIndicator({required this.active});
   final bool active;
-  @override
-  State<_SourceIndicator> createState() => _SourceIndicatorState();
-}
-
-class _SourceIndicatorState extends State<_SourceIndicator>
-    with SingleTickerProviderStateMixin {
-  late final _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-    lowerBound: .55,
-    value: 1,
-  );
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
 
   @override
-  void didUpdateWidget(_SourceIndicator oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _sync();
-  }
-
-  void _sync() {
-    if (widget.active && !ikReduceEffects(context)) {
-      _pulse.repeat(reverse: true);
-    } else {
-      _pulse.value = 1;
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _pulse,
-    child: Container(
+  Widget build(BuildContext context) {
+    final color = active ? const Color(0xff30d158) : const Color(0xffffd60a);
+    // 仅在音源状态变化时过渡，静止和播放页不持续请求帧。
+    return AnimatedContainer(
       width: 8,
       height: 8,
+      duration: ikReduceEffects(context)
+          ? Duration.zero
+          : AppMotion.tabIndicator,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: widget.active
-            ? const Color(0xff30d158)
-            : const Color(0xffffd60a),
+        color: color,
+        boxShadow: [
+          BoxShadow(color: color.withValues(alpha: .25), spreadRadius: 2),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }
