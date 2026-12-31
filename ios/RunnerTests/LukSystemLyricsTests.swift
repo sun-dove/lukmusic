@@ -570,6 +570,84 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   @MainActor
+  func testRecordedResumeBridgesTheFrozenPositionAndKeepsAbsoluteRows() throws {
+    // 3104 的六次首票。由三列取景的起止日期减去半格，还原提交时的媒体位置。
+    let cases = [
+      (30.536334, 0.487091988, 1.101144, 15, 17), (34.284208, 0.0, 1.255459, 9, 15),
+      (30.408034, 0.477893175, 1.157949, 15, 18), (34.182228, 0.0, 1.393135, 9, 16),
+      (30.363844, 0.458011869, 1.465862, 16, 18), (34.485443, 0.038461538, 1.491794, 13, 17),
+    ]
+    for (position, frozen, delay, captured, shown) in cases {
+      let submitted = recordingDate.addingTimeInterval(position)
+      let built = submitted.addingTimeInterval(delay)
+      let row = position < 34.1 ? 4 : 5
+      let change = recordingDate.addingTimeInterval(fullRecording[row + 1].0)
+      var next = try recordedState(at: position, fullTrack: true, firstSampleAt: position)
+      next.displayUntil = recordingDate.addingTimeInterval(floor(position) + 90)
+      let paused = LukLyricsActivity.ContentState(title: next.title, artist: next.artist, line: next.line,
+        detail: next.detail, playing: false, islandMotion: .init(fraction: frozen, duration: 0, lineIndex: row),
+        displayUntil: submitted.addingTimeInterval(20))
+      var updates = LukLyricsPublication()
+      updates.restore(paused, staleDate: paused.displayUntil)
+      XCTAssertEqual(updates.resumingIsland(next, reported: .retired, at: submitted, force: false), next)
+      XCTAssertEqual(updates.resumingIsland(next, reported: paused, at: submitted, force: true), next)
+      XCTAssertEqual(updates.resumingIsland(next, reported: paused, at: submitted.addingTimeInterval(21), force: false), next)
+      var seek = next
+      seek.islandMotion = .init(fraction: 1, duration: 0.8, startFraction: 0.75, lineIndex: row)
+      XCTAssertEqual(updates.resumingIsland(seek, reported: paused, at: submitted, force: false), seek)
+      let resumed = updates.resumingIsland(next, reported: paused, at: submitted, force: false)
+      XCTAssertEqual(resumed.islandResumeFraction, frozen)
+      let decoded = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: JSONEncoder().encode(resumed))
+      XCTAssertEqual(resumed, decoded)
+      let ticket = try XCTUnwrap(updates.request(resumed, staleDate: change, reported: paused,
+        reportedDate: paused.displayUntil, now: submitted, preferIslandClock: true))
+      XCTAssertEqual(updates.resumingIsland(next, reported: paused, at: built, force: false), resumed)
+      updates.finish(ticket)
+      XCTAssertEqual(updates.resumingIsland(next, reported: resumed, at: built, force: false), resumed)
+      for width in 2...4 {
+        let parts = decoded.renderSegments(at: built, columns: width, isStale: false)
+        let layers = LukIslandPage.projectedSegments(parts[...])
+        let resume = try XCTUnwrap(LukIslandPage.Resume(state: decoded, layers: layers, at: built))
+        let strip = try XCTUnwrap(layers.last?.strip)
+        XCTAssertEqual(resume.fraction, frozen)
+        XCTAssertEqual(try XCTUnwrap(resume.positions.first?.end).timeIntervalSince(change), 0, accuracy: 0.000001)
+        XCTAssertNil(LukIslandPage.Resume(state: next, layers: layers, at: built))
+        let future = layers.dropLast()
+        let opening = LukIslandPage.openingPositions(in: future, after: resume.positions, handoff: nil)
+        let clocks = future.compactMap(\.end).count + future.compactMap(\.strip).count + resume.positions.count + opening.count
+        XCTAssertLessThanOrEqual(clocks, 48)
+        if row == 4 {
+          XCTAssertGreaterThanOrEqual(opening.count, 5)
+          XCTAssertEqual(opening.last?.start, resume.positions.first?.end)
+          XCTAssertEqual(opening.first?.end, future.last?.strip?.boundary(opening.count))
+          XCTAssertTrue(opening.allSatisfy { $0.scheduledRow == 5 })
+        }
+        if width == 3 {
+          let count = Double(strip.count)
+          XCTAssertEqual(resume.positions.last?.fraction, Double(captured) / count)
+          let mounted = strip.boundary(shown).addingTimeInterval(0.01)
+          XCTAssertGreaterThan(mounted, built)
+          let distance = row == 4 ? 333.0 : 282.0
+          var last = distance * frozen
+          for frame in 0...Int(resume.duration * 60) {
+            let elapsed = Double(frame) / 60
+            let now = mounted.addingTimeInterval(elapsed)
+            let current = try XCTUnwrap(resume.positions.last { ($0.end ?? .distantPast) > now }?.fraction)
+            let x = distance * (frozen + (current - frozen) * elapsed / resume.duration)
+            XCTAssertGreaterThanOrEqual(x, last)
+            XCTAssertLessThan(x - last, 28)
+            last = x
+          }
+          print("3104 送样 \(position)，取景 \(captured)，模拟上屏 \(shown)，衔接 \(resume.duration)，下一行直绘 \(opening.count)，时钟 \(clocks)")
+        }
+        let later = decoded.renderSegments(at: change.addingTimeInterval(0.001), columns: width, isStale: false)
+        XCTAssertEqual(later.first?.scheduledRow, row + 1)
+        XCTAssertNil(LukIslandPage.Resume(state: decoded, layers: LukIslandPage.projectedSegments(later[...]), at: change))
+      }
+    }
+  }
+
+  @MainActor
   func testRecordedProjectionKeepsTheLastStepUntilTheNextRow() throws {
     let state = try recordedState(at: 34.2, fullTrack: true)
     let expiry = try XCTUnwrap(state.displayUntil)
@@ -1179,6 +1257,43 @@ final class LukSystemLyricsTests: XCTestCase {
   // 在同一宿主挂载旧条带，再交付当前段。在不足一秒内，静态条带最多经过四次换格。
   @MainActor
   func testRecordedSlideDrawsIntermediatePositionsOnUpdate() async throws {
+    let text = recordedRows[1].1
+    let start = Date.now.addingTimeInterval(0.6)
+    var plan = LukLyricsSchedule(anchorDate: start, anchorPosition: 34.1, speed: 1, offset: 0,
+      duration: 48, initialLine: text, title: "验收", artist: "",
+      lines: [.init(time: 34.10, text: text), .init(time: 37.32, text: "丙")])
+    plan.firstLineIndex = 1
+    var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: text, detail: "丙",
+      playing: true, islandMotion: .init(fraction: 0.5, duration: 1.43, startFraction: 0, lineIndex: 1),
+      displayUntil: start.addingTimeInterval(20))
+    state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
+    state.islandInterval = 34.10...37.32
+    state.liveSamples = false
+    var updated = state
+    updated.liveSamples = true
+    try await checkIslandUpdate(from: state, to: updated, start: start, first: 0.36, interval: 0.075)
+  }
+
+  @MainActor
+  func testRecordedResumeMovesBetweenAbsolutePositionsOnUpdate() async throws {
+    // 3104 切换器甲行，首次三列取景已晚 1.466 秒，旧半句完全过期。只靠选格每秒最多四步。
+    let start = Date.now.addingTimeInterval(0.8)
+    let submitted = start.addingTimeInterval(-1.465862)
+    let next = try recordedState(at: 30.363844, fullTrack: true, origin: submitted.addingTimeInterval(-30.363844),
+                                 firstSampleAt: 30.363844)
+    let paused = LukLyricsActivity.ContentState(title: next.title, artist: next.artist, line: next.line,
+      detail: next.detail, playing: false, islandMotion: .init(fraction: 0.458011869, duration: 0, lineIndex: 4),
+      displayUntil: start.addingTimeInterval(20))
+    var updates = LukLyricsPublication()
+    updates.restore(paused, staleDate: paused.displayUntil)
+    let resumed = updates.resumingIsland(next, reported: paused, at: submitted, force: false)
+    XCTAssertNotNil(resumed.islandResumeFraction)
+    try await checkIslandUpdate(from: paused, to: resumed, start: start, first: 0.2, interval: 0.065)
+  }
+
+  @MainActor
+  private func checkIslandUpdate(from initial: LukLyricsActivity.ContentState, to updated: LukLyricsActivity.ContentState,
+                                 start: Date, first: Double, interval: Double) async throws {
     final class Source: ObservableObject {
       @Published var state: LukLyricsActivity.ContentState
       init(_ state: LukLyricsActivity.ContentState) { self.state = state }
@@ -1199,19 +1314,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     defer { window.isHidden = true }
-    let text = recordedRows[1].1
-    let start = Date.now.addingTimeInterval(0.6)
-    var plan = LukLyricsSchedule(anchorDate: start, anchorPosition: 34.1, speed: 1, offset: 0,
-      duration: 48, initialLine: text, title: "验收", artist: "",
-      lines: [.init(time: 34.10, text: text), .init(time: 37.32, text: "丙")])
-    plan.firstLineIndex = 1
-    var state = LukLyricsActivity.ContentState(title: "验收", artist: "", line: text, detail: "丙",
-      playing: true, islandMotion: .init(fraction: 0.5, duration: 1.43, startFraction: 0, lineIndex: 1),
-      displayUntil: start.addingTimeInterval(20))
-    state.lyricSchedule = try XCTUnwrap(plan.compressedData(for: state))
-    state.islandInterval = 34.10...37.32
-    state.liveSamples = false
-    let source = Source(state)
+    let source = Source(initial)
     let host = UIHostingController(rootView: Page(source: source))
     host.safeAreaRegions = []
     let container = UIViewController()
@@ -1230,8 +1333,7 @@ final class LukSystemLyricsTests: XCTestCase {
       try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
     }
     try await wait(0.1)
-    state.liveSamples = true
-    withAnimation(.linear(duration: 0.1)) { source.state = state }
+    withAnimation(.linear(duration: 0.1)) { source.state = updated }
     let bounds = host.view.bounds
     let format = UIGraphicsImageRendererFormat()
     format.scale = 2
@@ -1239,7 +1341,7 @@ final class LukSystemLyricsTests: XCTestCase {
     // 先抓完原定的 13 帧，再做灰度转换和亮点集合运算，避免分析占用下一帧的时间。
     var frames: [(elapsed: TimeInterval, image: CGImage)] = []
     for tick in 0...12 {
-      try await wait(0.36 + Double(tick) * 0.075)
+      try await wait(first + Double(tick) * interval)
       let image = renderer.image { _ in
         XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: false))
       }
@@ -1403,6 +1505,33 @@ final class LukSystemLyricsTests: XCTestCase {
     }
     func projected<V: View>(_ view: LukIslandStrip<V>) -> some View {
       LukIslandProjection(viewport: view.viewport, rows: view.strip.rows) { view }
+    }
+    // 3104 丁 19→20、戊 18→19 的三行交错集中在进度扫过格心时，逐行核对 27 个物理行。
+    for (width, count, index) in [(32, 20, 19), (32, 20, 18), (32, 22, 9), (24, 24, 0), (42, 20, 15)] {
+      for phase in [0.46, 0.48, 0.49, 0.5, 0.51, 0.52, 0.54] {
+        let marker = width - 1
+        let view = bars(width: width, count: count, position: Double(index) + phase, marker: marker)
+        let pixels = try scan(projected(view), width: width, height: 13, wholeBar: true, scale: 3)
+        let stride = width * 3
+        let rows = (0..<27).map { y in (0..<stride).filter { pixels[y * stride + $0] > 127 } }
+        let column = 3 * (marker - index)
+        let old = Array(column..<(column + 3))
+        let next = Array((column - 3)..<column)
+        XCTAssertTrue(rows.allSatisfy { $0 == old } || rows.allSatisfy { $0 == next },
+                      "\(width) pt，\(count) 格，\(index) + \(phase)，各行亮列 \(rows.prefix(6))")
+      }
+    }
+    // 把 50 ms 拉长，稳定取到正中及其两侧。遮罩只能整幅保留或撤下，不能左右相接。
+    for down in [true, false] {
+      for offset in [-100.0, -0.5, 0, 0.5, 100] {
+        let view = Color.white.mask {
+          LukIslandBoundary(date: Date.now.addingTimeInterval(offset), countsDown: down, duration: 1000)
+        }
+        let pixels = try scan(view, width: 32, height: 13, wholeBar: true, scale: 3)
+        let lit = pixels.filter { $0 > 127 }.count
+        XCTAssertTrue(lit == 0 || lit == pixels.count, "倒计时 \(down)，偏移 \(offset)，亮点 \(lit)")
+        if abs(offset) == 100 { XCTAssertEqual(lit == pixels.count, down == (offset > 0)) }
+      }
     }
     // 两行在第一列完全相同，第二列的不同文字不能折回第一列。
     let page = LukIslandPage(state: .retired, sizeClass: .minimal)
@@ -1854,6 +1983,28 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
 #if LUK_G12_FIX
+  func testSceneTerminationConsumesUnresolvedDisconnectOnlyOnce() throws {
+    // 3104 单开暂停还有一次 runLoop 检查，双开播放在入队之后就没再采到检查。
+    for checks in [1, 2] {
+      let process = UUID()
+      var gate = LukLyricsSceneDiscard(processSession: process)
+      gate.activate("main", role: .windowApplication, observedOpen: true)
+      let ticket = try XCTUnwrap(gate.beginCleanup("main", local: ("local", process, .active), retiring: []))
+      XCTAssertEqual(gate.disconnect("main", role: .windowApplication, ids: ["local"]), .ready)
+      let check = try XCTUnwrap(gate.pendingCheck)
+      for _ in 0..<checks {
+        XCTAssertNil(gate.closedScene(for: check, hasOpenWindow: true, hasConnectedWindow: false))
+        XCTAssertFalse(gate.terminating)
+      }
+      XCTAssertTrue(gate.beginTermination())
+      XCTAssertFalse(gate.beginTermination())
+      XCTAssertTrue(gate.terminating)
+      XCTAssertNil(gate.closedScene(for: check, hasOpenWindow: false, hasConnectedWindow: false))
+      XCTAssertTrue(gate.take("main", role: .windowApplication, current: ["local"]).isEmpty)
+      XCTAssertTrue(gate.finishCleanup(ticket))
+    }
+  }
+
   func testSceneCleanupKeepsArchivedActivityUntilConfirmedOrReconnected() throws {
     let process = UUID()
     let local: LukLyricsSceneDiscard.Item = ("local", process, .active)

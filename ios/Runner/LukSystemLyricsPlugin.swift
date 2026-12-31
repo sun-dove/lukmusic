@@ -29,6 +29,18 @@ struct LukLyricsSceneDiscard {
   }
 
 #if LUK_G12_FIX
+  static let willTerminate = Notification.Name("LukMusic.LyricsWillTerminate")
+  private(set) var terminating = false
+
+  // 应用代理与系统通知可先后到达。只有进程终止才可越过仍在归档中的主窗口。
+  mutating func beginTermination() -> Bool {
+    guard !terminating else { return false }
+    terminating = true
+    activeScene = nil
+    pending = nil
+    return true
+  }
+
   // 插件可能晚于首次前台通知注册。只能从唯一正在前台交互的主窗口补记。
   mutating func observeWindows(foreground: [String], open: Set<String>) {
     guard foreground.count == 1, let id = foreground.first else { return }
@@ -197,6 +209,29 @@ struct LukLyricsPublication {
   func canSampleIsland(reported: Content, reportedDate: Date?, at now: Date) -> Bool {
     guard pending == nil, let deadline, now < deadline, confirmedIslandClock(reportedDate, at: now) else { return false }
     return committed == reported
+  }
+
+  // 续播送样与实际取景可相隔一秒以上。只把系统确认过的同曲、同句暂停位置带进本次排程。
+  func resumingIsland(_ next: Content, reported: Content, at date: Date, force: Bool) -> Content {
+    guard next.usesIslandClock, let data = next.lyricSchedule, let motion = next.islandMotion,
+          let row = motion.lineIndex, let previous = pending ?? committed,
+          previous.islandMotion?.lineIndex == row, previous.line == next.line,
+          previous.title == next.title, previous.artist == next.artist else { return next }
+    var resumed = next
+    if previous.playing {
+      guard let frozen = previous.islandResumeFraction, previous.lyricSchedule == data else { return next }
+      resumed.islandResumeFraction = frozen
+    } else {
+      guard !force, pending == nil, previous == reported, let expiry = previous.displayUntil, date < expiry,
+            let frozen = previous.islandMotion, frozen.duration == 0, (0...1).contains(frozen.fraction),
+            next.liveSamples == true, motion.duration > 0, let start = motion.startFraction,
+            motion.fraction > start else { return next }
+      // 拖动后即便仍是同一句，也不能从拖动前的位置入场。
+      let span = motion.duration / (motion.fraction - start)
+      guard abs(start - frozen.fraction) * span <= 0.15 else { return next }
+      resumed.islandResumeFraction = frozen.fraction
+    }
+    return LukLyricsSchedule.fits(data, in: resumed) ? resumed : next
   }
 
   // 暂停时位置样本仍可能相差约 1 毫秒。始终与上一次确认的位置比，防止吞掉累计拖动。
@@ -382,6 +417,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     NotificationCenter.default.addObserver(self, selector: #selector(sceneDiscarded(_:)),
       name: LukLyricsDiscardEvent.notification, object: nil)
 #if LUK_G12_FIX
+    NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
+      name: LukLyricsSceneDiscard.willTerminate, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneDeactivating(_:)),
       name: UIScene.willDeactivateNotification, object: nil)
     observeForegroundWindow()
@@ -754,8 +791,11 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   @objc private func terminating(_ notification: Notification) {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    guard sceneDiscard.beginTermination() else { return }
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
-    LukLyricsTrace.record("plugin.willTerminate")
+    LukLyricsTrace.record("plugin.willTerminate", activity, detail: "source=\(notification.name.rawValue)")
 #endif
     ready = false
     resumeAfterUnlock = false
@@ -790,6 +830,13 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     RunLoop.main.perform(inModes: [.common]) { [weak self] in
       self?.recheckClosedScene(check, source: "runLoop")
     }
+    // perform 可能仍在 UIKit 更新会话集合之前。取本轮尾部的状态，不等下一次主队列调度。
+    let phases = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, phases, false, 0) { [weak self] _, phase in
+      guard let self, self.sceneDiscard.pendingCheck == check else { return }
+      self.recheckClosedScene(check, source: phase == .exit ? "loopExit" : "beforeWaiting")
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes)
     DispatchQueue.main.async { [weak self] in self?.recheckClosedScene(check, source: "main") }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
       self?.recheckClosedScene(check, source: "delayed")
@@ -897,8 +944,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       finishSceneCleanup(ticket, reason: "denied")
       return
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-      self?.finishSceneCleanup(ticket, reason: "timeout")
+    // 断开后 Flutter 可能先释放插件。获批的这一秒内保留原观察者和本地活动句柄。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+      self.finishSceneCleanup(ticket, reason: "timeout")
     }
   }
 
@@ -1202,6 +1250,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   }
 
   private func publish(force: Bool = false) {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    guard !sceneDiscard.terminating else { return }
+#endif
     guard let current = activity, !timeline.key.isEmpty else { return }
     guard !shouldSuspend else { retireForLock(); return }
     if timeline.takeSampleRequest(at: ProcessInfo.processInfo.systemUptime) {
@@ -1213,14 +1264,16 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     let reported = current.content
 #if LUK_G10_FIX && LUK_G12_FIX
     let preferIslandClock = picture.desktopLyrics || UIApplication.shared.applicationState != .active
+    let state = updates.resumingIsland(sample.state, reported: reported.state, at: timestamp, force: force)
 #else
     let preferIslandClock = false
+    let state = sample.state
 #endif
-    guard let ticket = updates.request(sample.state, staleDate: sample.staleDate,
+    guard let ticket = updates.request(state, staleDate: sample.staleDate,
       reported: reported.state, reportedDate: reported.staleDate, now: timestamp, force: force,
       preferIslandClock: preferIslandClock) else { return }
 #if LUK_G10_FIX && LUK_G12_FIX
-    let content = ActivityContent(state: sample.state, staleDate: updates.islandDeadline ?? sample.staleDate)
+    let content = ActivityContent(state: state, staleDate: updates.islandDeadline ?? sample.staleDate)
 #else
     let content = sample
 #endif
