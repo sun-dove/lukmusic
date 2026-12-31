@@ -572,7 +572,7 @@ final class LukSystemLyricsTests: XCTestCase {
   @MainActor
   func testRecordedResumeBridgesTheFrozenPositionAndKeepsAbsoluteRows() throws {
     // 3104 的六次首票。由三列取景的起止日期减去半格，还原提交时的媒体位置。
-    let cases = [
+    let cases: [(Double, Double, Double, Double, Int, Int, Int)] = [
       (30.536334, 0.487091988, 1.101144, 120.2978507, 15, 17, 8),
       (34.284208, 0.0, 1.255459, 124.1458387, 9, 15, 4),
       (30.408034, 0.477893175, 1.157949, 120.3588396, 15, 18, 8),
@@ -625,7 +625,8 @@ final class LukSystemLyricsTests: XCTestCase {
         XCTAssertNil(LukIslandPage.Resume(state: next, layers: layers, at: built))
         let future = layers.dropLast()
         let opening = LukIslandPage.openingPositions(in: future, after: resume.positions, at: built, handoff: nil)
-        let clocks = future.compactMap(\.end).count + future.compactMap(\.strip).count + resume.positions.count + opening.count
+        let scheduled = future.compactMap(\.end).count + future.compactMap(\.strip).count
+        let clocks = scheduled + resume.positions.count + opening.count
         XCTAssertLessThanOrEqual(clocks, 48)
         if row == 4 {
           XCTAssertGreaterThanOrEqual(opening.count, 5)
@@ -673,7 +674,8 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertTrue(opening.allSatisfy { $0.scheduledRow == 5 })
       for (later, earlier) in zip(opening, opening.dropFirst()) { XCTAssertEqual(later.start, earlier.end) }
       XCTAssertEqual(opening.first?.end, projected.last?.strip?.boundary(count))
-      let used = projected.compactMap(\.end).count + projected.compactMap(\.strip).count + direct.count + opening.count
+      let scheduled = projected.compactMap(\.end).count + projected.compactMap(\.strip).count
+      let used = scheduled + direct.count + opening.count
       XCTAssertEqual(used, 48)
       print("3104 重取 \(time)，乙首直绘 \(opening.count)，时钟 \(used)")
     }
@@ -1545,7 +1547,11 @@ final class LukSystemLyricsTests: XCTestCase {
         let view = bars(width: width, count: count, position: Double(index) + phase, marker: marker)
         let pixels = try scan(projected(view), width: width, height: 13, wholeBar: true, scale: 3)
         let stride = width * 3
-        let rows = (0..<27).map { y in (0..<stride).filter { pixels[y * stride + $0] > 127 } }
+        var rows: [[Int]] = []
+        for y in 0..<27 {
+          let offset = y * stride
+          rows.append((0..<stride).filter { pixels[offset + $0] > 127 })
+        }
         let column = 3 * (marker - index)
         let old = Array(column..<(column + 3))
         let next = Array((column - 3)..<column)

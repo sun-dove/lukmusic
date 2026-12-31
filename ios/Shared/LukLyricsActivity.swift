@@ -1186,10 +1186,15 @@ struct LukIslandPage: View {
     let room = remainingTimers(after: layers, handoff: handoff) - positions.count
     let visible = max(date, handoff ?? date)
     guard room > 0, let first = (0..<strip.count).first(where: { strip.boundary($0 + 1) > visible }) else { return [] }
-    return (first..<min(first + room, strip.count)).reversed().map { index in
-      Segment(text: row.text, start: index == 0 ? start : strip.boundary(index), end: strip.boundary(index + 1),
-              fraction: Double(index) / Double(strip.count), scheduledRow: row.scheduledRow)
+    let limit = min(strip.count, first + room)
+    var opening: [Segment] = []
+    for index in (first..<limit).reversed() {
+      let begin = index == 0 ? start : strip.boundary(index)
+      let next = strip.boundary(index + 1)
+      let fraction = Double(index) / Double(strip.count)
+      opening.append(Segment(text: row.text, start: begin, end: next, fraction: fraction, scheduledRow: row.scheduledRow))
     }
+    return opening
   }
 
   func projectedLayers(_ layers: ArraySlice<Segment>, viewport: CGFloat, rows: Int) -> some View {
