@@ -1311,32 +1311,63 @@ final class LukSystemLyricsTests: XCTestCase {
   @MainActor
   func testRecordedResumeMovesBetweenAbsolutePositionsOnUpdate() async throws {
     // 3104 切换器甲行，首次三列取景已晚 1.466 秒，旧半句完全过期。只靠选格每秒最多四步。
+    typealias State = LukLyricsActivity.ContentState
+    func pages(at date: Date) throws -> (paused: State, playing: State) {
+      let submitted = date.addingTimeInterval(-1.465862)
+      let origin = submitted.addingTimeInterval(-30.363844)
+      var next = try recordedState(at: 30.363844, fullTrack: true, origin: origin, firstSampleAt: 30.363844)
+      next.displayUntil = origin.addingTimeInterval(120.2208086)
+      let paused = State(title: next.title, artist: next.artist, line: next.line, detail: next.detail,
+        playing: false, islandMotion: .init(fraction: 0.458011869, duration: 0, lineIndex: 4),
+        displayUntil: date.addingTimeInterval(20))
+      var updates = LukLyricsPublication()
+      updates.restore(paused, staleDate: paused.displayUntil)
+      let resumed = updates.resumingIsland(next, reported: paused, at: submitted, force: false)
+      XCTAssertNotNil(resumed.islandResumeFraction)
+      return (paused, resumed)
+    }
+
+    // 整页抓图曾导致独立标尺也只能取到 3 次变化。实速测量只画本句，先逐个核对截止和位置。
     let start = Date.now.addingTimeInterval(0.8)
-    let submitted = start.addingTimeInterval(-1.465862)
-    let next = try recordedState(at: 30.363844, fullTrack: true, origin: submitted.addingTimeInterval(-30.363844),
-                                 firstSampleAt: 30.363844)
-    let paused = LukLyricsActivity.ContentState(title: next.title, artist: next.artist, line: next.line,
-      detail: next.detail, playing: false, islandMotion: .init(fraction: 0.458011869, duration: 0, lineIndex: 4),
-      displayUntil: start.addingTimeInterval(20))
-    var updates = LukLyricsPublication()
-    updates.restore(paused, staleDate: paused.displayUntil)
-    let resumed = updates.resumingIsland(next, reported: paused, at: submitted, force: false)
-    XCTAssertNotNil(resumed.islandResumeFraction)
-    try await checkIslandUpdate(from: paused, to: resumed, start: start, first: 0.2, interval: 0.065)
+    let date = start.addingTimeInterval(0.1)
+    let page = try pages(at: date)
+    func motion(_ state: State) throws -> LukIslandPage.Resume {
+      let parts = state.renderSegments(at: date, columns: 3, isStale: false)
+      let layers = LukIslandPage.projectedSegments(parts[...])
+      return try XCTUnwrap(LukIslandPage.Resume(state: state, layers: layers, at: date))
+    }
+    let full = try motion(page.playing)
+    var current = page.playing
+    current.displayUntil = try XCTUnwrap(full.positions.first?.end)
+    let isolated = try motion(current)
+    XCTAssertEqual(isolated.duration, full.duration)
+    XCTAssertEqual(isolated.fraction, full.fraction)
+    XCTAssertEqual(isolated.positions.count, 9)
+    XCTAssertEqual(isolated.positions.map(\.fraction), full.positions.map(\.fraction))
+    XCTAssertEqual(isolated.positions.map(\.end), full.positions.map(\.end))
+    try await checkIslandUpdate(from: page.paused, to: current, start: start, first: 0.2, interval: 0.065, sizeClass: .minimal)
+
+    // 同一时差再挂载完整 218 秒样本，检查实际暂停、甲尾、乙首以及后续字位。
+    let mounted = Date.now
+    let track = try pages(at: mounted)
+    try await checkMountedPage(LukIslandPage(state: track.playing, sizeClass: .minimal), start: mounted, width: 36,
+                               paused: LukIslandPage(state: track.paused, sizeClass: .minimal),
+                               samples: [0.35, 1.3, 2.6, 3.4, 4.4, 5.8]) { _ in 32...70 }
   }
 
   @MainActor
   private func checkIslandUpdate(from initial: LukLyricsActivity.ContentState, to updated: LukLyricsActivity.ContentState,
-                                 start: Date, first: Double, interval: Double) async throws {
+                                 start: Date, first: Double, interval: Double, sizeClass: LukIslandPage.SizeClass = .compact) async throws {
     final class Source: ObservableObject {
       @Published var state: LukLyricsActivity.ContentState
       init(_ state: LukLyricsActivity.ContentState) { self.state = state }
     }
     struct Page: View {
       @ObservedObject var source: Source
+      let sizeClass: LukIslandPage.SizeClass
       var body: some View {
         VStack(spacing: 0) {
-          LukIslandPage(state: source.state, sizeClass: .compact)
+          LukIslandPage(state: source.state, sizeClass: sizeClass)
           // 同一张图下方的独立位移用于核对宿主取帧，不能计入歌词像素。
           Color.white.frame(width: 2, height: 4)
             .offset(x: source.state.liveSamples == true ? 20 : -20)
@@ -1349,7 +1380,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     defer { window.isHidden = true }
     let source = Source(initial)
-    let host = UIHostingController(rootView: Page(source: source))
+    let host = UIHostingController(rootView: Page(source: source, sizeClass: sizeClass))
     host.safeAreaRegions = []
     let container = UIViewController()
     window.rootViewController = container
@@ -1366,12 +1397,17 @@ final class LukSystemLyricsTests: XCTestCase {
       let delay = max(1.0 / 60, start.addingTimeInterval(time).timeIntervalSinceNow)
       try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
     }
-    try await wait(0.1)
-    withAnimation(.linear(duration: 0.1)) { source.state = updated }
     let bounds = host.view.bounds
     let format = UIGraphicsImageRendererFormat()
     format.scale = 2
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+    if !initial.playing {
+      _ = renderer.image { _ in
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+      }
+    }
+    try await wait(0.1)
+    withAnimation(.linear(duration: 0.1)) { source.state = updated }
     // 先抓完原定的 13 帧，再做灰度转换和亮点集合运算，避免分析占用下一帧的时间。
     var frames: [(elapsed: TimeInterval, image: CGImage)] = []
     for tick in 0...12 {

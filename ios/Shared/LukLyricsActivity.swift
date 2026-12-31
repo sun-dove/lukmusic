@@ -1528,6 +1528,8 @@ struct LukIslandStrip<Content: View>: View {
         .environment(\.colorScheme, .dark)
         .background(Color.black)
         .compositingGroup()
+        // 在亮度转为透明度之前处理临界灰度，随后只对同一份透明度取相邻格的差。
+        .brightness(-0.0625)
         .contrast(30)
         .luminanceToAlpha()
         .scaleEffect(y: 40)
@@ -1535,12 +1537,6 @@ struct LukIslandStrip<Content: View>: View {
         .frame(width: viewport, height: length)
         .clipped()
         .environment(\.layoutDirection, .leftToRight)
-        // 先把同一条进度边缘分到一侧，再取它与相邻投影的差，避免两格同时半亮。
-        .background(Color.black)
-        .compositingGroup()
-        .brightness(-0.0625)
-        .contrast(256)
-        .luminanceToAlpha()
       Color.clear.frame(height: slot)
     }
     .frame(width: viewport)
