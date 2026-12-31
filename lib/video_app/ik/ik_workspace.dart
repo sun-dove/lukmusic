@@ -207,10 +207,12 @@ class _WorkspaceFrameState extends State<_WorkspaceFrame> {
       height: 32,
       semanticLabel: IkVersion.name,
     );
-    return Padding(
-      padding: const EdgeInsets.only(right: 12),
-      child: SizedBox(
-        width: compact ? 72 : 228,
+    return Container(
+      margin: const EdgeInsets.only(right: 12),
+      width: compact ? 72 : 228,
+      // 给浮层明确的宽度，悬停提示在布局时无需反查侧栏尺寸。
+      child: Overlay.wrap(
+        clipBehavior: Clip.none,
         child: IkGlassSurface(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
           child: CustomScrollView(
@@ -518,13 +520,10 @@ class _WorkspaceFrameState extends State<_WorkspaceFrame> {
                         children: [
                           Offstage(
                             offstage: hidden,
-                            child: Overlay.wrap(
-                              clipBehavior: Clip.none,
-                              child: _sidebar(
-                                context,
-                                narrow || _collapsed,
-                                narrow,
-                              ),
+                            child: _sidebar(
+                              context,
+                              narrow || _collapsed,
+                              narrow,
                             ),
                           ),
                           Expanded(
