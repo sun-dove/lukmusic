@@ -648,6 +648,44 @@ final class LukSystemLyricsTests: XCTestCase {
   }
 
   @MainActor
+  func testRecordedLateResumeBoundsMovementAcrossDeliveryTimes() throws {
+    // 384→385。如旧回读仍在乙首，实际取景已到第 15 步，剩余约 1.018 秒。
+    let origin = Date(timeIntervalSinceReferenceDate: 820_395_869.6471951)
+    let submitted = Date(timeIntervalSinceReferenceDate: 820_395_903.948071)
+    let captured = submitted.addingTimeInterval(2.000901)
+    let position = submitted.timeIntervalSince(origin)
+    var state = try recordedState(at: position, fullTrack: true, origin: origin, firstSampleAt: position)
+    state.displayUntil = Date(timeIntervalSinceReferenceDate: 820_395_993)
+    state.islandResumeFraction = 0
+    let segments = state.renderSegments(at: captured, columns: 3, isStale: false)
+    let layers = LukIslandPage.PlaybackLayers(state: state, segments: segments, at: captured, isStale: false, animated: true)
+    let resume = try XCTUnwrap(layers.resume)
+    XCTAssertEqual(resume.positions.last?.fraction, 15.0 / 22)
+    XCTAssertEqual(layers.openingStart, origin.addingTimeInterval(37.32))
+    for rate in [60.0, 30.0, 24.0] {
+      var largest = 0.0
+      var smallest = Double.infinity
+      for delay in 0...330 {
+        let mounted = captured.addingTimeInterval(Double(delay) / 1_000)
+        var previous = 0.0
+        for frame in 0...Int(ceil(resume.duration * rate)) {
+          let elapsed = min(resume.duration, Double(frame) / rate)
+          let date = mounted.addingTimeInterval(elapsed)
+          let current = try XCTUnwrap(resume.positions.last { ($0.end ?? .distantPast) > date }?.fraction)
+          let entry = resume.entry(at: current)
+          let x = 282 * (entry + (current - entry) * elapsed / resume.duration)
+          largest = max(largest, x - previous)
+          smallest = min(smallest, x - previous)
+          previous = x
+        }
+      }
+      print("3112 乙行第 15 步，模拟 \(rate) Hz，331 种上屏延迟，最小 \(smallest)，最大 \(largest) px")
+      XCTAssertGreaterThanOrEqual(smallest, 0)
+      XCTAssertLessThanOrEqual(largest, 28.5)
+    }
+  }
+
+  @MainActor
   func testRecordedSwitcherUsesAbsoluteStartDatesThroughDelayedCapture() throws {
     typealias Segment = LukIslandPage.Segment
     let origin = Date(timeIntervalSinceReferenceDate: 820_395_681.0951859)
@@ -2390,8 +2428,9 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertTrue(endings.claim("original"))
     XCTAssertTrue(endings.hasStarted("original"))
     XCTAssertFalse(endings.onlyLocal("replacement"))
-    endings.finish("original")
+    endings.finish("original", onDiscard: true)
     XCTAssertTrue(endings.onlyLocal("replacement"))
+    XCTAssertTrue(endings.hasStarted("original"))
     XCTAssertNil(gate.pendingCheck(for: "main"))
     gate.activate("main", role: .windowApplication, observedOpen: true)
     gate.disconnect("main", role: .windowApplication, ids: ["replacement"])
@@ -2400,6 +2439,8 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertTrue(gate.take("main", role: .windowApplication, current: current).isEmpty)
     endings.ended("replacement")
     XCTAssertFalse(endings.onlyLocal("replacement"))
+    endings.terminating = true
+    XCTAssertFalse(endings.claim("original"), "正式丢弃先返回，终止枚举不可重复结束")
   }
 
   func testSceneTerminationConsumesUnresolvedDisconnectOnlyOnce() throws {

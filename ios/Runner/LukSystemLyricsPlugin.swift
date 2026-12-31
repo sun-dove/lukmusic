@@ -137,9 +137,10 @@ struct LukLyricsEndings {
     started.insert(id).inserted
   }
 
-  mutating func finish(_ id: String) {
+  mutating func finish(_ id: String, onDiscard: Bool = false) {
     ended(id)
-    if !terminating { started.remove(id) }
+    // 正式丢弃可能早于终止通知。即使系统还列出旧句柄，也不能再次结束同一 ID。
+    if !terminating && !onDiscard { started.remove(id) }
   }
 }
 #endif
@@ -1301,7 +1302,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #endif
       await old.end(ActivityContent(state: .retired, staleDate: nil), dismissalPolicy: .immediate)
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
-      Self.endings.finish(old.id)
+      Self.endings.finish(old.id, onDiscard: onDiscard)
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("activity.end.return", old)

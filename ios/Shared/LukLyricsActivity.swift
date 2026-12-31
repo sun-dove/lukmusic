@@ -990,7 +990,8 @@ struct LukIslandPage: View {
       "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
       "scheduledRow=\(parts.first?.scheduledRow ?? -1) direct=\(positions.count) first=\(positions.last?.fraction ?? -1) " +
       "sliding=\(layers.slide != nil) catchUp=\(layers.resume?.duration ?? 0) opening=\(layers.opening.count) " +
-      "reveal=\(layers.projectionStart?.timeIntervalSinceReferenceDate ?? 0) fixed=\(layers.fixed.count)"
+      "reveal=\(layers.projectionStart?.timeIntervalSinceReferenceDate ?? 0) fixed=\(layers.fixed.count) " +
+      "reduceMotion=\(reduceMotion) reducedLuminance=\(reducedLuminance)"
     Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
   }
 #endif
@@ -1187,7 +1188,10 @@ struct LukIslandPage: View {
             let coveredUntil = positions.first?.end, coveredUntil.timeIntervalSince(date) >= 0.4 else { return nil }
       entryScale = step / (1 - frozen)
       fraction = frozen
-      duration = min(0.9, coveredUntil.timeIntervalSince(date) / 2)
+      // 错过暂停后大半行程时，留更多时间追到实测位置。至少给迟到上屏留出三分之一。
+      let missed = (first - frozen) / (1 - frozen)
+      let share = min(2.0 / 3.0, max(0.5, missed))
+      duration = min(0.9, coveredUntil.timeIntervalSince(date) * share)
     }
 
     // 归档交接时动画可停在起点，日期仍会前进。把暂停到行尾的行程按比例压入第一格，
