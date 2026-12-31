@@ -1060,9 +1060,9 @@ struct LukIslandPage: View {
             LukIslandPositions(positions: opening) { fixedLine($0, distance: distance, viewport: viewport) }
           }
         }
-        // 容器在暂停时也存在。每个可能上屏的字位从同一冻结位置入场，日期遮罩照常撤下旧格。
+        // 容器在暂停时也存在。入场只移动本句，日期遮罩照常撤下旧格。
         let distance = positions.last.map { overflow($0.text, viewport: viewport) } ?? 0
-        LukIslandPositions(positions: positions, distance: distance, from: resume?.fraction) { part in
+        LukIslandPositions(positions: positions, distance: distance, resume: resume) { part in
           lyricText(part.text)
             .frame(width: viewport + distance, height: 13, alignment: distance > 0 ? .leading : .center)
         }
@@ -1128,6 +1128,7 @@ struct LukIslandPage: View {
     let fraction: Double
     let duration: TimeInterval
     let positions: [Segment]
+    private let entryScale: Double
 
     @MainActor
     init?(state: LukLyricsActivity.ContentState, layers: [Segment], at date: Date) {
@@ -1136,9 +1137,17 @@ struct LukIslandPage: View {
             let row = state.islandMotion?.lineIndex, current.scheduledRow == row,
             current.text == state.lyricLabel, end.timeIntervalSince(date) >= 0.4 else { return nil }
       positions = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil)
-      guard let first = positions.last?.fraction, first - frozen > 1 / Double(strip.count) else { return nil }
+      let step = 1 / Double(strip.count)
+      guard let first = positions.last?.fraction, first - frozen > step else { return nil }
+      entryScale = step / (1 - frozen)
       fraction = frozen
       duration = min(0.9, end.timeIntervalSince(date) / 2)
+    }
+
+    // 归档交接时动画可停在起点，日期仍会前进。把暂停到行尾的行程按比例压入第一格，
+    // 让每次换格都向前，并使同一绝对字位在重复取景时起点相同。
+    func entry(at target: Double) -> Double {
+      fraction + (target - fraction) * entryScale
     }
   }
 
@@ -1344,14 +1353,15 @@ struct LukIslandPage: View {
 struct LukIslandPositions<Content: View>: View {
   let positions: [LukLyricsActivity.ContentState.DisplaySegment]
   var distance: CGFloat = 0
-  var from: Double?
+  var resume: LukIslandPage.Resume?
   @ViewBuilder var content: (LukLyricsActivity.ContentState.DisplaySegment) -> Content
 
   var body: some View {
     ZStack(alignment: .leading) {
       ForEach(positions, id: \.end) { part in
-        let offset = distance * CGFloat(part.fraction ?? 0)
-        let travel = from.map { max(0, offset - distance * CGFloat($0)) } ?? 0
+        let target = part.fraction ?? 0
+        let offset = distance * CGFloat(target)
+        let travel = resume.map { distance * CGFloat(target - $0.entry(at: target)) } ?? 0
         content(part)
           .clipped()
           .background(Color.black)

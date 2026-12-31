@@ -621,6 +621,20 @@ final class LukSystemLyricsTests: XCTestCase {
         let resume = try XCTUnwrap(LukIslandPage.Resume(state: decoded, layers: layers, at: built))
         let strip = try XCTUnwrap(layers.last?.strip)
         XCTAssertEqual(resume.fraction, frozen)
+        var entry = frozen
+        for part in resume.positions.reversed() {
+          let target = try XCTUnwrap(part.fraction)
+          let start = resume.entry(at: target)
+          XCTAssertGreaterThan(start, entry)
+          XCTAssertLessThan(start, target)
+          entry = start
+        }
+        XCTAssertEqual(entry - frozen, 1 / Double(strip.count), accuracy: 0.000001)
+        let retaken = try XCTUnwrap(LukIslandPage.Resume(state: decoded, layers: layers, at: built.addingTimeInterval(0.25)))
+        for part in retaken.positions {
+          let target = try XCTUnwrap(part.fraction)
+          XCTAssertEqual(retaken.entry(at: target), resume.entry(at: target))
+        }
         XCTAssertEqual(try XCTUnwrap(resume.positions.first?.end).timeIntervalSince(change), 0, accuracy: 0.000001)
         XCTAssertNil(LukIslandPage.Resume(state: next, layers: layers, at: built))
         let future = layers.dropLast()
@@ -642,11 +656,12 @@ final class LukSystemLyricsTests: XCTestCase {
           XCTAssertGreaterThan(mounted, built)
           let distance = row == 4 ? 333.0 : 282.0
           var last = distance * frozen
-          for frame in 0...Int(resume.duration * 60) {
-            let elapsed = Double(frame) / 60
+          for frame in 0...Int(ceil(resume.duration * 60)) {
+            let elapsed = min(resume.duration, Double(frame) / 60)
             let now = mounted.addingTimeInterval(elapsed)
             let current = try XCTUnwrap(resume.positions.last { ($0.end ?? .distantPast) > now }?.fraction)
-            let x = distance * (frozen + (current - frozen) * elapsed / resume.duration)
+            let from = resume.entry(at: current)
+            let x = distance * (from + (current - from) * elapsed / resume.duration)
             XCTAssertGreaterThanOrEqual(x, last)
             XCTAssertLessThan(x - last, 28)
             last = x
@@ -1194,13 +1209,14 @@ final class LukSystemLyricsTests: XCTestCase {
       let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
       let wait = due.timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+      let began = Date.now
       let lit = try capture()
       let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
       let expected = expectedWidth(elapsed)
       let delta = lit.symmetricDifference(previous).count
-      print(String(format: "单次挂载 %.3f 秒，宽度 %d px，亮点 %d，变化 %d",
-                   Date.now.timeIntervalSince(start), width, lit.count, delta))
+      print(String(format: "单次挂载 %.3f～%.3f 秒，宽度 %d px，亮点 %d，变化 %d",
+                   began.timeIntervalSince(start), lastCapture.timeIntervalSince(start), width, lit.count, delta))
       XCTAssertTrue(expected.contains(width), "单次挂载 \(elapsed) 秒，亮字宽度 \(width) px")
       XCTAssertGreaterThan(delta, 35, "单次挂载 \(elapsed) 秒")
       if !pausedInk.isEmpty {
