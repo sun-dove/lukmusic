@@ -1,3 +1,8 @@
+import 'dart:ui' as ui;
+import 'dart:math' as math;
+
+import 'ik_glass.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
@@ -10,6 +15,29 @@ abstract final class IkLyricStageStyle {
   static const curve = Curves.easeOutCubic;
   static const lineColorTransition = Duration(milliseconds: 420);
   static const lineColorCurve = Curves.easeInOutCubic;
+
+  static Widget depth({
+    required int distance,
+    required bool reduceMotion,
+    required Widget child,
+  }) {
+    final d = distance.clamp(0, 3);
+    final duration = reduceMotion ? Duration.zero : AppMotion.lyricLineFade;
+    final blur = reduceMotion ? 0.0 : const [0.0, .8, 1.8, 2.8][d];
+    return AnimatedOpacity(
+      opacity: reduceMotion && d != 0 ? .62 : const [1.0, .52, .32, .2][d],
+      duration: duration,
+      child: AnimatedScale(
+        duration: duration,
+        scale: reduceMotion ? 1 : const [1.0, .97, .95, .93][d],
+        child: ImageFiltered(
+          enabled: blur > 0,
+          imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          child: child,
+        ),
+      ),
+    );
+  }
 
   static Widget emphasize({
     required bool active,
@@ -125,4 +153,59 @@ class _IkLyricEmphasisState extends State<_IkLyricEmphasis>
     _scale.dispose();
     super.dispose();
   }
+}
+
+class IkInterludeDots extends StatefulWidget {
+  const IkInterludeDots({super.key, required this.playing});
+  final bool playing;
+  @override
+  State<IkInterludeDots> createState() => _IkInterludeDotsState();
+}
+
+class _IkInterludeDotsState extends State<IkInterludeDots>
+    with SingleTickerProviderStateMixin {
+  late final _beat = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(IkInterludeDots oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  void _sync() {
+    if (widget.playing && !ikReduceEffects(context)) {
+      if (!_beat.isAnimating) _beat.repeat();
+    } else {
+      _beat.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _beat.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _beat,
+    builder: (context, _) => Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (int i = 0; i < 3; i++)
+          Opacity(
+            opacity: .6 + .38 * math.sin(_beat.value * math.pi * 2 - i),
+            child: const Icon(Icons.circle, size: 12),
+          ),
+      ],
+    ),
+  );
 }

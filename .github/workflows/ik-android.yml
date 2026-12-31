@@ -2,6 +2,11 @@ name: LukMusic Android 构建
 
 on:
   workflow_dispatch:
+    inputs:
+      preview:
+        description: 构建可与正式版并存的 LukMusic Preview
+        type: boolean
+        default: false
   push:
     branches: [main, master]
     tags: ['v*']
@@ -29,6 +34,7 @@ concurrency:
 env:
   PUB_HOSTED_URL: 'https://pub.flutter-io.cn'
   VIDEO_MUSIC_BUILD: '1'
+  VIDEO_MUSIC_PREVIEW: ${{ inputs.preview && '1' || '0' }}
 
 jobs:
   android:
@@ -211,6 +217,7 @@ jobs:
           tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'
           output = Path('build/app/outputs/flutter-apk')
           version = json.loads(Path('lukmusic-version.json').read_text())
+          expected_package = 'app.videomusic.player.preview' if os.environ.get('VIDEO_MUSIC_PREVIEW') == '1' else 'app.videomusic.player'
           expected_certificate = 'e7ddc2327d50d557154d1f533201907dfe40ec5d145815792cc662bd0e5fa291'
           if (output / 'app-release.apk').exists():
               raise SystemExit('发现未分架构 APK')
@@ -225,7 +232,7 @@ jobs:
                   raise SystemExit('APK 签名与当前安装版不一致 ' + abi)
               subprocess.run([str(tools / 'zipalign'), '-c', '-P', '16', '4', str(apk)], check=True)
               badging = subprocess.check_output([str(tools / 'aapt'), 'dump', 'badging', str(apk)], text=True)
-              if "package: name='app.videomusic.player'" not in badging:
+              if f"package: name='{expected_package}'" not in badging:
                   raise SystemExit('APK 应用身份不正确 ' + abi)
               if "versionName='" + version['version'] + "'" not in badging:
                   raise SystemExit('APK 版本不正确 ' + abi)

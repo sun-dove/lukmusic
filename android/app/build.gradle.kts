@@ -9,6 +9,7 @@ plugins {
 }
 
 val videoAppBuild = providers.environmentVariable("VIDEO_MUSIC_BUILD").orNull == "1"
+val videoPreview = videoAppBuild && providers.environmentVariable("VIDEO_MUSIC_PREVIEW").orNull == "1"
 val videoVersion = if (videoAppBuild) {
     JsonSlurper().parse(rootProject.file("../lukmusic-version.json")) as Map<*, *>
 } else emptyMap<String, Any>()
@@ -35,8 +36,16 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (videoAppBuild) "app.videomusic.player" else "com.mconnect.mconnect"
-        manifestPlaceholders["appLabel"] = if (videoAppBuild) videoVersion["name"] as String else "Mconnect"
+        applicationId = when {
+            videoPreview -> "app.videomusic.player.preview"
+            videoAppBuild -> "app.videomusic.player"
+            else -> "com.mconnect.mconnect"
+        }
+        manifestPlaceholders["appLabel"] = when {
+            videoPreview -> "LukMusic Preview"
+            videoAppBuild -> videoVersion["name"] as String
+            else -> "Mconnect"
+        }
         manifestPlaceholders["flutterDeepLinkingEnabled"] = !videoAppBuild
         manifestPlaceholders["roundIcon"] = if (videoAppBuild) {
             "@mipmap/ic_launcher_round"

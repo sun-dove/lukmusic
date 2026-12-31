@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/widgets/music_color_picker.dart';
 import '../../../features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import '../../../l10n/ik_lyrics_style_strings.dart';
+import '../ik_glass.dart';
 import '../ik_controls.dart';
 
 /// Android 桌面歌词外观与锁图标设置，颜色及透明度变化立即同步至浮层。
@@ -28,6 +29,7 @@ class _IkAndroidFloatingLyricsAppearanceState
     extends ConsumerState<IkAndroidFloatingLyricsAppearance> {
   String? _issue;
   int _generation = 0;
+  double _radius = 56;
 
   Future<void> _change(Future<void> Function() save) async {
     final generation = ++_generation;
@@ -73,43 +75,62 @@ class _IkAndroidFloatingLyricsAppearanceState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.preview)
-            Container(
-              key: const ValueKey('android-floating-lyrics-preview'),
-              margin: const EdgeInsets.symmetric(vertical: 12),
-              padding: const EdgeInsets.all(22),
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: settings.backgroundColor.withValues(
-                  alpha: previewOpacity,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    IkLyricsStyleStrings.previewMain,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: settings.fontFamily,
-                      fontSize: settings.fontSize,
-                      color: settings.highlightColor,
-                      height: 1.5,
-                      shadows: shadow,
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: IkGlassSurface(
+                radius: _radius,
+                capsule: true,
+                color: Colors.transparent,
+                child: Container(
+                  key: const ValueKey('android-floating-lyrics-preview'),
+                  padding: const EdgeInsets.all(22),
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: settings.backgroundColor.withValues(
+                      alpha: previewOpacity,
                     ),
+                    borderRadius: BorderRadius.circular(_radius),
                   ),
-                  if (!settings.singleLine)
-                    Text(
-                      IkLyricsStyleStrings.previewNext,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: settings.fontFamily,
-                        fontSize: settings.fontSize * .75,
-                        color: settings.textColor,
-                        height: 1.5,
-                        shadows: shadow,
+                  child: Column(
+                    children: [
+                      Text(
+                        IkLyricsStyleStrings.previewMain,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: settings.fontFamily,
+                          fontSize: settings.fontSize,
+                          color: settings.highlightColor,
+                          height: 1.5,
+                          shadows: shadow,
+                        ),
                       ),
-                    ),
-                ],
+                      if (!settings.singleLine)
+                        Text(
+                          IkLyricsStyleStrings.previewNext,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: settings.fontFamily,
+                            fontSize: settings.fontSize * .75,
+                            color: settings.textColor,
+                            height: 1.5,
+                            shadows: shadow,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (widget.preview)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('预览圆角'),
+              trailing: Text('${_radius.round()} dp', style: ikFigures),
+              subtitle: Slider(
+                min: 0,
+                max: 56,
+                value: _radius,
+                onChanged: (v) => setState(() => _radius = v),
               ),
             ),
           if (widget.colorControls case final controls?)
@@ -178,7 +199,7 @@ class _IkAndroidFloatingLyricsAppearanceState
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(title),
-        trailing: Text('${(value * 100).round()}%'),
+        trailing: Text('${(value * 100).round()}%', style: ikFigures),
       ),
       Slider(
         key: ValueKey('android-floating-lyrics-$title'),

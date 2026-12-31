@@ -61,10 +61,26 @@ class MainActivity : AudioServiceActivity() {
     // shared activity only carries the wiring: see SafDocumentTreeController.
     private var safDocumentTreeController: SafDocumentTreeController? = null
 
+    private val isVideoMusic: Boolean
+        get() = packageName == "app.videomusic.player" || packageName == "app.videomusic.player.preview"
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        if (packageName == "app.videomusic.player" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (isVideoMusic) {
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lukmusic/glass")
+                .setMethodCallHandler { call, result ->
+                    if (call.method == "reduceBlur") {
+                        val memory = getSystemService(android.app.ActivityManager::class.java)
+                        val power = getSystemService(android.os.PowerManager::class.java)
+                        result.success(memory?.isLowRamDevice == true || power?.isPowerSaveMode == true)
+                    } else {
+                        result.notImplemented()
+                    }
+                }
+        }
+
+        if (isVideoMusic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = getSystemService(NotificationManager::class.java)
             val channelId = "com.mconnect.mconnect.audio"
             val channel = notificationManager.getNotificationChannel(channelId)
@@ -79,7 +95,7 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        if (packageName == "app.videomusic.player" && Build.VERSION.SDK_INT >= 26 && !flutterEngine.plugins.has(VideoLxPlugin::class.java)) {
+        if (isVideoMusic && Build.VERSION.SDK_INT >= 26 && !flutterEngine.plugins.has(VideoLxPlugin::class.java)) {
             flutterEngine.plugins.add(VideoLxPlugin())
         }
 
@@ -196,7 +212,7 @@ class MainActivity : AudioServiceActivity() {
     // 下拉通知栏、弹出权限窗口只会暂停交互，播放器仍可能可见。
     override fun onStart() {
         super.onStart()
-        if (packageName == "app.videomusic.player") {
+        if (isVideoMusic) {
             playerVisible = true
             floatingLyricsController?.setPlayerVisible(true)
         }

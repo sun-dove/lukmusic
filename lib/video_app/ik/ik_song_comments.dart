@@ -4,7 +4,8 @@ import '../../l10n/ik_song_comment_strings.dart';
 import '../../l10n/ik_recommendation_catalog_strings.dart';
 
 import 'dart:async';
-import 'dart:math' as math;
+
+import 'ik_glass.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +15,22 @@ import 'package:intl/intl.dart';
 import '../../models/song.dart';
 import '../data/song_comments.dart';
 import '../data/video_catalog.dart';
+
+final _totals = ValueNotifier(<Song, int>{});
+
+class IkCommentBadge extends StatelessWidget {
+  const IkCommentBadge({super.key, required this.song});
+  final Song song;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _totals,
+    builder: (_, totals, child) {
+      final total = totals[song];
+      return total == null ? child! : Badge.count(count: total, child: child);
+    },
+    child: const IkSongCommentIcon(),
+  );
+}
 
 class IkSongCommentIcon extends StatelessWidget {
   const IkSongCommentIcon({super.key, this.size = 24});
@@ -87,27 +104,24 @@ Future<void> showIkSongComments(
       showDragHandle: false,
       clipBehavior: Clip.antiAlias,
       constraints: const BoxConstraints(maxWidth: double.infinity),
-      builder: (context) => SafeArea(
-        top: false,
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .88,
-          child: _SongCommentsPanel(song: song),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (context) => IkGlassSurface(
+        radius: 22,
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * .88,
+            child: _SongCommentsPanel(song: song),
+          ),
         ),
       ),
     );
   }
-  return showDialog<void>(
-    context: context,
-    useRootNavigator: true,
-    builder: (context) => Dialog(
-      clipBehavior: Clip.antiAlias,
-      insetPadding: const EdgeInsets.all(20),
-      child: SizedBox(
-        width: 680,
-        height: math.min(780, MediaQuery.sizeOf(context).height - 40),
-        child: _SongCommentsPanel(song: song),
-      ),
-    ),
+  return showIkGlassDrawer(
+    context,
+    label: IkStrings.close,
+    child: _SongCommentsPanel(song: song),
   );
 }
 
@@ -182,6 +196,11 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
         _cursor = result.nextCursor;
         _hasMore = result.hasMore;
         _total = result.total;
+        if (result.total case final count?) {
+          final totals = {..._totals.value, widget.song: count};
+          if (totals.length > 32) totals.remove(totals.keys.first);
+          _totals.value = totals;
+        }
         _notice = result.notice;
       });
     } catch (error) {
@@ -325,7 +344,8 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
         controller: _scroll,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
         itemCount: _items.length + 1,
-        separatorBuilder: (context, index) => const SizedBox(height: 20),
+        separatorBuilder: (context, index) =>
+            const Divider(height: 24, thickness: .5, indent: 42),
         itemBuilder: (context, index) {
           if (index < _items.length) {
             return _CommentItem(
@@ -401,7 +421,10 @@ class _CommentItem extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final avatar = comment.avatarUrl;
     final date = comment.createdAt;
-    final secondary = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
+    final secondary = ikFigures.copyWith(
+      fontSize: 12,
+      color: colors.onSurfaceVariant,
+    );
     final placeholder = Icon(
       Icons.person_outline_rounded,
       size: 22,

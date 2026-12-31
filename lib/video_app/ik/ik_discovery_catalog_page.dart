@@ -11,7 +11,7 @@ import '../../models/platform_type.dart';
 import '../../models/playlist.dart';
 import '../data/ik_playlist_catalog_provider.dart';
 import '../ui/video_shell.dart';
-import 'ik_controls.dart';
+import 'ik_glass.dart';
 import 'mobile/ik_mobile_scope.dart';
 
 class IkDiscoveryCatalogPage extends ConsumerStatefulWidget {
@@ -143,161 +143,45 @@ class _IkDiscoveryCatalogPageState
                           ? 12
                           : 24,
                     ),
-                    if (widget.compactPlatformSelector)
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final title = Text(
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
                             IkRecommendationCatalogStrings.playlists,
-                            style: TextStyle(
-                              fontSize: refined ? 18 : 17,
-                              fontWeight: refined
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                            ),
-                          );
-                          final controls = Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (refined)
-                                PopupMenuButton<PlatformType>(
-                                  key: const Key('ik-catalog-platform-select'),
-                                  tooltip:
-                                      IkRecommendationCatalogStrings.platform,
-                                  initialValue: platform,
-                                  onSelected: (source) =>
-                                      setState(() => _selected = source),
-                                  itemBuilder: (_) => [
-                                    for (final source
-                                        in PlatformType.musicServices)
-                                      PopupMenuItem(
-                                        value: source,
-                                        child: Text(
-                                          IkPersonalDailyStrings.platformLabel(
-                                            source,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 12,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          IkPersonalDailyStrings.platformLabel(
-                                            platform,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(
-                                          Icons.expand_more_rounded,
-                                          size: 18,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                              else
-                                IkSelect<PlatformType>(
-                                  key: const Key('ik-catalog-platform-select'),
-                                  label:
-                                      IkRecommendationCatalogStrings.platform,
-                                  value: platform,
-                                  items: {
-                                    for (final source
-                                        in PlatformType.musicServices)
-                                      source:
-                                          IkPersonalDailyStrings.platformLabel(
-                                            source,
-                                          ),
-                                  },
-                                  alignToDesign: true,
-                                  dismissOnSystemBack: true,
-                                  onChanged: (source) =>
-                                      setState(() => _selected = source),
-                                ),
-                              IconButton(
-                                tooltip: IkRecommendationCatalogStrings.refresh,
-                                onPressed: state.loading
-                                    ? null
-                                    : () => unawaited(notifier.refresh()),
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 20,
-                                ),
-                              ),
-                            ],
-                          );
-                          if (mobile) {
-                            return SizedBox(
-                              width: double.infinity,
-                              child: Wrap(
-                                alignment: WrapAlignment.spaceBetween,
-                                spacing: 12,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [title, controls],
-                              ),
-                            );
-                          }
-                          final scale =
-                              MediaQuery.textScalerOf(context).scale(14) / 14;
-                          if (constraints.maxWidth < 440 * scale) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                title,
-                                const SizedBox(height: 12),
-                                controls,
-                              ],
-                            );
-                          }
-                          return Row(
-                            children: [
-                              Expanded(child: title),
-                              controls,
-                            ],
-                          );
-                        },
-                      )
-                    else ...[
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: IkRecommendationCatalogStrings.refresh,
+                          onPressed: state.loading
+                              ? null
+                              : () => unawaited(notifier.refresh()),
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: IkGlassSegments(
+                        key: const Key('ik-catalog-platform-select'),
+                        index: PlatformType.musicServices.toList().indexOf(
+                          platform,
+                        ),
+                        itemKey: (i) => ValueKey(
+                          'ik-catalog-platform-${PlatformType.musicServices.elementAt(i).name}',
+                        ),
+                        tint: ikPlatformTint(platform),
+                        onChanged: (i) => setState(
+                          () => _selected = PlatformType.musicServices
+                              .elementAt(i),
+                        ),
                         children: [
                           for (final source in PlatformType.musicServices)
-                            _CatalogPlatformTab(
-                              key: ValueKey(
-                                'ik-catalog-platform-${source.name}',
-                              ),
-                              selected: source == platform,
-                              label: IkPersonalDailyStrings.platformLabel(
-                                source,
-                              ),
-                              onTap: () => setState(() => _selected = source),
-                            ),
-                          IconButton(
-                            tooltip: IkRecommendationCatalogStrings.refresh,
-                            onPressed: state.loading
-                                ? null
-                                : () => unawaited(notifier.refresh()),
-                            icon: const Icon(Icons.refresh_rounded, size: 20),
-                          ),
+                            Text(IkPersonalDailyStrings.platformLabel(source)),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        IkRecommendationCatalogStrings.playlists,
-                        style: Theme.of(context).textTheme.titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ],
+                    ),
+                    const SizedBox(height: 12),
                     if (!refined) ...[
                       const SizedBox(height: 6),
                       Wrap(
@@ -423,6 +307,12 @@ class _IkDiscoveryCatalogPageState
                 ),
               ),
             ),
+            if (mobile)
+              SliverPadding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
+              ),
           ],
         ),
       ),
@@ -516,52 +406,6 @@ class _DiscoveryEntryCard extends StatelessWidget {
   }
 }
 
-class _CatalogPlatformTab extends StatelessWidget {
-  const _CatalogPlatformTab({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Semantics(
-      selected: selected,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                width: 2,
-                color: selected ? colors.primary : Colors.transparent,
-              ),
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? colors.primary : colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _PlaylistCard extends StatelessWidget {
   const _PlaylistCard({
     required this.playlist,
@@ -581,13 +425,12 @@ class _PlaylistCard extends StatelessWidget {
       width: width,
       child: InkWell(
         key: ValueKey('ik-catalog-${playlist.platform.name}-${playlist.id}'),
-        borderRadius: BorderRadius.circular(refined ? 8 : 12),
+        borderRadius: BorderRadius.circular(16),
         onTap: onOpen,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(refined ? 8 : 12),
+            IkArtworkCard(
               child: VideoCover(
                 url: playlist.coverUrl,
                 size: width,

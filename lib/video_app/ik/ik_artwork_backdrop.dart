@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import '../ui/video_theme.dart';
+import 'ik_glass.dart';
 
 class IkArtworkBackdrop extends StatefulWidget {
   const IkArtworkBackdrop.palette({
@@ -14,12 +15,14 @@ class IkArtworkBackdrop extends StatefulWidget {
     required this.identity,
     required this.child,
     this.enabled = true,
+    this.mesh = false,
+    this.playing = false,
   });
 
   final ImageProvider? cover;
   final String identity;
   final Widget child;
-  final bool enabled;
+  final bool enabled, mesh, playing;
 
   static bool isActive(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_ArtworkScope>()?.active ??
@@ -76,9 +79,7 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
   }
 
   bool get _eligible =>
-      widget.enabled &&
-      !_customBackground &&
-      !MediaQuery.highContrastOf(context);
+      widget.enabled && !_customBackground && !ikReduceEffects(context);
 
   @override
   void didChangeDependencies() {
@@ -214,7 +215,7 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final highContrast = MediaQuery.highContrastOf(context);
+    final highContrast = ikReduceEffects(context);
     final enabled = widget.enabled && !_customBackground;
     final colors = enabled && !highContrast ? _colors : null;
     final surface = theme.colorScheme.surface;
@@ -247,7 +248,19 @@ class _IkArtworkBackdropState extends State<IkArtworkBackdrop> {
           color: enabled && highContrast ? surface : null,
           gradient: gradient,
         ),
-        child: widget.child,
+        child: widget.mesh && enabled && !highContrast
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  IkAmbientMeshBackdrop(
+                    dominant: colors?.dominant ?? theme.colorScheme.primary,
+                    muted: colors?.muted ?? theme.colorScheme.secondary,
+                    playing: widget.playing,
+                  ),
+                  widget.child,
+                ],
+              )
+            : widget.child,
       ),
     );
   }
@@ -266,4 +279,116 @@ class _ArtworkScope extends InheritedWidget {
   @override
   bool updateShouldNotify(_ArtworkScope oldWidget) =>
       active != oldWidget.active || colors != oldWidget.colors;
+}
+
+class IkAmbientMeshBackdrop extends StatefulWidget {
+  const IkAmbientMeshBackdrop({
+    super.key,
+    required this.dominant,
+    required this.muted,
+    required this.playing,
+  });
+  final Color dominant, muted;
+  final bool playing;
+  @override
+  State<IkAmbientMeshBackdrop> createState() => _IkAmbientMeshBackdropState();
+}
+
+class _IkAmbientMeshBackdropState extends State<IkAmbientMeshBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final _phase = AnimationController.unbounded(vsync: this);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(IkAmbientMeshBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing != oldWidget.playing) _sync();
+  }
+
+  void _sync() {
+    if (ikReduceEffects(context) || IkGlassTheme.wallpaper(Theme.of(context))) {
+      _phase.stop();
+    } else if (widget.playing) {
+      _phase.repeat(min: 0, max: 1, period: const Duration(seconds: 28));
+    } else if (_phase.isAnimating) {
+      _phase.animateTo(
+        _phase.value + .014,
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeOutQuad,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = IkGlassTheme.of(context);
+    if (IkGlassTheme.wallpaper(Theme.of(context))) {
+      return const SizedBox.shrink();
+    }
+    if (ikReduceEffects(context)) return ColoredBox(color: glass.canvasBase);
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _MeshPainter(_phase, glass, widget.dominant, widget.muted),
+      ),
+    );
+  }
+}
+
+class _MeshPainter extends CustomPainter {
+  _MeshPainter(this.phase, this.glass, this.dominant, this.muted)
+    : super(repaint: phase);
+  final Animation<double> phase;
+  final IkGlassTheme glass;
+  final Color dominant, muted;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(rect, Paint()..color = glass.canvasBase);
+    final hsl = HSLColor.fromColor(dominant);
+    final colors = [
+      dominant,
+      muted,
+      hsl.withHue((hsl.hue + 32) % 360).toColor(),
+      hsl.withHue((hsl.hue + 328) % 360).toColor(),
+    ];
+    final angle = phase.value * math.pi * 2;
+    for (int i = 0; i < 4; i++) {
+      final center = Offset(
+        size.width * ((i.isEven ? .16 : .84) + .15 * math.sin(angle + i * 1.6)),
+        size.height * ((i < 2 ? .2 : .8) + .12 * math.cos(2 * angle + i)),
+      );
+      final color = HSLColor.fromColor(colors[i])
+          .withLightness(glass.dark ? .32 : .69)
+          .toColor();
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = ui.Gradient.radial(center, size.width * (.57 + .055 * i), [
+            color.withValues(alpha: .62),
+            color.withValues(alpha: 0),
+          ]),
+      );
+    }
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = glass.dark
+            ? const Color(0x5706060a)
+            : const Color(0x85f8f9fc),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MeshPainter old) =>
+      dominant != old.dominant || muted != old.muted || glass != old.glass;
 }

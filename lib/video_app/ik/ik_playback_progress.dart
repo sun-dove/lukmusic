@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'package:flutter/services.dart';
+
+import 'ik_glass.dart';
 import 'ik_lyrics_frame.dart';
 import 'ik_playback_clock.dart';
 
@@ -101,10 +104,7 @@ class _IkPlaybackProgressState extends State<IkPlaybackProgress> {
         !snapshot.pendingSeek &&
         snapshot.status != IkPlaybackClockStatus.waitingMedia &&
         snapshot.status != IkPlaybackClockStatus.unavailable;
-    final position =
-        widget.clock != null &&
-            _selected != null &&
-            (_dragging || pendingSelection)
+    final position = _selected != null && (_dragging || pendingSelection)
         ? _selected!
         : useClock
         ? snapshot.positionAt(display!.elapsed)
@@ -131,6 +131,160 @@ class _IkPlaybackProgressState extends State<IkPlaybackProgress> {
             ? null
             : (_) => setState(() => _dragging = false),
       ),
+    );
+  }
+}
+
+/// The clock and provisional seek stay in IkPlaybackProgress. Only this
+/// overlay needs pointer coordinates, including mouse hover without a seek.
+class IkLiquidSeek extends StatefulWidget {
+  const IkLiquidSeek({
+    super.key,
+    required this.slider,
+    required this.position,
+    required this.duration,
+    this.desktop = false,
+  });
+  final Slider slider;
+  final Duration position, duration;
+  final bool desktop;
+  @override
+  State<IkLiquidSeek> createState() => _IkLiquidSeekState();
+}
+
+class _IkLiquidSeekState extends State<IkLiquidSeek> {
+  double? _x;
+  bool _dragging = false;
+  String _stamp(Duration value) =>
+      '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final desktop = widget.desktop;
+    final active = _x != null;
+    final animation = ikReduceEffects(context)
+        ? Duration.zero
+        : AppMotion.progressExpand;
+    Widget time(Duration value) => AnimatedScale(
+      scale: active ? 1.08 : 1,
+      duration: animation,
+      child: Text(
+        _stamp(value),
+        style: ikFigures.copyWith(
+          fontSize: desktop ? 11 : 12,
+          color: active
+              ? theme.colorScheme.onSurface
+              : theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        time(widget.position),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final width = bounds.maxWidth;
+              final ratio =
+                  (((_x ?? 0) - 12) / (width - 24).clamp(1, double.infinity))
+                      .clamp(0.0, 1.0);
+              final target = widget.duration * ratio;
+              return MouseRegion(
+                onHover: desktop
+                    ? (e) => setState(() => _x = e.localPosition.dx)
+                    : null,
+                onExit: (_) {
+                  if (!_dragging) setState(() => _x = null);
+                },
+                child: Listener(
+                  onPointerDown: (e) {
+                    if (widget.slider.onChanged == null) return;
+                    if (!desktop && !ikReduceEffects(context)) {
+                      HapticFeedback.lightImpact();
+                    }
+                    setState(() {
+                      _dragging = true;
+                      _x = e.localPosition.dx;
+                    });
+                  },
+                  onPointerMove: (e) {
+                    if (_dragging) setState(() => _x = e.localPosition.dx);
+                  },
+                  onPointerUp: (_) => setState(() {
+                    _dragging = false;
+                    _x = null;
+                  }),
+                  onPointerCancel: (_) => setState(() {
+                    _dragging = false;
+                    _x = null;
+                  }),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox(
+                        height: desktop ? 24 : 48,
+                        child: TweenAnimationBuilder<double>(
+                          duration: animation,
+                          curve: Curves.easeOut,
+                          tween: Tween(
+                            end: active ? (desktop ? 7.0 : 8.0) : 4.0,
+                          ),
+                          child: widget.slider,
+                          builder: (_, height, child) => SliderTheme(
+                            data: theme.sliderTheme.copyWith(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              trackHeight: height,
+                              activeTrackColor:
+                                  theme.brightness == Brightness.dark
+                                  ? Colors.white
+                                  : theme.colorScheme.primary,
+                              inactiveTrackColor: theme.colorScheme.onSurface
+                                  .withValues(alpha: .22),
+                              overlayShape: SliderComponentShape.noOverlay,
+                              thumbShape: RoundSliderThumbShape(
+                                enabledThumbRadius: height / 2,
+                                elevation: 0,
+                                pressedElevation: 0,
+                              ),
+                            ),
+                            child: child!,
+                          ),
+                        ),
+                      ),
+                      if (active && width >= 60)
+                        Positioned(
+                          left: (_x! - 32).clamp(0.0, width - 60),
+                          bottom: desktop ? 26 : 46,
+                          child: IgnorePointer(
+                            child: IkGlassCapsule(
+                              shadow: true,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              child: Text(
+                                _stamp(target),
+                                style: ikFigures.copyWith(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        time(widget.duration),
+      ],
     );
   }
 }

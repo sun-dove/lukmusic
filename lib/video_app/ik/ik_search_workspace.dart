@@ -1,3 +1,5 @@
+import 'ik_glass.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -276,51 +278,19 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
   }
 
   Widget _platformTabs(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
+    final platforms = _resultPlatforms;
+    final selected = _selectedResultPlatform;
+    if (selected == null) return const SizedBox.shrink();
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: IkGlassSegments(
+        index: platforms.indexOf(selected),
+        tint: ikPlatformTint(selected),
+        itemKey: (i) => ValueKey('ik-search-platform-${platforms[i].name}'),
+        onChanged: (i) => setState(() => _resultPlatform = platforms[i]),
         children: [
-          for (final platform in _resultPlatforms)
-            Semantics(
-              selected: platform == _selectedResultPlatform,
-              button: true,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: TextButton(
-                  key: ValueKey('ik-search-platform-${platform.name}'),
-                  onPressed: () => setState(() => _resultPlatform = platform),
-                  style: TextButton.styleFrom(
-                    foregroundColor: platform == _selectedResultPlatform
-                        ? colors.primary
-                        : colors.onSurfaceVariant,
-                    backgroundColor: platform == _selectedResultPlatform
-                        ? colors.primary.withValues(alpha: .08)
-                        : Colors.transparent,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ExcludeSemantics(
-                        child: WindowsPlatformIcon(
-                          platform: platform,
-                          size: 18,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(IkQuickWorkspaceStrings.platformTab(platform)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          for (final platform in platforms)
+            Text(IkQuickWorkspaceStrings.platformTab(platform)),
         ],
       ),
     );
@@ -487,6 +457,18 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
           : null,
       controller: preserveScroll ? _scroll : null,
       slivers: [
+        if (mobile)
+          PinnedHeaderSliver(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: IkSearchCapsule(
+                fieldKey: const ValueKey('ik-mobile-search-field'),
+                controller: _text,
+                onSubmitted: _submitPageSearch,
+                hint: IkStrings.searchHint,
+              ),
+            ),
+          ),
         SliverPadding(
           padding: mobile
               ? const EdgeInsets.fromLTRB(16, 8, 16, 8)
@@ -506,26 +488,15 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                         : IkAlignmentStrings.searchResults(widget.search.query),
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                if (!widget.useSharedSearch || widget.searchBelowTitle) ...[
-                  if (!mobile) const SizedBox(height: 16),
-                  TextField(
-                    key: widget.searchBelowTitle
+                if (!mobile && !widget.useSharedSearch) ...[
+                  const SizedBox(height: 16),
+                  IkSearchCapsule(
+                    fieldKey: widget.searchBelowTitle
                         ? const ValueKey('ik-workspace-search')
-                        : mobile
-                        ? const ValueKey('ik-mobile-search-field')
                         : null,
                     controller: _text,
-                    textInputAction: TextInputAction.search,
                     onSubmitted: _submitPageSearch,
-                    decoration: InputDecoration(
-                      hintText: IkStrings.searchHint,
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: IconButton(
-                        tooltip: VideoStrings.search,
-                        onPressed: () => _submitPageSearch(_text.text),
-                        icon: const Icon(Icons.arrow_forward),
-                      ),
-                    ),
+                    hint: IkStrings.searchHint,
                   ),
                 ],
                 if (_showSearchHistory) ...[
@@ -675,6 +646,12 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                 ),
               ),
             ],
+        if (mobile)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.paddingOf(context).bottom,
+            ),
+          ),
       ],
     );
     if (!preserveScroll) return scrollView;
@@ -840,12 +817,19 @@ class _IkSearchWorkspaceState extends State<IkSearchWorkspace> {
                             ? widget.hotTerms.take(10)
                             : widget.hotTerms)
                       ActionChip(
-                        side: widget.compactDiscovery ? BorderSide.none : null,
-                        backgroundColor: widget.compactDiscovery
-                            ? colors.surfaceContainerHighest.withValues(
-                                alpha: .35,
+                        shape: const StadiumBorder(),
+                        avatar: widget.hotTerms.indexOf(term) < 3
+                            ? Icon(
+                                Icons.local_fire_department_rounded,
+                                size: 17,
+                                color: colors.primary,
                               )
                             : null,
+                        side: BorderSide(
+                          color: IkGlassTheme.of(context).specularEdge,
+                          width: .5,
+                        ),
+                        backgroundColor: IkGlassTheme.of(context).capsuleGlass,
                         label: widget.compactDiscovery && !mobile
                             ? Text(
                                 term,

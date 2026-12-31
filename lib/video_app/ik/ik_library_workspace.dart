@@ -1,3 +1,10 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../features/download/presentation/providers/download_provider.dart';
+import '../../features/local_music/presentation/providers/local_music_provider.dart';
+import '../../features/smart_playlists/presentation/providers/smart_playlists_provider.dart';
+import 'ik_glass.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../features/library/presentation/pages/platform_playlists_page.dart';
@@ -320,6 +327,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                     _heading(context),
                   if (!compactDetails)
                     SizedBox(height: desktop || compact ? 4 : 20),
+                  if (mobile != null && _category == 'likes') _summary(context),
                   if (compact)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -338,39 +346,65 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                   _visited.contains(category)
                       ? KeyedSubtree(
                           key: ValueKey('ik-library-content-$category'),
-                          child: switch (category) {
-                            'playlists' =>
-                              desktop
-                                  ? PlatformPlaylistsPage.desktopEmbedded(
-                                      jsonFormatLabel: IkStrings.playlistJson,
-                                      playlistArtwork: widget.playlistArtwork,
-                                    )
-                                  : compactDetails
-                                  ? PlatformPlaylistsPage.mobileEmbedded(
-                                      jsonFormatLabel: IkStrings.playlistJson,
-                                      playlistArtwork: widget.playlistArtwork,
-                                      onImport: () =>
-                                          widget.onNavigate('/import-playlist'),
-                                    )
-                                  : widget.simplifySources
-                                  ? PlatformPlaylistsPage.compactEmbedded(
-                                      jsonFormatLabel: IkStrings.playlistJson,
-                                      playlistArtwork: widget.playlistArtwork,
-                                    )
-                                  : PlatformPlaylistsPage.embedded(
-                                      jsonFormatLabel: IkStrings.playlistJson,
-                                      playlistArtwork: widget.playlistArtwork,
-                                    ),
-                            'local' =>
-                              desktop || mobile?.refinedPages == true
-                                  ? const LocalMusicPage.desktopEmbedded()
-                                  : const LocalMusicPage.embedded(),
-                            'downloads' => widget.downloadsBuilder!(context),
-                            'smart' => const SmartPlaylistsPage.embedded(
-                              safeDelete: true,
-                            ),
-                            _ => _likes(context, includeHeading: false),
-                          },
+                          child: Builder(
+                            builder: (context) {
+                              final page = switch (category) {
+                                'playlists' =>
+                                  desktop
+                                      ? PlatformPlaylistsPage.desktopEmbedded(
+                                          jsonFormatLabel:
+                                              IkStrings.playlistJson,
+                                          playlistArtwork:
+                                              widget.playlistArtwork,
+                                        )
+                                      : compactDetails
+                                      ? PlatformPlaylistsPage.mobileEmbedded(
+                                          jsonFormatLabel:
+                                              IkStrings.playlistJson,
+                                          playlistArtwork:
+                                              widget.playlistArtwork,
+                                          onImport: () => widget.onNavigate(
+                                            '/import-playlist',
+                                          ),
+                                        )
+                                      : widget.simplifySources
+                                      ? PlatformPlaylistsPage.compactEmbedded(
+                                          jsonFormatLabel:
+                                              IkStrings.playlistJson,
+                                          playlistArtwork:
+                                              widget.playlistArtwork,
+                                        )
+                                      : PlatformPlaylistsPage.embedded(
+                                          jsonFormatLabel:
+                                              IkStrings.playlistJson,
+                                          playlistArtwork:
+                                              widget.playlistArtwork,
+                                        ),
+                                'local' =>
+                                  desktop || mobile?.refinedPages == true
+                                      ? const LocalMusicPage.desktopEmbedded()
+                                      : const LocalMusicPage.embedded(),
+                                'downloads' => widget.downloadsBuilder!(
+                                  context,
+                                ),
+                                'smart' => const SmartPlaylistsPage.embedded(
+                                  safeDelete: true,
+                                ),
+                                _ => _likes(context, includeHeading: false),
+                              };
+                              if (category != 'playlists') return page;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: IkGlassSurface(
+                                  blur: false,
+                                  noise: false,
+                                  child: page,
+                                ),
+                              );
+                            },
+                          ),
                         )
                       : const SizedBox.shrink(),
               ],
@@ -381,7 +415,14 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                 headerSliverBuilder: (context, innerBoxIsScrolled) => [
                   SliverToBoxAdapter(child: header),
                 ],
-                body: content,
+                body: Padding(
+                  padding: EdgeInsets.only(
+                    bottom: _category == 'likes'
+                        ? 0
+                        : MediaQuery.paddingOf(context).bottom,
+                  ),
+                  child: content,
+                ),
               );
             }
             return Column(
@@ -574,6 +615,24 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                   ),
                   const Divider(height: 24),
                 ],
+                if (!mobile && includeHeading) _summary(context),
+                if (refined)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: IkGlassSurface(
+                      blur: false,
+                      noise: false,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          for (final platform in _syncPlatforms)
+                            _compactSyncControl(platform),
+                        ],
+                      ),
+                    ),
+                  ),
                 if (compactSearch)
                   IkMobileCollapsibleTrackSearch(
                     query: _trackQuery,
@@ -821,13 +880,110 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
             );
           },
         ),
-        const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+        SliverPadding(
+          padding: EdgeInsets.only(
+            bottom: 24 + (mobile ? MediaQuery.paddingOf(context).bottom : 0),
+          ),
+        ),
       ],
     );
     return compactSearch
         ? IkTrackQueryScope(query: _trackQuery, child: content)
         : content;
   }
+
+  Widget _summary(BuildContext context) => Consumer(
+    builder: (context, ref, _) {
+      if (!Visibility.of(context)) return const SizedBox.shrink();
+      final cards = [
+        (
+          'likes',
+          IkWorkspaceStrings.likes,
+          Icons.favorite_rounded,
+          widget.localLikes.length,
+        ),
+        (
+          'local',
+          VideoStrings.localMusic,
+          Icons.folder_rounded,
+          ref.watch(localMusicProvider.select((v) => v.tracks.length)),
+        ),
+        (
+          'smart',
+          IkStrings.smart,
+          Icons.auto_awesome_rounded,
+          ref.watch(smartPlaylistsProvider.select((v) => v.rules.length)),
+        ),
+        (
+          'downloads',
+          IkWorkspaceStrings.downloads,
+          Icons.download_rounded,
+          ref.watch(downloadProvider.select((v) => v.tasks.length)),
+        ),
+      ];
+      return LayoutBuilder(
+        builder: (context, bounds) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              for (final card in cards)
+                SizedBox(
+                  width: (bounds.maxWidth - 12) / 2,
+                  child: IkGlassSurface(
+                    blur: false,
+                    noise: false,
+                    child: InkWell(
+                      onTap: () {
+                        if (card.$1 == 'downloads' &&
+                            widget.downloadsBuilder == null) {
+                          widget.onDownloads();
+                          return;
+                        }
+                        setState(() {
+                          _category = card.$1;
+                          _visited.add(card.$1);
+                        });
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  card.$3,
+                                  color: Theme.of(context).colorScheme.primary,
+                                  size: 22,
+                                ),
+                                const Spacer(),
+                                Text(
+                                  '${card.$4}',
+                                  style: ikFigures.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              card.$2,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 
   Widget _syncIssue(
     BuildContext context,
@@ -944,7 +1100,12 @@ class _IkCompactSyncControlState extends State<_IkCompactSyncControl> {
               height: 13,
               child: CircularProgressIndicator(strokeWidth: 1.5),
             )
-          : const Icon(Icons.sync_rounded, size: 16),
+          : Badge(
+              backgroundColor: hasIssue
+                  ? const Color(0xffffd60a)
+                  : const Color(0xff30d158),
+              child: const Icon(Icons.sync_rounded, size: 16),
+            ),
       label: Text(
         '${widget.busy ? IkQuickWorkspaceStrings.syncing : IkWorkspaceStrings.sync} · ${IkQuickWorkspaceStrings.platformTab(widget.platform)}',
       ),

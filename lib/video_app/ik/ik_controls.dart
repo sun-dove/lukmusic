@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'ik_glass.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import 'mobile/ik_mobile_scope.dart';
 
@@ -56,56 +57,65 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
       onOpen: backMenu == null ? null : _refreshMenuBack,
       onClose: backMenu == null ? null : _refreshMenuBack,
       childFocusNode: _focus,
-      style: MenuStyle(
-        elevation: const WidgetStatePropertyAll(8),
-        backgroundColor: WidgetStatePropertyAll(theme.colorScheme.surface),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: theme.dividerColor.withValues(alpha: .12)),
-          ),
-        ),
+      style: const MenuStyle(
+        elevation: WidgetStatePropertyAll(0),
+        backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+        surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
+        padding: WidgetStatePropertyAll(EdgeInsets.zero),
       ),
       menuChildren: [
-        for (final item in widget.items.entries)
-          MenuItemButton(
-            onPressed: () {
-              widget.onChanged(item.key);
-              _focus.requestFocus();
-            },
-            trailingIcon: item.key == widget.value
-                ? Icon(
-                    Icons.check_rounded,
-                    size: 18,
-                    color: theme.colorScheme.primary,
-                  )
-                : const SizedBox(width: 18),
-            style: ButtonStyle(
-              minimumSize: WidgetStatePropertyAll(Size(180, refined ? 48 : 42)),
-              backgroundColor: item.key == widget.value
-                  ? WidgetStatePropertyAll(
-                      theme.colorScheme.primary.withValues(alpha: .09),
-                    )
-                  : null,
-              foregroundColor: item.key == widget.value
-                  ? WidgetStatePropertyAll(theme.colorScheme.primary)
-                  : null,
-              shape: WidgetStatePropertyAll(
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-              ),
-            ),
-            child: Text(
-              item.value,
-              style: widget.alignToDesign
-                  ? theme.textTheme.labelLarge?.copyWith(
-                      fontSize: 13,
-                      inherit: true,
-                    )
-                  : const TextStyle(fontSize: 13),
+        IkGlassSurface(
+          padding: const EdgeInsets.all(6),
+          child: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final item in widget.items.entries)
+                  MenuItemButton(
+                    onPressed: () {
+                      widget.onChanged(item.key);
+                      _focus.requestFocus();
+                    },
+                    trailingIcon: item.key == widget.value
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 18,
+                            color: theme.colorScheme.primary,
+                          )
+                        : const SizedBox(width: 18),
+                    style: ButtonStyle(
+                      minimumSize: WidgetStatePropertyAll(
+                        Size(180, refined ? 48 : 42),
+                      ),
+                      backgroundColor: item.key == widget.value
+                          ? WidgetStatePropertyAll(
+                              theme.colorScheme.primary.withValues(alpha: .09),
+                            )
+                          : null,
+                      foregroundColor: item.key == widget.value
+                          ? WidgetStatePropertyAll(theme.colorScheme.primary)
+                          : null,
+                      shape: WidgetStatePropertyAll(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      item.value,
+                      style: widget.alignToDesign
+                          ? theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                              inherit: true,
+                            )
+                          : const TextStyle(fontSize: 13),
+                    ),
+                  ),
+              ],
             ),
           ),
+        ),
       ],
       builder: (context, controller, _) => Semantics(
         label: widget.label,
@@ -129,7 +139,7 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
                   : theme.colorScheme.outlineVariant,
             ),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(12),
             ),
             textStyle: widget.alignToDesign
                 ? theme.textTheme.labelLarge?.copyWith(
@@ -219,7 +229,9 @@ class IkSettingRow extends StatelessWidget {
       if (value != null ||
           (leading == null &&
               !_fullWidthControl &&
-              (control is Switch || control is IkSelect))) {
+              (control is Switch ||
+                  control is IkToggle ||
+                  control is IkSelect))) {
         return Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: horizontalPadding,
@@ -261,7 +273,10 @@ class IkSettingRow extends StatelessWidget {
               ],
             );
       final inline =
-          !_fullWidthControl && (control is Switch || available >= 220 * scale);
+          !_fullWidthControl &&
+          (control is Switch ||
+              control is IkToggle ||
+              available >= 220 * scale);
       return Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: horizontalPadding,
@@ -288,7 +303,8 @@ class IkSettingRow extends StatelessWidget {
       );
     }
     final inline =
-        !_fullWidthControl && (control is Switch || available >= 250 * scale);
+        !_fullWidthControl &&
+        (control is Switch || control is IkToggle || available >= 250 * scale);
     final heading = leading == null
         ? titleText
         : Row(
@@ -415,26 +431,106 @@ class IkSettingCard extends StatelessWidget {
   const IkSettingCard({super.key, required this.children});
   final List<Widget> children;
   @override
-  Widget build(BuildContext context) => Container(
-    margin: EdgeInsets.only(
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
       bottom: IkMobileScope.of(context)?.refinedPages == true ? 8 : 18,
     ),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(
-        color: Theme.of(context).colorScheme.outlineVariant
-            .withValues(alpha: .6),
+    child: IkGlassSurface(
+      blur: false,
+      noise: false,
+      child: Column(
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const Divider(height: 1, indent: 16),
+            children[i],
+          ],
+        ],
       ),
     ),
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      children: [
-        for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) const Divider(height: 1),
-          children[i],
-        ],
-      ],
-    ),
   );
+}
+
+class IkToggle extends StatefulWidget {
+  const IkToggle({
+    super.key,
+    this.switchKey,
+    required this.value,
+    required this.onChanged,
+  });
+  final Key? switchKey;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  @override
+  State<IkToggle> createState() => _IkToggleState();
+}
+
+class _IkToggleState extends State<IkToggle> {
+  bool _pressed = false;
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onChanged != null;
+    final reduce = ikReduceEffects(context);
+    final duration = reduce ? Duration.zero : AppMotion.pressScale;
+    final colors = Theme.of(context).colorScheme;
+    // Switch owns focus, keyboard, drag, accessibility and the full hit area.
+    // Only the elastic thumb is drawn over its track.
+    return Listener(
+      onPointerDown: enabled ? (_) => setState(() => _pressed = true) : null,
+      onPointerUp: (_) => setState(() => _pressed = false),
+      onPointerCancel: (_) => setState(() => _pressed = false),
+      child: Opacity(
+        opacity: enabled ? 1 : .5,
+        child: SizedBox(
+          width: 51,
+          height: 48,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Positioned.fill(
+                child: Switch(
+                  key: widget.switchKey,
+                  value: widget.value,
+                  onChanged: widget.onChanged,
+                  trackOutlineColor: const WidgetStatePropertyAll(
+                    Colors.transparent,
+                  ),
+                  activeTrackColor: const Color(0xff34c759),
+                  inactiveTrackColor: colors.onSurface.withValues(alpha: .24),
+                  thumbColor: const WidgetStatePropertyAll(Colors.transparent),
+                ),
+              ),
+              IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: AnimatedAlign(
+                    alignment: widget.value
+                        ? AlignmentDirectional.centerEnd
+                        : AlignmentDirectional.centerStart,
+                    duration: duration,
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedContainer(
+                      duration: duration,
+                      width: _pressed && !reduce ? 33 : 27,
+                      height: 27,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(99),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Colors.black26,
+                            blurRadius: 4,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

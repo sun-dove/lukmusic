@@ -5,6 +5,10 @@ import '../../../l10n/ik_mobile_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
 import '../../../l10n/video_strings.dart';
 import '../../ios/ios_ui_capabilities.dart';
+
+import 'package:flutter/services.dart';
+
+import '../ik_glass.dart';
 import 'ik_mobile_scope.dart';
 
 bool ikMobileListRouteShowsMiniPlayer(String path) {
@@ -60,12 +64,33 @@ class IkMobileShell extends StatelessWidget {
   final Widget? routeBody;
 
   @override
+  Widget build(BuildContext context) => _MobileFrame(shell: this);
+}
+
+class _MobileFrame extends StatefulWidget {
+  const _MobileFrame({required this.shell});
+  final IkMobileShell shell;
+  @override
+  State<_MobileFrame> createState() => _MobileFrameState();
+}
+
+class _MobileFrameState extends State<_MobileFrame> {
+  final _collapsed = <int>{};
+
+  @override
   Widget build(BuildContext context) {
+    final shell = widget.shell;
+    final index = shell.index;
+    final showRouteBody = shell.showRouteBody;
+    final routeBody = shell.routeBody;
+    final routeMiniPlayer = shell.routeMiniPlayer;
+    final secondaryMiniPlayer = shell.secondaryMiniPlayer;
+    final onBack = shell.onBack;
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final primary = index < 3;
     final theme = Theme.of(context);
     final media = MediaQuery.of(context);
-    // 导航文字自身还有 10px 底部内边距，iPhone 手势区再保留最多 16px。
+    // 悬浮胶囊外另留 12px，iPhone 手势区最多再保留 16px。
     final navigationMedia = ikIosUiEnabled
         ? media.copyWith(
             padding: media.padding.copyWith(
@@ -85,182 +110,318 @@ class IkMobileShell extends StatelessWidget {
       Icons.search_rounded,
       Icons.library_music_outlined,
     ];
-    return PopScope(
-      canPop: showRouteBody || primary || keyboard,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && !showRouteBody && !primary && !keyboard) {
-          onBack();
-        }
-      },
-      child: Stack(
-        key: const ValueKey('ik-mobile-shell'),
-        fit: StackFit.expand,
-        children: [
-          Offstage(
-            offstage: showRouteBody,
-            child: TickerMode(
-              enabled: !showRouteBody,
-              child: Scaffold(
-                appBar: AppBar(
-                  automaticallyImplyLeading: false,
-                  leading: primary ? null : BackButton(onPressed: onBack),
-                  title: Text(titles[index]),
-                  titleTextStyle: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                  actions: primary
-                      ? [
-                          if (index == 2 && onRecent != null)
-                            IconButton(
-                              key: const ValueKey('ik-mobile-recent-entry'),
-                              tooltip: IkStrings.history,
-                              onPressed: onRecent,
-                              icon: const Icon(Icons.history_rounded),
-                            ),
-                          IconButton(
-                            key: const ValueKey('ik-mobile-settings'),
-                            tooltip: IkWorkspaceStrings.settings,
-                            onPressed: onSettings,
-                            icon: const Icon(Icons.tune_rounded),
-                          ),
-                          if (IkMobileScope.of(context)?.refinedPages != true)
-                            IconButton(
-                              tooltip: IkMobileStrings.accounts,
-                              onPressed: onAccount,
-                              icon: const Icon(Icons.person_outline_rounded),
-                            ),
-                          const SizedBox(width: 8),
-                        ]
-                      : null,
-                ),
-                body: SafeArea(
-                  top: false,
-                  bottom: !primary || keyboard,
-                  child: IndexedStack(index: index, children: pages),
-                ),
-                bottomNavigationBar: primary && !keyboard
-                    ? ColoredBox(
-                        color: ikIosUiEnabled
-                            ? theme.colorScheme.surface
-                            : Colors.transparent,
-                        child: MediaQuery(
-                          data: navigationMedia,
-                          child: SafeArea(
-                            top: false,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                miniPlayer,
-                                Material(
-                                  key: const ValueKey('ik-mobile-navigation'),
-                                  color: theme.colorScheme.surface,
-                                  child: Row(
+    final collapsed = _collapsed.contains(index);
+    final reduce = ikReduceEffects(context);
+    final bottomInset = primary && !keyboard
+        ? 152.0 + navigationMedia.padding.bottom
+        : 0.0;
+    final duration = reduce ? Duration.zero : AppMotion.tabIndicator;
+    final overlay =
+        (theme.brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark)
+            .copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarDividerColor: Colors.transparent,
+              systemNavigationBarContrastEnforced: false,
+            );
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlay,
+      child: IkMenuBackdrop(
+        child: PopScope(
+          canPop: showRouteBody || primary || keyboard,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop && !showRouteBody && !primary && !keyboard) {
+              onBack();
+            }
+          },
+          child: Stack(
+            key: const ValueKey('ik-mobile-shell'),
+            fit: StackFit.expand,
+            children: [
+              Offstage(
+                offstage: showRouteBody,
+                child: TickerMode(
+                  enabled: !showRouteBody,
+                  child: Scaffold(
+                    body: SafeArea(
+                      bottom: !primary || keyboard,
+                      child: Stack(
+                        children: [
+                          Column(
+                            children: [
+                              AnimatedContainer(
+                                duration: duration,
+                                height: primary && !collapsed ? 68 : 52,
+                              ),
+                              Expanded(
+                                child: MediaQuery(
+                                  data: MediaQuery.of(context)
+                                      .removePadding(removeTop: true)
+                                      .copyWith(
+                                        padding: EdgeInsets.only(
+                                          bottom: bottomInset,
+                                        ),
+                                      ),
+                                  child: IndexedStack(
+                                    index: index,
                                     children: [
                                       for (
-                                        var destination = 0;
-                                        destination < 3;
-                                        destination++
+                                        var i = 0;
+                                        i < shell.pages.length;
+                                        i++
                                       )
-                                        Expanded(
-                                          child: Semantics(
-                                            selected: index == destination,
-                                            child: InkWell(
-                                              key: ValueKey(
-                                                'ik-mobile-nav-$destination',
-                                              ),
-                                              onTap: () =>
-                                                  onSelect(destination),
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      vertical: 10,
-                                                    ),
-                                                child: Column(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Container(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 16,
-                                                            vertical: 5,
-                                                          ),
-                                                      decoration: BoxDecoration(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              20,
-                                                            ),
-                                                        color:
-                                                            index == destination
-                                                            ? theme
-                                                                  .colorScheme
-                                                                  .primaryContainer
-                                                            : Colors
-                                                                  .transparent,
-                                                      ),
-                                                      child: Icon(
-                                                        icons[destination],
-                                                        size: 22,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 3),
-                                                    Text(
-                                                      titles[destination],
-                                                      style: theme
-                                                          .textTheme
-                                                          .labelMedium,
-                                                    ),
-                                                  ],
+                                        NotificationListener<
+                                          ScrollNotification
+                                        >(
+                                          onNotification: (event) {
+                                            if (i == index &&
+                                                primary &&
+                                                event.depth == 0 &&
+                                                event.metrics.axis ==
+                                                    Axis.vertical) {
+                                              final compact =
+                                                  event.metrics.pixels > 28;
+                                              if (compact !=
+                                                  _collapsed.contains(i)) {
+                                                setState(() {
+                                                  if (compact) {
+                                                    _collapsed.add(i);
+                                                  } else {
+                                                    _collapsed.remove(i);
+                                                  }
+                                                });
+                                              }
+                                            }
+                                            return false;
+                                          },
+                                          child: TweenAnimationBuilder<double>(
+                                            tween: Tween(
+                                              begin: 0,
+                                              end: i == index ? 1 : 0,
+                                            ),
+                                            duration: reduce || i < 3
+                                                ? Duration.zero
+                                                : AppMotion.routeForward,
+                                            curve: AppMotion.routeCurve,
+                                            child: shell.pages[i],
+                                            builder: (_, t, child) =>
+                                                Transform.translate(
+                                                  offset: Offset(
+                                                    14 * (1 - t),
+                                                    0,
+                                                  ),
+                                                  child: Transform.scale(
+                                                    scale: .98 + .02 * t,
+                                                    child: child,
+                                                  ),
                                                 ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          AnimatedContainer(
+                            duration: duration,
+                            height: primary && !collapsed ? 68 : 52,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (collapsed || !primary)
+                                  const IkGlassSurface(
+                                    radius: 0,
+                                    child: SizedBox.expand(),
+                                  ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      if (!primary)
+                                        BackButton(onPressed: onBack),
+                                      Expanded(
+                                        child: AnimatedAlign(
+                                          duration: duration,
+                                          alignment: collapsed || !primary
+                                              ? Alignment.center
+                                              : Alignment.centerLeft,
+                                          child: AnimatedDefaultTextStyle(
+                                            duration: duration,
+                                            style: (collapsed || !primary
+                                                ? theme.textTheme.titleMedium
+                                                : theme
+                                                      .textTheme
+                                                      .headlineMedium)!,
+                                            child: Padding(
+                                              padding: EdgeInsets.only(
+                                                left: collapsed ? 48 : 4,
+                                              ),
+                                              child: Text(
+                                                titles[index],
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
                                           ),
                                         ),
+                                      ),
+                                      if (primary) ...[
+                                        if (index == 2 &&
+                                            shell.onRecent != null)
+                                          IkSpecularButton(
+                                            key: const ValueKey(
+                                              'ik-mobile-recent-entry',
+                                            ),
+                                            tooltip: IkStrings.history,
+                                            onPressed: shell.onRecent,
+                                            child: const Icon(
+                                              Icons.history_rounded,
+                                            ),
+                                          ),
+                                        IkSpecularButton(
+                                          key: const ValueKey(
+                                            'ik-mobile-settings',
+                                          ),
+                                          tooltip: IkWorkspaceStrings.settings,
+                                          onPressed: shell.onSettings,
+                                          child: const Icon(Icons.tune_rounded),
+                                        ),
+                                        if (IkMobileScope.of(context)
+                                                ?.refinedPages !=
+                                            true)
+                                          IkSpecularButton(
+                                            tooltip: IkMobileStrings.accounts,
+                                            onPressed: shell.onAccount,
+                                            child: const Icon(
+                                              Icons.person_outline_rounded,
+                                            ),
+                                          ),
+                                      ] else
+                                        const SizedBox(width: 48),
                                     ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ),
-                      )
-                    : index == 3 && !keyboard && secondaryMiniPlayer != null
-                    ? ColoredBox(
-                        color: theme.colorScheme.surface,
-                        child: MediaQuery(
-                          data: navigationMedia,
-                          child: SafeArea(
-                            top: false,
-                            child: secondaryMiniPlayer!,
-                          ),
-                        ),
-                      )
-                    : null,
-              ),
-            ),
-          ),
-          if (routeBody != null)
-            Offstage(
-              offstage: !showRouteBody,
-              child: routeMiniPlayer == null || keyboard
-                  ? routeBody!
-                  : Column(
-                      children: [
-                        Expanded(child: routeBody!),
-                        ColoredBox(
-                          color: theme.colorScheme.surface,
-                          child: MediaQuery(
+                          if (primary &&
+                              !keyboard &&
+                              ikIosUiEnabled &&
+                              !IkGlassTheme.wallpaper(theme))
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 76 + navigationMedia.padding.bottom,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      stops: const [0, .90],
+                                      colors: [
+                                        theme.colorScheme.surface.withValues(
+                                          alpha: 0,
+                                        ),
+                                        theme.colorScheme.surface,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (primary && !keyboard)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: navigationMedia.padding.bottom,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  shell.miniPlayer,
+                                  const SizedBox(height: 10),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                    ),
+                                    child: IkGlassSegments(
+                                      key: const ValueKey(
+                                        'ik-mobile-navigation',
+                                      ),
+                                      itemKey: (destination) => ValueKey(
+                                        'ik-mobile-nav-$destination',
+                                      ),
+                                      floating: true,
+                                      bottomHitExtension: 12,
+                                      index: index,
+                                      height: 64,
+                                      onChanged: shell.onSelect,
+                                      children: [
+                                        for (var i = 0; i < 3; i++)
+                                          Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(icons[i], size: 22),
+                                              const SizedBox(height: 2),
+                                              Flexible(
+                                                child: Text(
+                                                  titles[i],
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    bottomNavigationBar:
+                        index == 3 && !keyboard && secondaryMiniPlayer != null
+                        ? MediaQuery(
                             data: navigationMedia,
                             child: SafeArea(
                               top: false,
-                              child: routeMiniPlayer!,
+                              child: secondaryMiniPlayer,
                             ),
-                          ),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+              if (routeBody != null)
+                Offstage(
+                  offstage: !showRouteBody,
+                  child: routeMiniPlayer == null || keyboard
+                      ? routeBody
+                      : Column(
+                          children: [
+                            Expanded(child: routeBody),
+                            MediaQuery(
+                              data: navigationMedia,
+                              child: SafeArea(
+                                top: false,
+                                child: routeMiniPlayer,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-            ),
-        ],
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -278,78 +439,147 @@ class IkMobileSettingsMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const sections = [
-      ('sources', IkMobileStrings.sources, Icons.radio_rounded),
-      ('audio', IkWorkspaceStrings.audio, Icons.graphic_eq_rounded),
-      ('appearance', IkWorkspaceStrings.appearance, Icons.palette_outlined),
-      ('lyrics', IkMobileStrings.lyrics, Icons.subtitles_outlined),
-      ('accounts', IkMobileStrings.accounts, Icons.person_outline_rounded),
-      ('downloads', IkWorkspaceStrings.downloads, Icons.download_outlined),
-      ('backup', IkMobileStrings.backup, Icons.backup_outlined),
-    ];
-    if (IkMobileScope.of(context)?.refinedPages == true) {
-      final theme = Theme.of(context);
-      final entries = [
-        ...sections,
+    const groups = [
+      [
+        (
+          'accounts',
+          IkMobileStrings.accounts,
+          Icons.person_rounded,
+          0xff2586ec,
+          'QQ · 网易云 · 酷狗',
+        ),
+        (
+          'sources',
+          IkMobileStrings.sources,
+          Icons.radio_rounded,
+          0xff9057d9,
+          'LX',
+        ),
         (
           'catalog',
           IkMobileStrings.sourceCatalog,
-          Icons.library_music_outlined,
-        ),
-      ];
-      return ListView.separated(
-        key: const ValueKey('ik-mobile-settings-page'),
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-        itemCount: entries.length,
-        separatorBuilder: (_, _) => const Divider(height: 1, indent: 50),
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          return ListTile(
-            key: ValueKey('ik-mobile-settings-${entry.$1}'),
-            minTileHeight: 52,
-            minVerticalPadding: 6,
-            minLeadingWidth: 24,
-            horizontalTitleGap: 12,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            leading: Icon(entry.$3, size: 21, color: theme.colorScheme.primary),
-            title: Text(entry.$2, style: theme.textTheme.bodyLarge),
-            trailing: const Icon(Icons.chevron_right_rounded, size: 20),
-            onTap: entry.$1 == 'catalog'
-                ? onSourceCatalog
-                : () => onSection(entry.$1),
-          );
-        },
-      );
-    }
-    return ListView(
-      key: const ValueKey('ik-mobile-settings-page'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-      children: [
-        for (final section in sections)
-          Card(
-            elevation: 0,
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              key: ValueKey('ik-mobile-settings-${section.$1}'),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 8,
-              ),
-              leading: Icon(
-                section.$3,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              title: Text(section.$2),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => onSection(section.$1),
-            ),
-          ),
-        ListTile(
-          title: const Text(IkMobileStrings.sourceCatalog),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: onSourceCatalog,
+          Icons.library_music_rounded,
+          0xff506cef,
+          '浏览',
         ),
       ],
+      [
+        (
+          'audio',
+          IkWorkspaceStrings.audio,
+          Icons.graphic_eq_rounded,
+          0xffed365a,
+          '音效与空间声场',
+        ),
+      ],
+      [
+        (
+          'appearance',
+          IkWorkspaceStrings.appearance,
+          Icons.palette_rounded,
+          0xfff58a20,
+          '主题与背景',
+        ),
+        (
+          'lyrics',
+          IkMobileStrings.lyrics,
+          Icons.subtitles_rounded,
+          0xff21ac89,
+          '字体与颜色',
+        ),
+      ],
+      [
+        (
+          'downloads',
+          IkWorkspaceStrings.downloads,
+          Icons.download_rounded,
+          0xff2686eb,
+          '存储',
+        ),
+        (
+          'backup',
+          IkMobileStrings.backup,
+          Icons.backup_rounded,
+          0xff677383,
+          '导入与导出',
+        ),
+      ],
+    ];
+    final theme = Theme.of(context);
+    return SingleChildScrollView(
+      key: const ValueKey('ik-mobile-settings-page'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        children: [
+          for (final group in groups)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: IkGlassSurface(
+                blur: false,
+                noise: false,
+                child: Column(
+                  children: [
+                    for (final entry in group) ...[
+                      if (entry != group.first) const Divider(indent: 56),
+                      ListTile(
+                        key: ValueKey('ik-mobile-settings-${entry.$1}'),
+                        minTileHeight: 54,
+                        minLeadingWidth: 28,
+                        horizontalTitleGap: 12,
+                        leading: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.alphaBlend(
+                                  Colors.white24,
+                                  Color(entry.$4),
+                                ),
+                                Color(entry.$4),
+                              ],
+                            ),
+                          ),
+                          child: Icon(entry.$3, color: Colors.white, size: 19),
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                entry.$2,
+                                style: theme.textTheme.bodyLarge,
+                              ),
+                            ),
+                            Flexible(
+                              child: ExcludeSemantics(
+                                child: Text(
+                                  entry.$5,
+                                  style: theme.textTheme.bodySmall,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        trailing: const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                        ),
+                        onTap: entry.$1 == 'catalog'
+                            ? onSourceCatalog
+                            : () => onSection(entry.$1),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

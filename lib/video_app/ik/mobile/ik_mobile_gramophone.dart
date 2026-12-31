@@ -91,9 +91,9 @@ class _MobileGramophoneArtwork extends StatelessWidget {
                   ),
                   turns: armLowered ? 0 : .12,
                   duration: animateArm
-                      ? const Duration(milliseconds: 300)
+                      ? const Duration(milliseconds: 280)
                       : Duration.zero,
-                  curve: Curves.easeInOutCubic,
+                  curve: Curves.easeOutCubic,
                   child: const CustomPaint(painter: _GramophoneArm()),
                 ),
               ],
@@ -383,6 +383,13 @@ class _VinylGrooves extends CustomPainter {
     for (final r in [45.3, 59.4, 71.5]) {
       canvas.drawCircle(center, r, _stroke(0xff252a29, 1.15));
     }
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius - 1),
+      -2.8,
+      1.5,
+      false,
+      _stroke(0x99ffffff, 1.5),
+    );
     canvas.drawCircle(center, 31.3, _solid(0xffbc9b65));
   }
 

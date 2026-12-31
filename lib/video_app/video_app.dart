@@ -27,6 +27,8 @@ import '../core/share/share_service.dart';
 import '../core/widgets/song_actions_sheet.dart';
 import '../features/discovery/presentation/providers/recommendations_provider.dart';
 import '../features/library/presentation/providers/likes_provider.dart';
+import '../features/search/presentation/providers/aggregated_search_provider.dart'
+    show searchHistoryProvider;
 import 'ik/ik_search.dart';
 import 'ik/ik_catalog_pages.dart';
 import 'ik/ik_home_page.dart';
@@ -37,6 +39,7 @@ import 'ik/ik_runtime.dart';
 import 'ik/ik_theme.dart';
 import 'ik/ik_windows_preview.dart';
 import 'ik/ik_workspace.dart';
+import 'ik/ik_glass.dart';
 import 'ik/ik_settings_workspace.dart';
 import 'ik/ik_playback_bar.dart';
 import 'ik/ik_playback_shortcuts.dart';
@@ -401,16 +404,16 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
           final metadataLinks =
               _newPages &&
               widget.quickExperienceRefinements &&
-              PlatformUtils.isWindows &&
+              PlatformUtils.isDesktop &&
               !widget.mobileExperience;
           final runtime = IkSongTableScope(
-            desktopTrackInteraction:
-                ikWindowsPagePreviewEnabled && metadataLinks,
+            desktopTrackInteraction: metadataLinks,
             enabled:
                 widget.workspace &&
                 widget.alignToDesign &&
                 widget.quickExperienceRefinements &&
-                (PlatformUtils.isWindows || widget.mobileExperience),
+                (PlatformUtils.isDesktop || widget.mobileExperience),
+            onDownload: (song) => _homeKey.currentState?._download([song]),
             onMenu: (menuContext, song, position) =>
                 _homeKey.currentState?._unifiedSongMore(
                   song,
@@ -768,6 +771,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
 
   Future<void> _searchWorkspace(String query) async {
     if (!await _returnToWorkspace() || !mounted) return;
+    if (!widget.mobileExperience && query.trim().isNotEmpty) {
+      unawaited(ref.read(searchHistoryProvider.notifier).record(query.trim()));
+    }
     unawaited(_ikSearch.submit(query));
     setState(() => _index = 1);
   }
@@ -869,6 +875,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     WidgetsBinding.instance.addObserver(this);
     if (widget.redesign) {
       widget.windowsAppearance?.addListener(_appearanceChanged);
+      widget.sourceSettings?.addListener(_appearanceChanged);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_initialize());
       });
@@ -884,6 +891,13 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   @override
   void didUpdateWidget(covariant _VideoHome oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.sourceSettings != oldWidget.sourceSettings ||
+        widget.redesign != oldWidget.redesign) {
+      oldWidget.sourceSettings?.removeListener(_appearanceChanged);
+      if (widget.redesign) {
+        widget.sourceSettings?.addListener(_appearanceChanged);
+      }
+    }
     if (oldWidget.redesign != widget.redesign ||
         oldWidget.windowsAppearance != widget.windowsAppearance) {
       if (oldWidget.redesign) {
@@ -955,6 +969,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   @override
   void dispose() {
     if (widget.redesign) {
+      widget.sourceSettings?.removeListener(_appearanceChanged);
       widget.windowsAppearance?.removeListener(_appearanceChanged);
       _ikSearch.dispose();
     }
@@ -1495,7 +1510,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                   inlineLyrics: false,
                   balancedLayout:
                       widget.quickExperienceRefinements &&
-                      PlatformUtils.isWindows,
+                      PlatformUtils.isDesktop,
                   onOpen: null,
                   onAudio: () => context.push('/settings/audio'),
                   onComments: _windowsPagePreview
@@ -2526,10 +2541,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               task.status == DownloadStatus.completed,
         );
     final albumId = song.albumId ?? song.album?.id ?? '';
-    final showMenu = widget.mobileExperience
-        ? showIkMobileSongMenu
-        : showSongActionsMenuAtWithDownload;
-    await showMenu(
+    await showIkMobileSongMenu(
       menuContext,
       ref,
       song: song,
@@ -4013,33 +4025,11 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             header: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Card(
-                  elevation: 0,
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => context.push('/daily'),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(IkMobileStrings.daily),
-                          const SizedBox(height: 8),
-                          const Row(
-                            children: [
-                              Text(IkMobileStrings.listen),
-                              SizedBox(width: 8),
-                              Icon(Icons.arrow_forward_rounded),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                IkDiscoveryHero(
+                  daily: true,
+                  title: IkMobileStrings.daily,
+                  subtitle: IkMobileStrings.listen,
+                  onExplore: () => context.push('/daily'),
                 ),
                 Wrap(
                   spacing: 12,
@@ -4288,8 +4278,29 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           child: Listener(
             onPointerDown: (event) => _workspacePointer = event.position,
             child: IkDesktopWorkspace(
-              searchPageOnly: _windowsPagePreview,
-              searchBelowTitle: _windowsPagePreview,
+              query: _ikSearch.query,
+              onBack: () => _contentNavigator.maybePop(),
+              onToggleTheme: () async {
+                final dark = Theme.of(context).brightness == Brightness.dark;
+                await widget.preferences.setTheme(dark ? 'light' : 'dark');
+                if (mounted) widget.onThemeChanged();
+              },
+              sourceCount:
+                  widget.sourceSettings?.value.enabled.length ??
+                  (widget.preferences.customSource?.enabled == true ||
+                          widget.preferences.lxSource?.enabled == true
+                      ? 1
+                      : 0),
+              quality: Consumer(
+                builder: (context, ref, child) {
+                  final source = ref.watch(sourcePlaybackViewProvider);
+                  return IkQualityBadge(
+                    format: source.format,
+                    bitrate: source.bitrate,
+                    source: source.sourceName,
+                  );
+                },
+              ),
               alignToDesign: widget.alignToDesign,
               routeBody: widget.routeBody,
               showRouteBody: widget.routePath != '/' || _imperativePages > 0,
@@ -4322,11 +4333,13 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 noticeVisible: widget.routePath != '/player',
                 inlineLyrics:
                     widget.quickExperienceRefinements &&
-                    PlatformUtils.isWindows,
+                    PlatformUtils.isDesktop,
                 balancedLayout:
                     widget.quickExperienceRefinements &&
-                    PlatformUtils.isWindows,
+                    PlatformUtils.isDesktop,
                 onOpen: _openPlayer,
+                onComments: (song) =>
+                    unawaited(showIkSongComments(context, song)),
                 onAudio: widget.workspacePageRefinements
                     ? () => unawaited(_selectWorkspace(4, section: 'audio'))
                     : () => setState(() {

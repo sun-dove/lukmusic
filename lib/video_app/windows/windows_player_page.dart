@@ -24,7 +24,9 @@ import '../ik/ik_timed_lyric_text.dart';
 import '../ik/ik_playback_clock.dart';
 import '../ik/ik_playback_progress.dart';
 import '../ik/ik_lyrics_style_panel.dart';
-import '../ik/ik_windows_preview.dart';
+import '../ik/ik_glass.dart';
+import '../ik/ik_artwork_backdrop.dart';
+import '../ik/mobile/ik_mobile_playback.dart' show IkPlayerDisc;
 import '../ui/catalog_pages.dart';
 import '../ui/player_page.dart';
 import '../ui/video_shell.dart';
@@ -145,6 +147,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   final _lyricsStyleButtonFocus = FocusNode();
   final _lyricsFocus = FocusNode();
   List<GlobalKey> _lineKeys = [];
+  int _stage = 0;
   bool _following = true;
   bool _showTranslation = true;
   bool _sourceExpanded = false;
@@ -161,8 +164,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   bool _lyricsVisible = true;
   bool _positionedPreviewLyrics = false;
   bool _settleLyricsOnNextFollow = false;
-  bool get _previewLyrics =>
-      widget.refinedLayout && ikWindowsPagePreviewEnabled;
+  bool get _previewLyrics => widget.refinedLayout;
   String? get _lyricsFontFamily {
     final family = widget.lyricsPreferences?.value.fontFamily;
     if (_previewLyrics &&
@@ -184,7 +186,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
 
   int _activeFor(WindowsPlayerPage page) {
     final sample = page.activeLyricsIndex;
-    final preview = page.refinedLayout && ikWindowsPagePreviewEnabled;
+    final preview = page.refinedLayout;
     if (sample != null &&
         (!preview || sample >= 0 || page.isLoading || page.lyricsLoading)) {
       return sample;
@@ -200,7 +202,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   void initState() {
     super.initState();
     if (widget.refinedLayout) {
-      _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 22;
+      _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 32;
       widget.lyricsPreferences?.addListener(_lyricsStyleChanged);
     }
     _resetKeys();
@@ -209,7 +211,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   void _lyricsStyleChanged() {
     if (!mounted || !widget.refinedLayout) return;
     setState(() {
-      _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 22;
+      _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 32;
     });
     if (!_following) _scheduleAutoResume();
     _follow();
@@ -445,12 +447,6 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   Widget _refinedPlayerToolbar(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      TextButton.icon(
-        onPressed: () => Navigator.maybePop(context),
-        icon: const Icon(Icons.keyboard_arrow_down_rounded),
-        label: const Text(WindowsMusicStrings.back),
-      ),
-      const SizedBox(width: 8),
       Expanded(
         child: Align(
           alignment: Alignment.centerRight,
@@ -459,8 +455,6 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
             spacing: 4,
             runSpacing: 2,
             children: [
-              if (widget.lyricsPreferences != null && !_previewLyrics)
-                _lyricsStyleAnchor(context),
               if (widget.onDesktopLyrics != null)
                 TextButton.icon(
                   onPressed: widget.onDesktopLyrics,
@@ -488,6 +482,17 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                   icon: const Icon(Icons.settings_outlined, size: 18),
                   label: const Text(IkLyricsStyleStrings.desktopSettings),
                 ),
+              if (widget.lyricsPreferences != null)
+                IkGlassCapsule(
+                  blur: false,
+                  noise: false,
+                  child: _lyricsStyleAnchor(context, iconOnly: true),
+                ),
+              IkSpecularButton(
+                tooltip: '收起 (Esc)',
+                onPressed: () => Navigator.maybePop(context),
+                child: const Icon(Icons.keyboard_arrow_down_rounded),
+              ),
             ],
           ),
         ),
@@ -531,7 +536,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
         oldWidget.lyricsPreferences?.removeListener(_lyricsStyleChanged);
       }
       if (widget.refinedLayout) {
-        _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 22;
+        _lyricsFontSize = widget.lyricsPreferences?.value.fontSize ?? 32;
         widget.lyricsPreferences?.addListener(_lyricsStyleChanged);
       }
     }
@@ -621,9 +626,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
         _settleLyricsOnNextFollow = false;
         _positionedPreviewLyrics = true;
         final immediately =
-            settle ||
-            settleInitialIndex != null ||
-            MediaQuery.disableAnimationsOf(context);
+            settle || settleInitialIndex != null || ikReduceEffects(context);
         if (_previewLyrics) {
           _scroll.followLine(line, alignment: .5, immediately: immediately);
         } else {
@@ -752,6 +755,26 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
         : widget.alignToDesign
         ? (widget.compactLayout ? _compactAlignedPage : _alignedPage)
         : _page;
+    if (widget.refinedLayout) {
+      final url = widget.song.coverUrl;
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.maybePop(context),
+        },
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          child: IkArtworkBackdrop.palette(
+            identity: '$url',
+            cover: url == null || url.isEmpty ? null : NetworkImage(url),
+            mesh: true,
+            playing: widget.isPlaying && !widget.isLoading,
+            child: Builder(builder: page),
+          ),
+        ),
+      );
+    }
     if (Theme.of(context).extension<IkThemeColors>() == null) {
       return page(context);
     }
@@ -787,9 +810,9 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   );
 
   Widget _compactAlignedContent(BuildContext context) => Scaffold(
-    backgroundColor: widget.refinedLayout && !_previewLyrics
-        ? widget.lyricsPreferences?.value.backgroundColor ??
-              VideoTheme.canvas(context)
+    backgroundColor:
+        widget.refinedLayout || IkGlassTheme.wallpaper(Theme.of(context))
+        ? Colors.transparent
         : VideoTheme.canvas(context),
     body: SafeArea(
       child: Column(
@@ -865,17 +888,18 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                             );
                             final informationWidth = wide
                                 ? (constraints.maxWidth - gap) *
-                                      (widget.refinedLayout ? .35 : .4)
+                                      (widget.refinedLayout ? .46 : .4)
                                 : constraints.maxWidth;
                             final coverSize = wide
                                 ? math.min(
                                     math.min(
-                                      widget.refinedLayout ? 320.0 : 420.0,
+                                      widget.refinedLayout ? 360.0 : 420.0,
                                       informationWidth * .92,
                                     ),
                                     math.max(
                                       widget.refinedLayout ? 96.0 : 160.0,
-                                      constraints.maxHeight - 210,
+                                      constraints.maxHeight -
+                                          (widget.refinedLayout ? 230 : 210),
                                     ),
                                   )
                                 : 68.0;
@@ -899,13 +923,16 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       if (wide) ...[
-                                        Center(
-                                          child: VideoCover(
-                                            url: widget.song.coverUrl,
-                                            size: coverSize,
-                                            radius: 18,
+                                        if (widget.refinedLayout)
+                                          _artworkStage(context, coverSize)
+                                        else
+                                          Center(
+                                            child: VideoCover(
+                                              url: widget.song.coverUrl,
+                                              size: coverSize,
+                                              radius: 18,
+                                            ),
                                           ),
-                                        ),
                                         const SizedBox(height: 14),
                                         _alignedMetadata(
                                           context,
@@ -928,6 +955,8 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                           ],
                                         ),
                                       const SizedBox(height: 10),
+                                      if (widget.refinedLayout)
+                                        _stageTransport(context),
                                       _compactSourceInfo(context),
                                     ],
                                   ),
@@ -976,11 +1005,99 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
               ),
             ),
           ),
-          widget.playbackBar ?? _alignedTransport(context),
+          Padding(
+            padding: EdgeInsets.all(widget.refinedLayout ? 12 : 0),
+            child: widget.playbackBar ?? _alignedTransport(context),
+          ),
         ],
       ),
     ),
   );
+
+  Widget _artworkStage(BuildContext context, double size) {
+    final url = widget.song.coverUrl;
+    final cover = url == null || url.isEmpty ? null : NetworkImage(url);
+    final playing = widget.isPlaying && !widget.isLoading;
+    final tint =
+        IkArtworkBackdrop.dominantColor(context) ??
+        Theme.of(context).colorScheme.primary;
+    return Column(
+      children: [
+        SizedBox(
+          width: 300,
+          child: IkGlassSegments(
+            index: _stage,
+            onChanged: (value) => setState(() => _stage = value),
+            children: const [Text('封面'), Text('黑胶'), Text('留声机')],
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox.square(
+          dimension: size,
+          child: IkBreathingCover(
+            playing: playing,
+            color: tint,
+            child: Center(
+              child: switch (_stage) {
+                1 => FittedBox(
+                  child: IkPlayerDisc.vinyl(
+                    size: size,
+                    cover: cover,
+                    playing: playing,
+                    armLowered: playing,
+                    covered: false,
+                  ),
+                ),
+                2 => FittedBox(
+                  child: IkPlayerDisc.gramophone(
+                    size: size,
+                    cover: cover,
+                    playing: playing,
+                    armLowered: playing,
+                    covered: false,
+                  ),
+                ),
+                _ => VideoCover(url: url, size: size, radius: 22),
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stageTransport(BuildContext context) {
+    final source = widget.sourceDetails;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [
+        IkQualityBadge(
+          format: source?.format,
+          bitrate: source?.bitrate,
+          source: source?.sourceName,
+        ),
+        IconButton(
+          tooltip: VideoStrings.previousSong,
+          onPressed: widget.onPrevious,
+          icon: const Icon(Icons.skip_previous_rounded),
+        ),
+        IconButton.filled(
+          tooltip: widget.isPlaying ? VideoStrings.pause : VideoStrings.play,
+          onPressed: widget.isLoading ? null : widget.onToggle,
+          icon: Icon(
+            widget.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          ),
+        ),
+        IconButton(
+          tooltip: VideoStrings.nextSong,
+          onPressed: widget.onNext,
+          icon: const Icon(Icons.skip_next_rounded),
+        ),
+      ],
+    );
+  }
 
   Widget _alignedPage(BuildContext context) => Scaffold(
     backgroundColor: VideoTheme.canvas(context),
@@ -1497,21 +1614,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                       ),
                   ],
                 );
-                if (!_previewLyrics || widget.lyricsPreferences == null) {
-                  return controls;
-                }
-                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: controls),
-                    const SizedBox(width: 12),
-                    _lyricsStyleAnchor(
-                      context,
-                      iconOnly: constraints.maxWidth < 560 * scale,
-                    ),
-                  ],
-                );
+                return controls;
               },
             )
           else
@@ -1539,7 +1642,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
   Widget _lyricsStage(BuildContext context) {
     final background = widget.lyricsPreferences?.value.backgroundColor;
     final lyrics = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
       child: _lyrics(context),
     );
     if (background == null) return lyrics;
@@ -1569,11 +1672,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
         (background == null
             ? Color.lerp(scheme.primary, foreground, .20)!
             : foreground);
-    return (
-      current,
-      style?.otherLineColor ?? foreground.withValues(alpha: .57),
-      foreground,
-    );
+    return (current, style?.otherLineColor ?? foreground, foreground);
   }
 
   Widget _translationControl(BuildContext context) => TextButton.icon(
@@ -2129,10 +2228,12 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     final pendingColor = (controlColor ?? scheme.onSurface).withValues(
       alpha: .66,
     );
-    final reduceMotion = preview && MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = ikReduceEffects(context);
+    int distance(int i) =>
+        !widget.timedLyrics || !_following ? 0 : (i - active).abs().clamp(0, 3);
     Widget lyricGroup(int index, Widget child) => preview
-        ? IkLyricStageStyle.emphasize(
-            active: widget.timedLyrics && index == active,
+        ? IkLyricStageStyle.depth(
+            distance: distance(index),
             reduceMotion: reduceMotion,
             child: child,
           )
@@ -2292,7 +2393,15 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                       style: TextStyle(
                                         fontFamily: fontFamily,
                                         shadows: shadows,
-                                        fontSize: stable
+                                        fontSize: preview
+                                            ? _lyricsFontSize *
+                                                  const [
+                                                    1.0,
+                                                    .75,
+                                                    .65625,
+                                                    .59375,
+                                                  ][distance(i)]
+                                            : stable
                                             ? _lyricsFontSize
                                             : widget.alignToDesign ||
                                                   widget.refinedLayout
@@ -2302,9 +2411,14 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                                                       ? 1
                                                       : 18 / 22)
                                             : 22,
-                                        height: 1.6,
+                                        height: preview ? 1.375 : 1.6,
                                         fontWeight: preview
-                                            ? FontWeight.w400
+                                            ? const [
+                                                FontWeight.w700,
+                                                FontWeight.w600,
+                                                FontWeight.w500,
+                                                FontWeight.w500,
+                                              ][distance(i)]
                                             : stable
                                             ? FontWeight.w500
                                             : i == active
@@ -2424,7 +2538,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     if (!widget.stableLyrics && !_previewLyrics) {
       return Text(text, style: style, textAlign: textAlign);
     }
-    final reduced = MediaQuery.disableAnimationsOf(context);
+    final reduced = ikReduceEffects(context);
     final animatedText = TweenAnimationBuilder<Color?>(
       tween: ColorTween(end: style.color),
       duration: reduced

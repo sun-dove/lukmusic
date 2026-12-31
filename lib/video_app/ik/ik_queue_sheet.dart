@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:math' as math;
+
+import 'ik_glass.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,62 +16,10 @@ import '../../models/playlist.dart';
 import '../ui/video_shell.dart';
 import 'ik_song_table.dart';
 
-Future<void> showIkQueueRefined(
-  BuildContext context,
-) => showGeneralDialog<void>(
-  context: context,
-  useRootNavigator: true,
-  barrierDismissible: true,
-  barrierLabel: IkStrings.close,
-  barrierColor: Colors.black.withValues(alpha: .06),
-  transitionDuration: const Duration(milliseconds: 180),
-  transitionBuilder: (context, animation, _, child) => FadeTransition(
-    opacity: animation,
-    child: SlideTransition(
-      position: Tween(
-        begin: const Offset(.04, 0),
-        end: Offset.zero,
-      ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
-      child: child,
-    ),
-  ),
-  pageBuilder: (context, _, _) => SafeArea(
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final bottom = constraints.maxHeight > 500 ? 104.0 : 12.0;
-        final width = math.min(420.0, math.max(0.0, constraints.maxWidth - 32));
-        final height = math.min(
-          720.0,
-          math.max(0.0, constraints.maxHeight - bottom - 16),
-        );
-        final colors = Theme.of(context).colorScheme;
-        return Align(
-          alignment: Alignment.bottomRight,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, bottom),
-            child: SizedBox(
-              width: width,
-              height: height,
-              child: Material(
-                color: colors.surface,
-                surfaceTintColor: Colors.transparent,
-                elevation: 12,
-                shadowColor: Colors.black.withValues(alpha: .16),
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                  side: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: .4),
-                  ),
-                ),
-                child: const _QueueContent(),
-              ),
-            ),
-          ),
-        );
-      },
-    ),
-  ),
+Future<void> showIkQueueRefined(BuildContext context) => showIkGlassDrawer(
+  context,
+  label: IkStrings.close,
+  child: const _QueueContent(),
 );
 
 class IkQueueTitle extends ConsumerWidget {
@@ -214,17 +163,23 @@ class _QueueContentState extends ConsumerState<_QueueContent> {
                           clipBehavior: Clip.antiAlias,
                           child: GestureDetector(
                             onSecondaryTapDown: (event) => unawaited(
-                              showSongActionsMenuAt(
-                                rowContext,
-                                ref,
-                                song: song,
-                                position: event.globalPosition,
-                                isLocal: song.platform == PlatformType.local,
-                                isLiked: ref
-                                    .read(likesProvider)
-                                    .songs
-                                    .contains(song),
-                              ),
+                              IkSongTableScope.of(rowContext)?.onMenu?.call(
+                                    rowContext,
+                                    song,
+                                    event.globalPosition,
+                                  ) ??
+                                  showSongActionsMenuAt(
+                                    rowContext,
+                                    ref,
+                                    song: song,
+                                    position: event.globalPosition,
+                                    isLocal:
+                                        song.platform == PlatformType.local,
+                                    isLiked: ref
+                                        .read(likesProvider)
+                                        .songs
+                                        .contains(song),
+                                  ),
                             ),
                             child: InkWell(
                               onTap: doubleClick ? null : play,

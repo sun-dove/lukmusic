@@ -16,10 +16,15 @@ import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
 import '../../models/recommendation_source.dart';
 import '../../models/song.dart';
+import '../../features/new_songs/presentation/providers/new_songs_provider.dart';
+import '../../models/platform_type.dart';
+import '../../models/personal_daily_result.dart';
+import '../data/personal_daily_provider.dart';
 import '../data/ik_public_recommendations.dart';
 import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
 import '../ui/video_theme.dart';
+import 'ik_glass.dart';
 import 'ik_catalog_pages.dart';
 import 'ik_discovery_catalog_page.dart';
 import 'ik_song_table.dart';
@@ -542,83 +547,167 @@ class _DiscoveryHeading extends StatelessWidget {
 class _DiscoveryHero extends StatelessWidget {
   const _DiscoveryHero({required this.onExplore});
   final VoidCallback onExplore;
+  @override
+  Widget build(BuildContext context) => IkDiscoveryHero(
+    title: IkAlignmentShellStrings.heroTitle,
+    subtitle: IkWorkspaceStrings.explore,
+    onExplore: onExplore,
+  );
+}
+
+class IkDiscoveryHero extends ConsumerStatefulWidget {
+  const IkDiscoveryHero({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onExplore,
+    this.daily = false,
+  });
+  final bool daily;
+  final String title, subtitle;
+  final VoidCallback onExplore;
+  @override
+  ConsumerState<IkDiscoveryHero> createState() => _DiscoveryHeroState();
+}
+
+class _DiscoveryHeroState extends ConsumerState<IkDiscoveryHero> {
+  bool _loading = false;
+
+  Future<void> _start() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      List<Song> songs;
+      if (widget.daily) {
+        final result = Completer<PersonalDailyResult?>();
+        final subscription = ref.listenManual(
+          personalDailyProvider(PlatformType.netease),
+          (_, state) {
+            if (!state.isLoading && !result.isCompleted) {
+              result.complete(state.result);
+            }
+          },
+          fireImmediately: true,
+        );
+        final collection = await result.future.timeout(
+          const Duration(seconds: 14),
+          onTimeout: () => null,
+        );
+        subscription.close();
+        songs = collection?.status == PersonalDailyStatus.success
+            ? collection!.songs
+            : const [];
+      } else {
+        var state = ref.read(newSongsProvider);
+        if (state.songsByPlatform.isEmpty && !state.isLoading) {
+          await ref.read(newSongsProvider.notifier).load();
+          if (!mounted) return;
+          state = ref.read(newSongsProvider);
+        }
+        songs = state.songsByPlatform.values.expand((group) => group).toList();
+      }
+      if (!mounted ||
+          !TickerMode.valuesOf(context).enabled ||
+          !(ModalRoute.isCurrentOf(context) ?? true)) {
+        return;
+      }
+      if (songs.isEmpty) {
+        widget.onExplore();
+        return;
+      }
+      await ref
+          .read(playerProvider.notifier)
+          .playPlaylist(songs, startIndex: 0);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final roomy = constraints.maxWidth >= 650;
-        final explore = FilledButton.icon(
-          onPressed: onExplore,
-          icon: const Icon(Icons.play_arrow_rounded, size: 18),
-          label: const Text(IkWorkspaceStrings.explore),
-        );
-        return Container(
-          width: double.infinity,
-          padding: EdgeInsets.all(roomy ? 22 : 16),
+    final accent = Theme.of(context).colorScheme.primary;
+    return IkPress(
+      card: true,
+      child: IkGlassSurface(
+        blur: false,
+        radius: 24,
+        child: Ink(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15),
             gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: [
-                colors.primary.withValues(alpha: .09),
-                colors.primary.withValues(alpha: .21),
+                const Color(0xff503c93),
+                Color.alphaBlend(Colors.black26, accent),
+                const Color(0xff430f38),
               ],
             ),
           ),
-          child: !roomy
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        IkAlignmentShellStrings.compactHeroTitle,
-                        style: TextStyle(
-                          fontSize: 20,
-                          height: 1.3,
-                          fontWeight: FontWeight.w500,
-                          color: colors.onSurface,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    explore,
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            IkAlignmentShellStrings.heroTitle,
-                            style: TextStyle(
-                              fontSize: 26,
-                              height: 1.3,
-                              fontWeight: FontWeight.w500,
-                              color: colors.onSurface,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          explore,
-                        ],
-                      ),
-                    ),
-                    if (roomy) ...[
-                      const SizedBox(width: 28),
-                      ExcludeSemantics(
-                        child: Icon(
-                          Icons.graphic_eq_rounded,
-                          size: 112,
-                          color: colors.primary.withValues(alpha: .28),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                    ],
-                  ],
+          child: InkWell(
+            onTap: widget.onExplore,
+            child: Stack(
+              children: [
+                const Positioned(
+                  top: -22,
+                  right: 18,
+                  child: Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 160,
+                    color: Colors.white12,
+                  ),
                 ),
-        );
-      },
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 58, 18, 20),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.title,
+                              style: Theme.of(context).textTheme.headlineMedium
+                                  ?.copyWith(color: Colors.white, fontSize: 26),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              widget.subtitle,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      IkGlassCapsule(
+                        blur: false,
+                        color: Colors.white24,
+                        child: IconButton(
+                          tooltip: '立即播放',
+                          onPressed: _loading ? null : _start,
+                          icon: _loading
+                              ? const SizedBox.square(
+                                  dimension: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 30,
+                                ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -784,10 +873,10 @@ class _RadioListState extends State<_RadioList> {
     required bool compact,
   }) => Material(
     color: Theme.of(context).colorScheme.surfaceContainerLow,
-    borderRadius: BorderRadius.circular(8),
+    borderRadius: BorderRadius.circular(16),
     child: InkWell(
       key: ValueKey('ik-discovery-radio-${station.id}'),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(16),
       onTap: () => widget.onOpen(station),
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -796,15 +885,18 @@ class _RadioListState extends State<_RadioList> {
         ),
         child: Row(
           children: [
-            VideoCover(
-              url: station.cover,
-              size: compact
-                  ? 38
-                  : mobile
-                  ? 42
-                  : 48,
-              radius: 6,
-              neteaseImageCompatibility: true,
+            IkArtworkCard(
+              compact: true,
+              child: VideoCover(
+                url: station.cover,
+                size: compact
+                    ? 38
+                    : mobile
+                    ? 42
+                    : 48,
+                radius: 16,
+                neteaseImageCompatibility: true,
+              ),
             ),
             SizedBox(width: compact ? 8 : 12),
             Expanded(

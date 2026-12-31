@@ -17,6 +17,7 @@ import '../../models/song.dart';
 import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
 import '../ui/video_theme.dart';
+import 'ik_glass.dart';
 import 'mobile/ik_mobile_scope.dart';
 
 class IkSongTableScope extends InheritedWidget {
@@ -24,6 +25,7 @@ class IkSongTableScope extends InheritedWidget {
     super.key,
     this.enabled = true,
     this.desktopTrackInteraction = false,
+    this.onDownload,
     this.onMenu,
     this.onMenuWithExtras,
     this.onArtist,
@@ -33,6 +35,7 @@ class IkSongTableScope extends InheritedWidget {
 
   final bool enabled;
   final bool desktopTrackInteraction;
+  final ValueChanged<Song>? onDownload;
   final Future<void> Function(BuildContext, Song, Offset?)? onMenu;
   final Future<void> Function(
     BuildContext,
@@ -61,6 +64,7 @@ class IkSongTableScope extends InheritedWidget {
   bool updateShouldNotify(IkSongTableScope oldWidget) =>
       enabled != oldWidget.enabled ||
       desktopTrackInteraction != oldWidget.desktopTrackInteraction ||
+      onDownload != oldWidget.onDownload ||
       onMenu != oldWidget.onMenu ||
       onMenuWithExtras != oldWidget.onMenuWithExtras ||
       onArtist != oldWidget.onArtist ||
@@ -664,237 +668,275 @@ class IkSongTableRow extends StatelessWidget {
       final doubleClick = IkSongTableScope.desktopTrackInteractionEnabled(
         context,
       );
+      final number = index + 1;
       final seconds = song.duration.inSeconds;
       final duration = seconds <= 0
           ? IkAlignmentStrings.unknownDuration
           : '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-      return Material(
-        color: playing
-            ? colors.primary.withValues(alpha: .07)
-            : Colors.transparent,
-        child: InkWell(
-          onTap: doubleClick ? null : onPlay,
-          onDoubleTap: doubleClick ? onPlay : null,
-          onSecondaryTapDown: openMenu == null
-              ? null
-              : (details) => openMenu(context, details.globalPosition),
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: .7),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                ?leading,
-                if (layout.number)
-                  SizedBox(
-                    width: 30,
-                    child: Text(
-                      '${index + 1}'.padLeft(2, '0'),
-                      style: Theme.of(context).textTheme.bodySmall,
+      final download = IkSongTableScope.of(context)?.onDownload;
+      final durationHover = ikReduceEffects(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200);
+      return _TrackHover(
+        builder: (context, hovered) {
+          final reveal =
+              hovered ||
+              !doubleClick ||
+              MediaQuery.accessibleNavigationOf(context);
+          return Material(
+            borderRadius: BorderRadius.circular(14),
+            animationDuration: durationHover,
+            color: hovered
+                ? (colors.brightness == Brightness.dark
+                      ? Colors.white.withValues(alpha: .06)
+                      : const Color(0x0a0f172a))
+                : playing
+                ? colors.primary.withValues(alpha: .07)
+                : Colors.transparent,
+            child: InkWell(
+              hoverColor: Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
+              onTap: doubleClick ? null : onPlay,
+              onDoubleTap: doubleClick ? onPlay : null,
+              onSecondaryTapDown: openMenu == null
+                  ? null
+                  : (details) => openMenu(context, details.globalPosition),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: colors.outlineVariant.withValues(alpha: .7),
                     ),
                   ),
-                Expanded(
-                  flex: 5,
-                  child: Row(
-                    children: [
-                      cover ??
-                          VideoCover(url: song.coverUrl, size: 40, radius: 7),
-                      SizedBox(width: layout.compact ? 8 : 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              song.name,
-                              maxLines: layout.compact ? 2 : 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: playing
-                                    ? VideoTheme.textAccent(context)
-                                    : null,
+                ),
+                child: Row(
+                  children: [
+                    ?leading,
+                    if (layout.number)
+                      SizedBox(
+                        width: 30,
+                        child: AnimatedSwitcher(
+                          duration: durationHover,
+                          transitionBuilder: (child, animation) =>
+                              ScaleTransition(
+                                scale: animation,
+                                child: FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                ),
                               ),
-                            ),
-                            if (!layout.artist) ...[
-                              const SizedBox(height: 3),
-                              _artistText(context),
-                            ],
-                            if (!layout.source && !layout.artist)
-                              Text(
-                                videoPlatformLabel(song.platform),
-                                style: Theme.of(context).textTheme.labelSmall,
-                              ),
-                            if (detail != null)
-                              Text(
-                                detail!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                          ],
+                          child: doubleClick && (reveal || playing)
+                              ? _TrackPlayButton(
+                                  playing: playing,
+                                  onPlay: onPlay,
+                                )
+                              : Text(
+                                  '$number'.padLeft(2, '0'),
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.merge(ikFigures),
+                                ),
                         ),
                       ),
-                      SizedBox(width: layout.compact ? 8 : 12),
-                    ],
-                  ),
-                ),
-                if (layout.artist)
-                  Expanded(
-                    flex: 3,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: _artistText(context),
+                    Expanded(
+                      flex: 5,
+                      child: Row(
+                        children: [
+                          cover ??
+                              VideoCover(
+                                url: song.coverUrl,
+                                size: 44,
+                                radius: 10,
+                              ),
+                          SizedBox(width: layout.compact ? 8 : 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  song.name,
+                                  maxLines: layout.compact ? 2 : 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: playing
+                                        ? VideoTheme.textAccent(context)
+                                        : null,
+                                  ),
+                                ),
+                                if (!layout.artist) ...[
+                                  const SizedBox(height: 3),
+                                  _artistText(context),
+                                ],
+                                if (!layout.source && !layout.artist)
+                                  Text(
+                                    videoPlatformLabel(song.platform),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall,
+                                  ),
+                                if (detail != null)
+                                  Text(
+                                    detail!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          SizedBox(width: layout.compact ? 8 : 12),
+                        ],
+                      ),
                     ),
-                  ),
-                if (layout.album)
-                  Expanded(
-                    flex: 3,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: _albumText(context),
-                    ),
-                  ),
-                if (layout.source)
-                  SizedBox(
-                    width: layout.sourceWidth,
-                    child: Text(
-                      videoPlatformLabel(song.platform),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                if (layout.duration)
-                  SizedBox(
-                    width: layout.durationWidth,
-                    child: Text(
-                      duration,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                SizedBox(
-                  width: layout.actionWidth,
-                  child: Row(
-                    mainAxisAlignment: doubleClick
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.start,
-                    children: [
-                      if (doubleClick) ...[
-                        SizedBox(
-                          width: layout.actionWidth / 3,
-                          child: playing
-                              ? Consumer(
-                                  builder: (context, ref, child) {
-                                    final isPlaying = ref.watch(
-                                      playerProvider.select(
-                                        (state) => state.isPlaying,
-                                      ),
-                                    );
-                                    return IconButton(
+                    if (layout.artist)
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: _artistText(context),
+                        ),
+                      ),
+                    if (layout.album)
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: _albumText(context),
+                        ),
+                      ),
+                    if (layout.source)
+                      SizedBox(
+                        width: layout.sourceWidth,
+                        child: Text(
+                          videoPlatformLabel(song.platform),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    if (layout.duration)
+                      SizedBox(
+                        width: layout.durationWidth,
+                        child: Text(
+                          duration,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.merge(ikFigures),
+                        ),
+                      ),
+                    SizedBox(
+                      width: layout.actionWidth,
+                      child: IgnorePointer(
+                        ignoring: !reveal,
+                        child: AnimatedOpacity(
+                          opacity: reveal ? 1 : 0,
+                          duration: durationHover,
+                          child: Row(
+                            mainAxisAlignment: doubleClick
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
+                            children: [
+                              if (doubleClick) ...[
+                                if (download != null &&
+                                    song.platform != PlatformType.local)
+                                  SizedBox(
+                                    width: layout.actionWidth / 3,
+                                    child: IconButton(
                                       style: layout.actionStyle,
-                                      tooltip: isPlaying
-                                          ? VideoStrings.pause
-                                          : VideoStrings.play,
-                                      onPressed: ref
-                                          .read(playerProvider.notifier)
-                                          .togglePlay,
-                                      icon: Icon(
-                                        isPlaying
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        size: 21,
+                                      tooltip: VideoStrings.downloadSong,
+                                      onPressed: () => download(song),
+                                      icon: const Icon(
+                                        Icons.download_rounded,
+                                        size: 19,
                                       ),
-                                    );
-                                  },
+                                    ),
+                                  ),
+                                if (primaryAction != null || onLike != null)
+                                  SizedBox(
+                                    width: layout.actionWidth / 3,
+                                    child: primaryAction != null
+                                        ? Center(child: primaryAction)
+                                        : IconButton(
+                                            style: layout.actionStyle,
+                                            tooltip: liked
+                                                ? VideoStrings.unlike
+                                                : VideoStrings.like,
+                                            onPressed: onLike,
+                                            icon: Icon(
+                                              liked
+                                                  ? Icons.favorite_rounded
+                                                  : Icons
+                                                        .favorite_border_rounded,
+                                              size: 19,
+                                            ),
+                                          ),
+                                  ),
+                              ] else if (primaryAction != null)
+                                primaryAction!
+                              else if (onLike != null)
+                                IconButton(
+                                  style: layout.actionStyle,
+                                  tooltip: liked
+                                      ? VideoStrings.unlike
+                                      : VideoStrings.like,
+                                  onPressed: onLike,
+                                  icon: Icon(
+                                    liked
+                                        ? Icons.favorite_rounded
+                                        : Icons.favorite_border_rounded,
+                                    size: 19,
+                                  ),
                                 )
-                              : IconButton(
+                              else
+                                IconButton(
                                   style: layout.actionStyle,
                                   tooltip: VideoStrings.play,
                                   onPressed: onPlay,
-                                  icon: const Icon(
-                                    Icons.play_arrow_rounded,
+                                  icon: Icon(
+                                    playing
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.play_arrow_rounded,
                                     size: 21,
                                   ),
                                 ),
-                        ),
-                        if (primaryAction != null || onLike != null)
-                          SizedBox(
-                            width: layout.actionWidth / 3,
-                            child: primaryAction != null
-                                ? Center(child: primaryAction)
-                                : IconButton(
+                              SizedBox(
+                                width: doubleClick
+                                    ? layout.actionWidth / 3
+                                    : null,
+                                child: Builder(
+                                  builder: (buttonContext) => IconButton(
                                     style: layout.actionStyle,
-                                    tooltip: liked
-                                        ? VideoStrings.unlike
-                                        : VideoStrings.like,
-                                    onPressed: onLike,
-                                    icon: Icon(
-                                      liked
-                                          ? Icons.favorite_rounded
-                                          : Icons.favorite_border_rounded,
-                                      size: 19,
+                                    tooltip: IkStrings.more,
+                                    onPressed: openMenu != null
+                                        ? () => openMenu(
+                                            buttonContext,
+                                            _menuPosition(buttonContext),
+                                          )
+                                        : onMoreWithContext == null
+                                        ? onMore
+                                        : () =>
+                                              onMoreWithContext!(buttonContext),
+                                    icon: const Icon(
+                                      Icons.more_horiz,
+                                      size: 20,
                                     ),
                                   ),
-                          ),
-                      ] else if (primaryAction != null)
-                        primaryAction!
-                      else if (onLike != null)
-                        IconButton(
-                          style: layout.actionStyle,
-                          tooltip: liked
-                              ? VideoStrings.unlike
-                              : VideoStrings.like,
-                          onPressed: onLike,
-                          icon: Icon(
-                            liked
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            size: 19,
-                          ),
-                        )
-                      else
-                        IconButton(
-                          style: layout.actionStyle,
-                          tooltip: VideoStrings.play,
-                          onPressed: onPlay,
-                          icon: Icon(
-                            playing
-                                ? Icons.graphic_eq_rounded
-                                : Icons.play_arrow_rounded,
-                            size: 21,
-                          ),
-                        ),
-                      SizedBox(
-                        width: doubleClick ? layout.actionWidth / 3 : null,
-                        child: Builder(
-                          builder: (buttonContext) => IconButton(
-                            style: layout.actionStyle,
-                            tooltip: IkStrings.more,
-                            onPressed: openMenu != null
-                                ? () => openMenu(
-                                    buttonContext,
-                                    _menuPosition(buttonContext),
-                                  )
-                                : onMoreWithContext == null
-                                ? onMore
-                                : () => onMoreWithContext!(buttonContext),
-                            icon: const Icon(Icons.more_horiz, size: 20),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       );
     },
   );
@@ -1024,7 +1066,7 @@ class _ColumnLayout {
   final bool unified;
   final bool desktopActions;
   bool get compact => available < 420;
-  bool get number => !unified && available >= 420;
+  bool get number => desktopActions || (!unified && available >= 420);
   bool get artist => unified && available >= 560;
   bool get duration => available >= 460;
   bool get album => available >= (unified ? 760 : 650);
@@ -1040,4 +1082,51 @@ class _ColumnLayout {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         )
       : null;
+}
+
+class _TrackHover extends StatefulWidget {
+  const _TrackHover({required this.builder});
+  final Widget Function(BuildContext, bool) builder;
+  @override
+  State<_TrackHover> createState() => _TrackHoverState();
+}
+
+class _TrackHoverState extends State<_TrackHover> {
+  bool _hover = false, _focus = false;
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    onFocusChange: (value) => setState(() => _focus = value),
+    child: MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: widget.builder(context, _hover || _focus),
+    ),
+  );
+}
+
+class _TrackPlayButton extends ConsumerWidget {
+  const _TrackPlayButton({required this.playing, required this.onPlay});
+  final bool playing;
+  final VoidCallback onPlay;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pause =
+        playing && ref.watch(playerProvider.select((state) => state.isPlaying));
+    return IconButton.filledTonal(
+      tooltip: pause ? VideoStrings.pause : VideoStrings.play,
+      onPressed: playing
+          ? ref.read(playerProvider.notifier).togglePlay
+          : onPlay,
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size.square(26),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: Icon(
+        pause ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        size: 18,
+      ),
+    );
+  }
 }

@@ -579,7 +579,7 @@ class _MobileVinylArtwork extends StatelessWidget {
                 turns: lowered ? 0 : -.09,
                 alignment: const Alignment(-.04, -.94),
                 duration: animateArm
-                    ? const Duration(milliseconds: 300)
+                    ? const Duration(milliseconds: 280)
                     : Duration.zero,
                 curve: Curves.easeOutCubic,
                 child: const CustomPaint(painter: _TopViewTonearm()),
@@ -629,6 +629,7 @@ class _TopViewRecord extends CustomPainter {
       canvas.drawCircle(center, radius, _stroke(0x26151b26, .8));
     }
     canvas.drawCircle(center, 131.5, _stroke(0x55ffffff, 1));
+    canvas.drawArc(rim.deflate(1), -2.8, 1.5, false, _stroke(0x99ffffff, 1.5));
     canvas.restore();
   }
 

@@ -762,7 +762,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           children: [
             _row(
               IkWorkspaceStrings.spatial,
-              Switch(
+              IkToggle(
                 value: spatial.desired.enabled,
                 onChanged:
                     spatial.canEnable &&
@@ -813,8 +813,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             IkWorkspaceStrings.allowConcurrentPlayback,
             iosMix.enabled == null
                 ? _button('重试', iosMix.busy ? null : iosMix.restore)
-                : Switch(
-                    key: const ValueKey('ios-concurrent-playback'),
+                : IkToggle(
+                    switchKey: const ValueKey('ios-concurrent-playback'),
                     value: iosMix.enabled!,
                     onChanged: iosMix.busy ? null : iosMix.setEnabled,
                   ),
@@ -823,7 +823,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         if (widget.mobileSection && PlatformUtils.isAndroid)
           _row(
             IkWorkspaceStrings.allowConcurrentPlayback,
-            Switch(
+            IkToggle(
               value: widget.preferences.allowConcurrentPlayback,
               onChanged: _busy.contains('mixPlayback')
                   ? null
@@ -856,7 +856,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         if (widget.alignToDesign && !iosSpatialUnavailable) strength,
         _row(
           IkStrings.fade,
-          Switch(
+          IkToggle(
             value: effects.fadeEnabled,
             onChanged: _busy.contains('effects')
                 ? null
@@ -959,7 +959,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       children: [
         _row(
           IkStrings.sleep,
-          Switch(
+          IkToggle(
             value: timer.enabled,
             onChanged: _busy.contains('timer')
                 ? null
@@ -1061,7 +1061,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     children: [
                       Semantics(
                         label: IkWorkspaceStrings.spatial,
-                        child: Switch(
+                        child: IkToggle(
                           value: spatial.desired.enabled,
                           onChanged:
                               spatial.canEnable &&
@@ -1137,7 +1137,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     AudioEffectsSettings effects,
     AudioEffectsSettingsNotifier notifier,
     bool available,
-  ) => Switch(
+  ) => IkToggle(
     value: effects.equalizerEnabled,
     onChanged: available && !_busy.contains('effects')
         ? (value) => _run('effects', () => notifier.setEqualizerEnabled(value))
@@ -1975,8 +1975,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     final visibility = <Widget>[
       _row(
         IkStrings.floating,
-        Switch(
-          key: const ValueKey('ik-workspace-lyrics'),
+        IkToggle(
+          switchKey: const ValueKey('ik-workspace-lyrics'),
           value: state.enabled,
           onChanged: busy || !capability.supported
               ? null
@@ -2088,7 +2088,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     ];
     final lock = _row(
       IkWorkspaceStrings.lyricsLock,
-      Switch(
+      IkToggle(
         value: state.isLocked,
         onChanged:
             capability.supported &&
@@ -2236,8 +2236,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           children: [
             _row(
               IkStrings.floating,
-              Switch(
-                key: const ValueKey('ik-workspace-lyrics'),
+              IkToggle(
+                switchKey: const ValueKey('ik-workspace-lyrics'),
                 value: settings.enabled,
                 onChanged: busy || !capability.supported
                     ? null
@@ -2304,7 +2304,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ),
             _row(
               IkWorkspaceStrings.lyricsLock,
-              Switch(
+              IkToggle(
                 value: settings.isLocked,
                 onChanged:
                     capability.supported &&
@@ -2420,7 +2420,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ),
             _row(
               IkWorkspaceStrings.cacheOffline,
-              Switch(
+              IkToggle(
                 value: cache.offlineMode,
                 onChanged: _busy.contains('cache')
                     ? null
@@ -2430,7 +2430,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ),
             _row(
               IkWorkspaceStrings.cacheWifi,
-              Switch(
+              IkToggle(
                 value: cache.wifiOnly,
                 onChanged: _busy.contains('cache')
                     ? null
@@ -2440,7 +2440,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ),
             _row(
               IkWorkspaceStrings.cacheRetry,
-              Switch(
+              IkToggle(
                 value: cache.autoRetry,
                 onChanged: _busy.contains('cache')
                     ? null
@@ -2450,7 +2450,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             ),
             _row(
               IkWorkspaceStrings.cacheCleanup,
-              Switch(
+              IkToggle(
                 value: cache.autoCleanup,
                 onChanged: _busy.contains('cache')
                     ? null

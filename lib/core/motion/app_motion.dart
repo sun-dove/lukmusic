@@ -41,4 +41,29 @@ abstract final class AppMotion {
 
   /// Duration used when switching bottom navigation destinations (阶段 C).
   static const Duration navBarSwitch = Duration(milliseconds: 300);
+
+  static const coverBreathSpring = SpringDescription(
+    mass: 1,
+    stiffness: 280,
+    damping: 24,
+  );
+  static const menuPopSpring = SpringDescription(
+    mass: .9,
+    stiffness: 360,
+    damping: 26,
+  );
+  static const pillSlideSpring = SpringDescription(
+    mass: 1,
+    stiffness: 340,
+    damping: 28,
+  );
+  static const pressScale = Duration(milliseconds: 140);
+  static const progressExpand = Duration(milliseconds: 180);
+  static const lyricLineFade = Duration(milliseconds: 320);
+  static const coverPausedScale = .86;
+  static const contextMenuRecessScale = .94;
+  static const contextMenuRecessBlur = 10.0;
+  static const cardPressScale = .96;
+  static const buttonPressScale = .95;
+  static const desktopHoverLift = -2.0;
 }

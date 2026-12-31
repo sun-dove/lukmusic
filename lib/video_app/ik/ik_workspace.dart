@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../l10n/ik_strings.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
 import 'ik_theme.dart';
 import 'ik_version.dart';
-import 'ik_windows_preview.dart';
+import 'ik_glass.dart';
 
 class IkDesktopWorkspace extends StatelessWidget {
   const IkDesktopWorkspace({
@@ -22,8 +23,11 @@ class IkDesktopWorkspace extends StatelessWidget {
     this.showRouteBody = false,
     this.fullPage = false,
     this.suspendHiddenPlaybackBar = false,
-    this.searchPageOnly = false,
-    this.searchBelowTitle = false,
+    this.onToggleTheme,
+    this.onBack,
+    this.sourceCount = 0,
+    this.quality,
+    this.query = '',
     this.songPageMaxWidth,
     this.routeContentMaxWidth,
   });
@@ -39,8 +43,10 @@ class IkDesktopWorkspace extends StatelessWidget {
   final bool showRouteBody;
   final bool fullPage;
   final bool suspendHiddenPlaybackBar;
-  final bool searchPageOnly;
-  final bool searchBelowTitle;
+  final VoidCallback? onToggleTheme, onBack;
+  final int sourceCount;
+  final Widget? quality;
+  final String query;
   final double? songPageMaxWidth, routeContentMaxWidth;
   static const labels = [
     IkWorkspaceStrings.discovery,
@@ -56,90 +62,6 @@ class IkDesktopWorkspace extends StatelessWidget {
     Icons.history_rounded,
     Icons.settings_outlined,
   ];
-
-  Widget _nav(BuildContext context, int value, {bool compact = false}) {
-    final selected = index == value;
-    final color = selected
-        ? Theme.of(context).colorScheme.primary
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-    final icon = SizedBox(
-      width: 22,
-      height: 22,
-      child: Center(child: Icon(icons[value], size: 20, color: color)),
-    );
-    final text = Text(
-      labels[value],
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 13,
-        height: 1.35,
-        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-        color: color,
-      ),
-    );
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: labels[value],
-      child: Tooltip(
-        message: labels[value],
-        child: Material(
-          color: selected
-              ? Theme.of(context).colorScheme.surface
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          child: InkWell(
-            key: ValueKey('ik-workspace-nav-$value'),
-            borderRadius: BorderRadius.circular(9),
-            onTap: () => onSelect(value),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 4 : 12,
-                vertical: compact ? 9 : 13,
-              ),
-              child: compact
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [icon, const SizedBox(height: 5), text],
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        icon,
-                        const SizedBox(width: 12),
-                        Expanded(child: text),
-                      ],
-                    ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _brand({bool compact = false}) => Row(
-    children: [
-      Image.asset(
-        IkTheme.icon,
-        width: compact ? 30 : 36,
-        height: compact ? 30 : 36,
-      ),
-      const SizedBox(width: 9),
-      Flexible(
-        child: Text(
-          IkVersion.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: compact ? 18 : 20,
-            height: 1.2,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ),
-    ],
-  );
 
   List<Widget> _pageChildren() => alignToDesign
       ? [
@@ -166,23 +88,6 @@ class IkDesktopWorkspace extends StatelessWidget {
           ),
         );
 
-  Widget _keyboardChrome(Widget child, bool hidden) =>
-      mobileKeyboardLayout ? Offstage(offstage: hidden, child: child) : child;
-
-  Widget _navigationOverlay(Widget child) => routeBody == null
-      ? child
-      // 导航隐藏时一起移除提示浮层，避免继续提交已离开语义树的提示文字。
-      : Overlay.wrap(clipBehavior: Clip.none, child: child);
-
-  Widget _fitSidebar(Widget navigation) => ikWindowsPagePreviewEnabled
-      ? CustomScrollView(
-          primary: false,
-          slivers: [
-            SliverFillRemaining(hasScrollBody: false, child: navigation),
-          ],
-        )
-      : navigation;
-
   Widget _content() {
     final primary = IndexedStack(index: index, children: _pageChildren());
     if (routeBody == null) return primary;
@@ -203,341 +108,528 @@ class IkDesktopWorkspace extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 720;
-    final keyboardVisible =
-        mobileKeyboardLayout &&
-        !wide &&
-        MediaQuery.viewInsetsOf(context).bottom > 0;
-    final sidebar = Theme.of(context).colorScheme.primary
-        .withValues(alpha: .035);
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (!wide)
-              Offstage(
-                offstage: fullPage,
-                child: _keyboardChrome(
-                  _navigationOverlay(
-                    Container(
-                      color: sidebar,
-                      padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
-                      child: Column(
+  Widget build(BuildContext context) =>
+      _WorkspaceFrame(workspace: this, child: _content());
+}
+
+class _WorkspaceFrame extends StatefulWidget {
+  const _WorkspaceFrame({required this.workspace, required this.child});
+  final IkDesktopWorkspace workspace;
+  final Widget child;
+  @override
+  State<_WorkspaceFrame> createState() => _WorkspaceFrameState();
+}
+
+class _WorkspaceFrameState extends State<_WorkspaceFrame> {
+  IkDesktopWorkspace get page => widget.workspace;
+  final _history = <int>[];
+  int _cursor = 0;
+  int? _destination;
+  bool _collapsed = false;
+  final _focus = FocusNode();
+  late final _query = TextEditingController(text: page.query);
+
+  @override
+  void initState() {
+    super.initState();
+    _history.add(page.index);
+  }
+
+  @override
+  void didUpdateWidget(_WorkspaceFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.workspace;
+    if (previous.index != page.index) {
+      final target = _destination;
+      if (target != null && _history[target] == page.index) {
+        _cursor = target;
+      } else {
+        _history.removeRange(_cursor + 1, _history.length);
+        _history.add(page.index);
+        _cursor++;
+      }
+      _destination = null;
+    }
+    if (previous.query != page.query && _query.text != page.query) {
+      _query.value = TextEditingValue(
+        text: page.query,
+        selection: TextSelection.collapsed(offset: page.query.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _go(int target) {
+    _destination = target;
+    page.onSelect(_history[target]);
+  }
+
+  Widget _themeButton(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return IconButton(
+      onPressed: page.onToggleTheme,
+      tooltip: dark ? '切换到浅色' : '切换到深色',
+      icon: Icon(
+        dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+        size: 19,
+      ),
+    );
+  }
+
+  Widget _sidebar(BuildContext context, bool compact, bool narrow) {
+    final scheme = Theme.of(context).colorScheme;
+    final glass = IkGlassTheme.of(context);
+    final duration = ikReduceEffects(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 460);
+    final count = page.sourceCount;
+    final status = '$count 个已启用音源';
+    final toggle = IconButton(
+      key: const ValueKey('ik-workspace-collapse'),
+      tooltip: compact ? '展开侧边栏' : '折叠侧边栏',
+      onPressed: () => setState(() => _collapsed = !_collapsed),
+      icon: Icon(
+        compact
+            ? Icons.keyboard_double_arrow_right_rounded
+            : Icons.keyboard_double_arrow_left_rounded,
+        size: 19,
+      ),
+    );
+    final logo = Image.asset(
+      IkTheme.icon,
+      width: 32,
+      height: 32,
+      semanticLabel: IkVersion.name,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: SizedBox(
+        width: compact ? 72 : 228,
+        child: IkGlassSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+          child: CustomScrollView(
+            primary: false,
+            slivers: [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Column(
+                  children: [
+                    if (compact) ...[
+                      logo,
+                      if (!narrow) toggle,
+                    ] else
+                      Row(
                         children: [
-                          Row(
-                            children: [
-                              Expanded(child: _brand(compact: true)),
-                              IconButton(
-                                key: const ValueKey('ik-workspace-nav-4'),
-                                tooltip: IkWorkspaceStrings.settings,
-                                onPressed: () => onSelect(4),
-                                icon: const Icon(
-                                  Icons.settings_outlined,
-                                  size: 20,
-                                ),
+                          const SizedBox(width: 6),
+                          logo,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              IkVersion.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -.5,
                               ),
-                              IconButton(
-                                key: const ValueKey('ik-workspace-account'),
-                                tooltip: IkWorkspaceStrings.connect,
-                                onPressed: onAccount,
-                                icon: const Icon(
-                                  Icons.person_outline_rounded,
-                                  size: 20,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              for (var i = 0; i < 4; i++)
-                                Expanded(
-                                  child: _nav(context, i, compact: true),
+                          toggle,
+                        ],
+                      ),
+                    const SizedBox(height: 24),
+                    Stack(
+                      children: [
+                        AnimatedPositioned(
+                          left: 0,
+                          right: 0,
+                          top: page.index * 52.0 + 3,
+                          height: 46,
+                          duration: duration,
+                          curve: const IkSpringCurve(AppMotion.pillSlideSpring),
+                          child: IkGlassCapsule(
+                            blur: false,
+                            noise: false,
+                            color: scheme.primary.withValues(alpha: .14),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                margin: const EdgeInsets.only(left: 3),
+                                width: 3,
+                                height: 18,
+                                decoration: BoxDecoration(
+                                  color: scheme.primary,
+                                  borderRadius: BorderRadius.circular(3),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: scheme.primary.withValues(
+                                        alpha: .5,
+                                      ),
+                                      blurRadius: 7,
+                                    ),
+                                  ],
                                 ),
-                            ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Column(
+                          children: [
+                            for (
+                              var i = 0;
+                              i < IkDesktopWorkspace.labels.length;
+                              i++
+                            )
+                              SizedBox(
+                                height: 52,
+                                child: Semantics(
+                                  selected: i == page.index,
+                                  button: true,
+                                  child: Tooltip(
+                                    message: IkDesktopWorkspace.labels[i],
+                                    preferBelow: false,
+                                    decoration: BoxDecoration(
+                                      color: glass.thickGlass,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: glass.specularEdge,
+                                      ),
+                                    ),
+                                    textStyle: TextStyle(
+                                      color: scheme.onSurface,
+                                    ),
+                                    child: InkWell(
+                                      key: ValueKey('ik-workspace-nav-$i'),
+                                      borderRadius: BorderRadius.circular(24),
+                                      onTap: () => page.onSelect(i),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          if (!compact)
+                                            const SizedBox(width: 16),
+                                          Icon(
+                                            IkDesktopWorkspace.icons[i],
+                                            size: 21,
+                                            color: i == page.index
+                                                ? scheme.primary
+                                                : scheme.onSurfaceVariant,
+                                          ),
+                                          if (!compact) ...[
+                                            const SizedBox(width: 14),
+                                            Expanded(
+                                              child: Text(
+                                                IkDesktopWorkspace.labels[i],
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: i == page.index
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                  color: i == page.index
+                                                      ? scheme.primary
+                                                      : scheme.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const Spacer(),
+                    const SizedBox(height: 20),
+                    Flex(
+                      direction: compact ? Axis.vertical : Axis.horizontal,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: compact ? 48 : 156,
+                          child: Tooltip(
+                            message: '账号与音源 · $status',
+                            child: IkGlassCapsule(
+                              blur: false,
+                              noise: false,
+                              child: InkWell(
+                                key: const ValueKey('ik-workspace-account'),
+                                onTap: page.onAccount,
+                                child: SizedBox(
+                                  height: 48,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Stack(
+                                        children: [
+                                          const Icon(
+                                            Icons.person_outline_rounded,
+                                            size: 22,
+                                          ),
+                                          Positioned(
+                                            right: 0,
+                                            bottom: 0,
+                                            child: _SourceIndicator(
+                                              active: count > 0,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (!compact) ...[
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            status,
+                                            style: ikFigures.copyWith(
+                                              fontSize: 12,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _themeButton(context),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _toolbar(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final roomy = box.maxWidth >= 600;
+        return Row(
+          children: [
+            IkSpecularButton(
+              tooltip: '后退',
+              onPressed: page.showRouteBody
+                  ? page.onBack
+                  : _cursor > 0
+                  ? () => _go(_cursor - 1)
+                  : null,
+              child: const Icon(Icons.chevron_left_rounded),
+            ),
+            if (box.maxWidth > 360)
+              IkSpecularButton(
+                tooltip: '前进',
+                onPressed: !page.showRouteBody && _cursor + 1 < _history.length
+                    ? () => _go(_cursor + 1)
+                    : null,
+                child: const Icon(Icons.chevron_right_rounded),
+              ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 500),
+                  child: IkSearchCapsule(
+                    fieldKey: const ValueKey('ik-workspace-search'),
+                    controller: _query,
+                    focusNode: _focus,
+                    onSubmitted: page.onSearch!,
+                    hint: IkStrings.searchHint,
+                    shortcut: roomy
+                        ? (Theme.of(context).platform == TargetPlatform.macOS
+                              ? '⌘K'
+                              : 'Ctrl+K')
+                        : null,
+                  ),
+                ),
+              ),
+            ),
+            if (roomy) SizedBox(width: 72, child: Center(child: page.quality)),
+            if (box.maxWidth > 360) _themeButton(context),
+          ],
+        );
+      },
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width < 1100;
+    final keyboard =
+        page.mobileKeyboardLayout &&
+        width < 720 &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
+    final hidden = page.fullPage || keyboard;
+    final glass = IkGlassTheme.of(context);
+    final wallpaper = IkGlassTheme.wallpaper(Theme.of(context));
+    void focusSearch() {
+      _focus.requestFocus();
+      _query.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _query.text.length,
+      );
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        if (!hidden && page.onSearch != null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+              focusSearch,
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+              focusSearch,
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        skipTraversal: true,
+        child: IkMenuBackdrop(
+          child: Scaffold(
+            backgroundColor: wallpaper ? Colors.transparent : glass.canvasBase,
+            body: SafeArea(
+              child: Padding(
+                padding: EdgeInsets.all(page.fullPage ? 0 : 12),
+                child: Column(
+                  children: [
+                    Expanded(
+                      key: const ValueKey('ik-workspace-persistent-body'),
+                      child: Row(
+                        children: [
+                          Offstage(
+                            offstage: hidden,
+                            child: Overlay.wrap(
+                              clipBehavior: Clip.none,
+                              child: _sidebar(
+                                context,
+                                narrow || _collapsed,
+                                narrow,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: IkGlassSurface(
+                              radius: page.fullPage ? 0 : 20,
+                              blur: !page.fullPage,
+                              noise: !page.fullPage,
+                              color: page.fullPage
+                                  ? Colors.transparent
+                                  : glass.thickGlass.withValues(alpha: .54),
+                              child: Column(
+                                children: [
+                                  if (page.alignToDesign &&
+                                      page.onSearch != null)
+                                    Offstage(
+                                      offstage: hidden,
+                                      child: _toolbar(context),
+                                    ),
+                                  Expanded(child: widget.child),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                  keyboardVisible,
-                ),
-              ),
-            Expanded(
-              key: const ValueKey('ik-workspace-persistent-body'),
-              child: Row(
-                children: [
-                  if (wide)
-                    Offstage(
-                      offstage: fullPage,
-                      child: _navigationOverlay(
-                        Container(
-                          width: MediaQuery.sizeOf(context).width >= 1100
-                              ? 204
-                              : 168,
-                          color: sidebar,
-                          padding: const EdgeInsets.fromLTRB(16, 28, 16, 18),
-                          child: _fitSidebar(
-                            Column(
-                              children: [
-                                _brand(),
-                                const SizedBox(height: 36),
-                                for (var i = 0; i < 4; i++)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 5),
-                                    child: _nav(context, i),
-                                  ),
-                                const Spacer(),
-                                _nav(context, 4),
-                                const SizedBox(height: 18),
-                                const Divider(height: 1),
-                                InkWell(
-                                  key: const ValueKey('ik-workspace-account'),
-                                  onTap: onAccount,
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 16,
-                                      horizontal: 4,
-                                    ),
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: [
-                                        const SizedBox(
-                                          width: 30,
-                                          height: 30,
-                                          child: Center(
-                                            child: Icon(
-                                              Icons.person_outline_rounded,
-                                              size: 20,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                IkWorkspaceStrings.connect,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  height: 1.4,
-                                                ),
-                                              ),
-                                              SizedBox(height: 3),
-                                              Text(
-                                                IkWorkspaceStrings.sync,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  height: 1.4,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                    Visibility(
+                      visible: !hidden,
+                      maintainState: true,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: TickerMode(
+                          enabled:
+                              !(page.suspendHiddenPlaybackBar && page.fullPage),
+                          child: Overlay.wrap(
+                            clipBehavior: Clip.none,
+                            child: page.playbackBar,
                           ),
                         ),
                       ),
                     ),
-                  Expanded(
-                    child: alignToDesign && onSearch != null
-                        ? Column(
-                            children: [
-                              if (!(searchBelowTitle && index == 1))
-                                Offstage(
-                                  offstage:
-                                      fullPage ||
-                                      (searchPageOnly &&
-                                          (index == 0 ||
-                                              index == 2 ||
-                                              index == 3 ||
-                                              (ikWindowsPagePreviewEnabled &&
-                                                  index == 4))),
-                                  child: _WorkspaceTopBar(
-                                    location: labels[index],
-                                    onSearch: onSearch!,
-                                    showLocation:
-                                        !(searchPageOnly && index == 1),
-                                    showSearch:
-                                        !searchPageOnly ||
-                                        (index == 1 && !showRouteBody),
-                                  ),
-                                ),
-                              Expanded(child: _content()),
-                            ],
-                          )
-                        : _content(),
-                  ),
-                ],
-              ),
-            ),
-            if (routeBody != null && ikWindowsPagePreviewEnabled)
-              Visibility(
-                visible: !fullPage && !keyboardVisible,
-                maintainState: true,
-                child: playbackBar,
-              )
-            else
-              Offstage(
-                offstage: fullPage,
-                child: TickerMode(
-                  enabled: !(suspendHiddenPlaybackBar && fullPage),
-                  child: routeBody == null
-                      ? _keyboardChrome(playbackBar, keyboardVisible)
-                      // 隐藏主栏时一并隐藏Slider的OverlayPortal，避免独立播放器
-                      // 浮层关闭后把无父引用的主栏语义节点重新提交给Windows。
-                      : Overlay.wrap(
-                          clipBehavior: Clip.none,
-                          child: _keyboardChrome(playbackBar, keyboardVisible),
-                        ),
+                  ],
                 ),
               ),
-          ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _WorkspaceTopBar extends StatefulWidget {
-  const _WorkspaceTopBar({
-    required this.location,
-    required this.onSearch,
-    required this.showSearch,
-    this.showLocation = true,
-  });
-  final String location;
-  final ValueChanged<String> onSearch;
-  final bool showSearch;
-  final bool showLocation;
-
+class _SourceIndicator extends StatefulWidget {
+  const _SourceIndicator({required this.active});
+  final bool active;
   @override
-  State<_WorkspaceTopBar> createState() => _WorkspaceTopBarState();
+  State<_SourceIndicator> createState() => _SourceIndicatorState();
 }
 
-class _WorkspaceTopBarState extends State<_WorkspaceTopBar> {
-  final _query = TextEditingController();
+class _SourceIndicatorState extends State<_SourceIndicator>
+    with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+    lowerBound: .55,
+    value: 1,
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_SourceIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _sync();
+  }
+
+  void _sync() {
+    if (widget.active && !ikReduceEffects(context)) {
+      _pulse.repeat(reverse: true);
+    } else {
+      _pulse.value = 1;
+    }
+  }
 
   @override
   void dispose() {
-    _query.dispose();
+    _pulse.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final stacked = constraints.maxWidth < 480 * scale;
-        final location = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: 7),
-            Text(
-              widget.location,
-              key: const ValueKey('ik-workspace-location'),
-              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-            ),
-          ],
-        );
-        final search = TextField(
-          key: const ValueKey('ik-workspace-search'),
-          controller: _query,
-          textInputAction: TextInputAction.search,
-          onSubmitted: widget.onSearch,
-          style: const TextStyle(fontSize: 13),
-          decoration: InputDecoration(
-            hintText: IkStrings.searchHint,
-            hintMaxLines: 1,
-            prefixIcon: const Icon(Icons.search_rounded, size: 18),
-            prefixIconConstraints: const BoxConstraints(minWidth: 38),
-            filled: true,
-            fillColor: colors.surface,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 12,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: .55),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: .55),
-              ),
-            ),
-          ),
-        );
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              vertical: !widget.showSearch || stacked ? 14 : 20,
-            ),
-            decoration: BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: .45),
-                ),
-              ),
-            ),
-            child: !widget.showLocation
-                ? Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: SizedBox(
-                      width: stacked ? double.infinity : 300 * scale,
-                      child: search,
-                    ),
-                  )
-                : !widget.showSearch
-                ? location
-                : stacked
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [location, const SizedBox(height: 10), search],
-                  )
-                : Row(
-                    children: [
-                      location,
-                      const Spacer(),
-                      SizedBox(
-                        width: (300 * scale).clamp(
-                          0,
-                          constraints.maxWidth * .64,
-                        ),
-                        child: search,
-                      ),
-                    ],
-                  ),
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _pulse,
+    child: Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: widget.active
+            ? const Color(0xff30d158)
+            : const Color(0xffffd60a),
+      ),
+    ),
+  );
 }

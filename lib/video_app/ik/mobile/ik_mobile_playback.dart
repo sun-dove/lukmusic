@@ -9,7 +9,11 @@ import 'dart:ui' as ui show Gradient;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart'
+    show HapticFeedback, SystemUiOverlayStyle;
+
+import '../ik_glass.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/library/presentation/providers/likes_provider.dart';
@@ -20,7 +24,6 @@ import '../../../features/player/presentation/providers/player_provider.dart';
 import '../../../l10n/ik_contextual_error_strings.dart';
 import '../../../l10n/ik_lyrics_style_strings.dart';
 import '../../../l10n/ik_mobile_playback_strings.dart';
-import '../../../l10n/ik_player_alignment_strings.dart';
 import '../../../l10n/ik_playback_notice_strings.dart';
 import '../../../l10n/ik_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
@@ -125,7 +128,7 @@ class IkMobileMiniPlayer extends ConsumerWidget {
     final content = song == null
         ? const SizedBox(width: double.infinity, height: 0)
         : _content(context, ref, player, song);
-    if (MediaQuery.disableAnimationsOf(context)) return content;
+    if (ikReduceEffects(context)) return content;
     return AnimatedSize(
       alignment: Alignment.topCenter,
       duration: const Duration(milliseconds: 200),
@@ -146,130 +149,312 @@ class IkMobileMiniPlayer extends ConsumerWidget {
     final failed =
         !busy && !player.isPlaying && player.error?.isNotEmpty == true;
     final colors = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey('ik-mobile-mini-player'),
-      color: colors.surfaceContainerLow,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
+    final notifier = ref.read(playerProvider.notifier);
+    final next = ikIosUiEnabled
+        ? notifier.nextQueueEntry
+        : notifier.nextFromControl;
+    final previous = ikIosUiEnabled
+        ? notifier.previousQueueEntry
+        : notifier.previousFromControl;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: GestureDetector(
+        onHorizontalDragEnd: (e) {
+          final speed = e.primaryVelocity ?? 0;
+          if (speed.abs() > 100) unawaited(speed < 0 ? next() : previous());
+        },
+        onVerticalDragEnd: (e) {
+          if ((e.primaryVelocity ?? 0) < -80) onOpen();
+        },
+        child: IkGlassCapsule(
+          key: const ValueKey('ik-mobile-mini-player'),
+          shadow: true,
+          child: SizedBox(
+            height: 62,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                Expanded(
-                  child: InkWell(
-                    key: const ValueKey('ik-mobile-mini-open'),
-                    onTap: onOpen,
-                    borderRadius: BorderRadius.circular(10),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(
-                        children: [
-                          VideoCover(url: song.coverUrl, size: 44, radius: 9),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          key: const ValueKey('ik-mobile-mini-open'),
+                          onTap: onOpen,
+                          borderRadius: BorderRadius.circular(10),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child: Row(
                               children: [
-                                Text(
-                                  song.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    boxShadow: [
+                                      if (player.isPlaying)
+                                        BoxShadow(
+                                          color: colors.primary.withValues(
+                                            alpha: .28,
+                                          ),
+                                          blurRadius: 12,
+                                        ),
+                                    ],
+                                  ),
+                                  child: VideoCover(
+                                    url: song.coverUrl,
+                                    size: 44,
+                                    radius: 10,
                                   ),
                                 ),
-                                Text(
-                                  failed
-                                      ? source.automatic
-                                            ? source.message
-                                            : IkPlaybackNoticeStrings.failed
-                                      : song.artistNames,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: failed
-                                        ? colors.error
-                                        : colors.onSurfaceVariant,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: MediaQuery.withClampedTextScaling(
+                                    maxScaleFactor: 1.4,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          song.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Consumer(
+                                          builder: (context, ref, _) {
+                                            final line = busy || failed
+                                                ? ''
+                                                : ref.watch(
+                                                    ikLyricsFrameProvider
+                                                        .select((frame) {
+                                                          final lines = frame
+                                                              .document
+                                                              ?.lines;
+                                                          if (!frame.ready ||
+                                                              lines == null ||
+                                                              frame.index < 0 ||
+                                                              frame.index >=
+                                                                  lines
+                                                                      .length) {
+                                                            return '';
+                                                          }
+                                                          return lines[frame
+                                                                  .index]
+                                                              .text
+                                                              .trim();
+                                                        }),
+                                                  );
+                                            final text = failed
+                                                ? (source.automatic
+                                                      ? source.message
+                                                      : IkPlaybackNoticeStrings
+                                                            .failed)
+                                                : line.isEmpty
+                                                ? song.artistNames
+                                                : line;
+                                            return AnimatedSwitcher(
+                                              duration: ikReduceEffects(context)
+                                                  ? Duration.zero
+                                                  : AppMotion.tabIndicator,
+                                              layoutBuilder:
+                                                  (current, previous) => Stack(
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    children: [
+                                                      ...previous,
+                                                      ?current,
+                                                    ],
+                                                  ),
+                                              transitionBuilder:
+                                                  (child, animation) =>
+                                                      FadeTransition(
+                                                        opacity: animation,
+                                                        child: SlideTransition(
+                                                          position: Tween(
+                                                            begin: const Offset(
+                                                              0,
+                                                              .35,
+                                                            ),
+                                                            end: Offset.zero,
+                                                          ).animate(animation),
+                                                          child: child,
+                                                        ),
+                                                      ),
+                                              child: Text(
+                                                text,
+                                                key: ValueKey(text),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: failed
+                                                      ? colors.error
+                                                      : colors.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                if (failed)
-                  _icon(
-                    key: const ValueKey('ik-mobile-mini-details'),
-                    label: IkPlaybackNoticeStrings.detailsTitle,
-                    icon: Icons.info_outline_rounded,
-                    onPressed: () => showIkMobilePlaybackDetails(context),
-                  )
-                else
-                  SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: IconButton(
-                      key: const ValueKey('ik-mobile-mini-toggle'),
-                      tooltip: preparing
-                          ? IkPlaybackNoticeStrings.cancel
-                          : player.isPlaying
-                          ? VideoStrings.pause
-                          : VideoStrings.play,
-                      onPressed: preparing
-                          ? ref.read(playerProvider.notifier).pause
-                          : busy
-                          ? null
-                          : ref.read(playerProvider.notifier).togglePlay,
-                      icon: busy
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              player.isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
+                      if (failed)
+                        _icon(
+                          key: const ValueKey('ik-mobile-mini-details'),
+                          label: IkPlaybackNoticeStrings.detailsTitle,
+                          icon: Icons.info_outline_rounded,
+                          onPressed: () => showIkMobilePlaybackDetails(context),
+                        )
+                      else
+                        SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: IkPress(
+                            child: IconButton(
+                              key: const ValueKey('ik-mobile-mini-toggle'),
+                              tooltip: preparing
+                                  ? IkPlaybackNoticeStrings.cancel
+                                  : player.isPlaying
+                                  ? VideoStrings.pause
+                                  : VideoStrings.play,
+                              onPressed: preparing
+                                  ? ref.read(playerProvider.notifier).pause
+                                  : busy
+                                  ? null
+                                  : () {
+                                      HapticFeedback.selectionClick();
+                                      unawaited(notifier.togglePlay());
+                                    },
+                              icon: busy
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Icon(
+                                      player.isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                    ),
                             ),
+                          ),
+                        ),
+                      _icon(
+                        key: const ValueKey('ik-mobile-mini-queue'),
+                        label: IkStrings.nextUp,
+                        icon: Icons.queue_music_rounded,
+                        onPressed: () =>
+                            showIkMobileQueue(context, onSongMore: onSongMore),
+                      ),
+                      _icon(
+                        key: const ValueKey('ik-mobile-mini-next'),
+                        label: VideoStrings.nextSong,
+                        icon: Icons.skip_next_rounded,
+                        onPressed: ikIosUiEnabled
+                            ? ref.read(playerProvider.notifier).nextQueueEntry
+                            : ref.read(playerProvider.notifier).nextFromControl,
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 26,
+                  right: 26,
+                  bottom: 0,
+                  child: IkPlaybackProgress(
+                    clock: ref.watch(ikMobilePlaybackClockProvider),
+                    songKey: _songKey(song),
+                    fallback: player.position,
+                    duration: player.duration,
+                    builder: (position, _) => LinearProgressIndicator(
+                      value: player.duration > Duration.zero
+                          ? (position.inMicroseconds /
+                                    player.duration.inMicroseconds)
+                                .clamp(0.0, 1.0)
+                          : 0.0,
+                      minHeight: 2,
                     ),
                   ),
-                _icon(
-                  key: const ValueKey('ik-mobile-mini-queue'),
-                  label: IkStrings.nextUp,
-                  icon: Icons.queue_music_rounded,
-                  onPressed: () =>
-                      showIkMobileQueue(context, onSongMore: onSongMore),
                 ),
-                if (source.automatic && (preparing || failed))
-                  _icon(
-                    key: const ValueKey('ik-mobile-mini-next'),
-                    label: VideoStrings.nextSong,
-                    icon: Icons.skip_next_rounded,
-                    onPressed: ikIosUiEnabled
-                        ? ref.read(playerProvider.notifier).nextQueueEntry
-                        : ref.read(playerProvider.notifier).nextFromControl,
-                  ),
               ],
             ),
           ),
-          IkPlaybackProgress(
-            clock: ref.watch(ikMobilePlaybackClockProvider),
-            songKey: _songKey(song),
-            fallback: player.position,
-            duration: player.duration,
-            builder: (position, _) => LinearProgressIndicator(
-              value: player.duration > Duration.zero
-                  ? (position.inMicroseconds / player.duration.inMicroseconds)
-                        .clamp(0.0, 1.0)
-                  : 0.0,
-              minHeight: 2,
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerPull extends StatefulWidget {
+  const _PlayerPull({required this.onDismiss, required this.child});
+  final VoidCallback onDismiss;
+  final Widget child;
+  @override
+  State<_PlayerPull> createState() => _PlayerPullState();
+}
+
+class _PlayerPullState extends State<_PlayerPull> {
+  double _drag = 0;
+  bool _moving = false;
+  @override
+  Widget build(BuildContext context) {
+    final reduce = ikReduceEffects(context);
+    return AnimatedSlide(
+      offset: Offset(0, reduce ? 0 : _drag / MediaQuery.sizeOf(context).height),
+      curve: Curves.easeOutCubic,
+      duration: _moving || reduce ? Duration.zero : AppMotion.tabIndicator,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          Positioned(
+            top: MediaQuery.paddingOf(context).top,
+            left: 52,
+            right: 52,
+            height: 18,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragUpdate: (d) => setState(() {
+                _moving = true;
+                _drag = math.max(0, _drag + d.delta.dy * .68);
+              }),
+              onVerticalDragCancel: () => setState(() {
+                _moving = false;
+                _drag = 0;
+              }),
+              onVerticalDragEnd: (d) {
+                if (_drag > 76 || (d.primaryVelocity ?? 0) > 620) {
+                  widget.onDismiss();
+                }
+                setState(() {
+                  _moving = false;
+                  _drag = 0;
+                });
+              },
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Container(
+                  width: 38,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.onSurface
+                        .withValues(alpha: .35),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -302,6 +487,8 @@ class IkMobilePlayerPage extends ConsumerStatefulWidget {
 
 class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
   bool _lyrics = false;
+  bool? _showDisc;
+  bool? _useGramophone;
   bool _showTranslation = true;
   int _discSheets = 0;
   IkPlayerLyricsStyle _sessionLyricsStyle = const IkPlayerLyricsStyle();
@@ -726,7 +913,12 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final mobileScope = IkMobileScope.of(context);
     final discEnabled = mobileScope?.compactDetails == true;
     final refined = mobileScope?.refinedPages == true;
-    final vinylEnabled = discEnabled && ref.watch(ikMobileVinylPlayerProvider);
+    final vinylDefault = ref.watch(ikMobileVinylPlayerProvider);
+    final discStage = _showDisc ?? discEnabled;
+    final gramophone =
+        _useGramophone ??
+        (!vinylDefault && ref.watch(ikMobileGramophoneProvider));
+    final vinylEnabled = discStage && !gramophone;
     final lyricClock =
         TickerMode.valuesOf(context).enabled &&
             Visibility.of(context) &&
@@ -761,12 +953,10 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
             lyricOffset,
           )
         : applyLyricsOffset(player.position, lyricOffset);
-    final lyricsState = _lyrics || ((vinylEnabled || refined) && song != null)
+    final lyricsState = _lyrics || ((discStage || refined) && song != null)
         ? ref.watch(lyricsProvider)
         : null;
-    final gramophoneEnabled =
-        discEnabled && ref.watch(ikMobileGramophoneProvider);
-    final gramophonePage = gramophoneEnabled && !vinylEnabled && !_lyrics;
+    final gramophonePage = discStage && gramophone && !_lyrics;
     final localCover =
         song != null &&
             song.platform == PlatformType.local &&
@@ -837,61 +1027,58 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final edgeSpace = refined && size.height > size.width
         ? ((usableHeight - 620) / 15).clamp(0.0, 8.0)
         : 0.0;
-    final content = _playbackSafeArea(
-      context,
-      child: Column(
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(8, edgeSpace, 8, 0),
-            child: Row(
-              children: [
-                _icon(
-                  key: const ValueKey('ik-mobile-player-close'),
-                  label: IkMobilePlaybackStrings.collapse,
-                  icon: Icons.keyboard_arrow_down_rounded,
-                  onPressed: widget.onBack ?? () => Navigator.maybePop(context),
-                ),
-                Expanded(
-                  child: lyricStage
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              song.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: stageInk,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              song.artistNames,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: stageInk.withValues(alpha: .72),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        )
-                      : const Text(
-                          IkMobilePlaybackStrings.nowPlaying,
-                          textAlign: TextAlign.center,
-                        ),
-                ),
-                if (lyricStage)
+    final content = _PlayerPull(
+      onDismiss: widget.onBack ?? () => Navigator.maybePop(context),
+      child: _playbackSafeArea(
+        context,
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(8, edgeSpace, 8, 0),
+              child: Row(
+                children: [
                   _icon(
-                    key: const ValueKey('ik-mobile-lyrics-style-toggle'),
-                    label: IkLyricsStyleStrings.style,
-                    icon: Icons.tune_rounded,
-                    onPressed: () => _withDiscCovered(_editLyricsStyle),
+                    key: const ValueKey('ik-mobile-player-close'),
+                    label: IkMobilePlaybackStrings.collapse,
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    onPressed:
+                        widget.onBack ?? () => Navigator.maybePop(context),
                   ),
-                if (!quickControls || song == null)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: IkGlassSegments(
+                        index: _lyrics
+                            ? 1
+                            : discStage
+                            ? 2
+                            : 0,
+                        height: 36,
+                        onChanged: (index) => setState(() {
+                          if (index == 2 && discStage && !_lyrics) {
+                            _useGramophone = !gramophone;
+                          }
+                          _lyrics = index == 1;
+                          if (!_lyrics) _showDisc = index == 2;
+                        }),
+                        children: [
+                          const Text('封面'),
+                          const Text('歌词'),
+                          Tooltip(
+                            message: '再次点击切换黑胶与留声机',
+                            child: Text(gramophone && discStage ? '留声机' : '黑胶'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (!quickControls && lyricStage)
+                    _icon(
+                      key: const ValueKey('ik-mobile-lyrics-style-toggle'),
+                      label: IkLyricsStyleStrings.style,
+                      icon: Icons.tune_rounded,
+                      onPressed: () => _withDiscCovered(_editLyricsStyle),
+                    ),
                   _icon(
                     key: const ValueKey('ik-mobile-player-more'),
                     label: IkStrings.more,
@@ -899,493 +1086,487 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                     onPressed: song == null
                         ? null
                         : () => _withDiscCovered(() => _more(song)),
-                  )
-                else if (!lyricStage)
-                  const SizedBox.square(dimension: 48),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          if (song == null)
-            const Expanded(child: Center(child: Text(VideoStrings.chooseSong)))
-          else ...[
-            Flexible(
-              fit: gramophonePage && !refined ? FlexFit.loose : FlexFit.tight,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final compact =
-                      constraints.maxHeight <
-                      MediaQuery.textScalerOf(context).scale(240);
-                  final coverSize = math.min(
-                    math.min(320.0, constraints.maxWidth - 48),
-                    math.max(96.0, constraints.maxHeight * .62),
-                  );
-                  final discSize = compact
-                      ? 96.0
-                      : math.min(200.0, constraints.maxWidth * .54);
-                  final cover = gramophonePage
-                      ? _MobilePlayerDisc.gramophone(
-                          key: ValueKey(_songKey(song)),
-                          cover: coverImage,
-                          size:
-                              constraints.maxWidth > constraints.maxHeight &&
-                                  compact
-                              ? (refined ? 136 : 166)
-                              : math.min(
-                                  refined ? 236.0 : 284.0,
-                                  constraints.maxWidth * (refined ? .60 : .735),
-                                ),
-                          playing:
-                              player.isPlaying && !busy && _discSheets == 0,
-                          armLowered: player.isPlaying && !busy,
-                          covered: _discSheets != 0,
-                        )
-                      : discEnabled
-                      ? SizedBox.square(
-                          key: const ValueKey('ik-mobile-player-cover'),
-                          dimension: discSize,
-                          child: _MobilePlayerDisc(
-                            key: ValueKey(_songKey(song)),
-                            cover: coverImage,
-                            size: discSize,
-                            playing:
-                                player.isPlaying && !busy && _discSheets == 0,
-                          ),
-                        )
-                      : VideoCover(
+            if (song == null)
+              const Expanded(
+                child: Center(child: Text(VideoStrings.chooseSong)),
+              )
+            else ...[
+              Flexible(
+                fit: gramophonePage && !refined ? FlexFit.loose : FlexFit.tight,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact =
+                        constraints.maxHeight <
+                        MediaQuery.textScalerOf(context).scale(240);
+                    final coverSize = math.min(
+                      math.min(320.0, constraints.maxWidth - 48),
+                      math.max(96.0, constraints.maxHeight * .62),
+                    );
+                    final cover = Builder(
+                      builder: (context) => IkBreathingCover(
+                        playing: player.isPlaying && !busy,
+                        color:
+                            IkArtworkBackdrop.dominantColor(context) ??
+                            colors.primary,
+                        child: VideoCover(
                           key: const ValueKey('ik-mobile-player-cover'),
                           image: coverImage,
                           size: compact ? 96 : coverSize,
-                          radius: compact ? 12 : 20,
-                        );
-                  final metadata = Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              song.name,
-                              key: gramophonePage
-                                  ? const ValueKey('ik-mobile-gramophone-title')
-                                  : null,
-                              maxLines:
-                                  refined ||
-                                      (compact &&
-                                          !gramophonePage &&
-                                          !vinylEnabled)
-                                  ? 2
-                                  : null,
-                              overflow:
-                                  refined ||
-                                      (compact &&
-                                          !gramophonePage &&
-                                          !vinylEnabled)
-                                  ? TextOverflow.ellipsis
-                                  : null,
-                              style: const TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              song.artistNames,
-                              maxLines: refined
-                                  ? 1
-                                  : !gramophonePage &&
-                                        !vinylEnabled &&
-                                        compact &&
-                                        constraints.maxWidth < 500
-                                  ? 1
-                                  : !gramophonePage && !vinylEnabled && compact
-                                  ? 2
-                                  : null,
-                              overflow:
-                                  refined ||
-                                      (compact &&
-                                          !gramophonePage &&
-                                          !vinylEnabled)
-                                  ? TextOverflow.ellipsis
-                                  : null,
-                              style: TextStyle(
-                                fontSize: 15,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
+                          radius: 22,
                         ),
                       ),
-                      likeButton,
-                    ],
-                  );
-                  if ((vinylEnabled || (refined && gramophonePage)) &&
-                      !_lyrics) {
-                    return _MobileVinylBody(
-                      bounds: constraints,
-                      artworkAspectRatio: gramophonePage
-                          ? _artSize.aspectRatio
-                          : 1 / 1.2,
-                      artwork: (diameter) => gramophonePage
-                          ? _MobilePlayerDisc.gramophone(
-                              key: ValueKey(_songKey(song)),
-                              cover: coverImage,
-                              size: diameter,
-                              playing:
-                                  player.isPlaying && !busy && _discSheets == 0,
-                              armLowered: player.isPlaying && !busy,
-                              covered: _discSheets != 0,
-                            )
-                          : _MobilePlayerDisc.vinyl(
-                              key: ValueKey(_songKey(song)),
-                              cover: coverImage,
-                              size: diameter,
-                              playing:
-                                  player.isPlaying && !busy && _discSheets == 0,
-                              armLowered: player.isPlaying && !busy,
-                              covered: _discSheets != 0,
-                            ),
-                      metadata: metadata,
-                      lyrics: lyricsState!,
-                      position: lyricPosition,
-                      trackDuration: player.duration,
-                      estimatedWordPreview: estimatedWordPreview,
-                      renderMode: renderMode,
-                      activeIndex: lyricFrame?.ready == true
-                          ? lyricFrame!.index
-                          : null,
-                      playbackClock: lyricClock,
-                      playbackSongKey: _songKey(song),
-                      playbackSessionKey: lyricFrame?.sessionKey,
-                      lyricsOffset: lyricOffset,
-                      playing: player.isPlaying && !busy,
-                      speed: player.playbackSpeed,
-                      lyricStyle: _lyricsStyle,
-                      showTranslation: _showTranslation,
-                      onLyrics: () => setState(() => _lyrics = true),
-                      onRetry: () => ref.invalidate(lyricsProvider),
-                      likeIssue: likeAction.issue,
-                      playbackNotice: playbackNotice,
-                      onDetails: () => _withDiscCovered(
-                        () => showIkMobilePlaybackDetails(context),
-                      ),
                     );
-                  }
-                  final returnToCover = TextButton.icon(
-                    key: const ValueKey('ik-mobile-player-show-cover'),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                    ),
-                    onPressed: () => setState(() => _lyrics = false),
-                    icon: const Icon(Icons.album_outlined),
-                    label: const Text(IkMobilePlaybackStrings.returnToCover),
-                  );
-                  return _lyrics
-                      ? GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTap: refined
-                              ? () => setState(() => _lyrics = false)
-                              : null,
+                    final metadata = Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (!refined) returnToCover,
-                              Expanded(
-                                child: lyricsState?.hasError == true
-                                    ? SingleChildScrollView(
-                                        padding: const EdgeInsets.all(20),
-                                        child: Column(
-                                          children: [
-                                            const Text(
-                                              VideoStrings.lyricsRetry,
-                                            ),
-                                            TextButton(
-                                              key: const ValueKey(
-                                                'ik-mobile-lyrics-retry',
-                                              ),
-                                              style: TextButton.styleFrom(
-                                                minimumSize: const Size(48, 48),
-                                              ),
-                                              onPressed: () => ref.invalidate(
-                                                lyricsProvider,
-                                              ),
-                                              child: const Text(
-                                                IkMobilePlaybackStrings
-                                                    .retryLyrics,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                              Text(
+                                song.name,
+                                key: gramophonePage
+                                    ? const ValueKey(
+                                        'ik-mobile-gramophone-title',
                                       )
-                                    : lyricsState?.isLoading == true
-                                    ? const Center(
-                                        child: Text(VideoStrings.loadingLyrics),
-                                      )
-                                    : _MobileLyrics(
-                                        key: ValueKey(
-                                          'ik-mobile-lyrics-${_songKey(song)}',
-                                        ),
-                                        document: lyricsState?.asData?.value,
-                                        position: lyricPosition,
-                                        duration: player.duration,
-                                        estimatedWordPreview:
-                                            estimatedWordPreview,
-                                        renderMode: renderMode,
-                                        busy: busy,
-                                        playing: player.isPlaying && !busy,
-                                        speed: player.playbackSpeed,
-                                        playbackClock: lyricClock,
-                                        playbackSongKey: _songKey(song),
-                                        playbackSessionKey:
-                                            lyricFrame?.sessionKey,
-                                        lyricsOffset: lyricOffset,
-                                        activeLyricIndex:
-                                            lyricFrame?.ready == true
-                                            ? lyricFrame!.index
-                                            : null,
-                                        refined: refined,
-                                        style: _lyricsStyle,
-                                        showTranslation: _showTranslation,
-                                        browseTime: ref.watch(
-                                          ikPlayerLyricBrowseTimeProvider,
-                                        ),
-                                        onSeek: notifier.seek,
-                                        onReturn: refined
-                                            ? () => setState(
-                                                () => _lyrics = false,
-                                              )
-                                            : null,
-                                      ),
+                                    : null,
+                                maxLines:
+                                    refined ||
+                                        (compact &&
+                                            !gramophonePage &&
+                                            !vinylEnabled)
+                                    ? 2
+                                    : null,
+                                overflow:
+                                    refined ||
+                                        (compact &&
+                                            !gramophonePage &&
+                                            !vinylEnabled)
+                                    ? TextOverflow.ellipsis
+                                    : null,
+                                style: const TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                song.artistNames,
+                                maxLines: refined
+                                    ? 1
+                                    : !gramophonePage &&
+                                          !vinylEnabled &&
+                                          compact &&
+                                          constraints.maxWidth < 500
+                                    ? 1
+                                    : !gramophonePage &&
+                                          !vinylEnabled &&
+                                          compact
+                                    ? 2
+                                    : null,
+                                overflow:
+                                    refined ||
+                                        (compact &&
+                                            !gramophonePage &&
+                                            !vinylEnabled)
+                                    ? TextOverflow.ellipsis
+                                    : null,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
-                        )
-                      : SingleChildScrollView(
-                          key: const ValueKey('ik-mobile-player-content'),
-                          padding: gramophonePage
-                              ? const EdgeInsets.fromLTRB(20, 12, 20, 8)
-                              : compact
-                              ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
-                              : const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (gramophonePage) ...[
-                                if (compact && constraints.maxWidth >= 500)
+                        ),
+                        IkQualityBadge(
+                          format: source.format,
+                          bitrate: source.bitrate,
+                          source: source.sourceName,
+                        ),
+                        likeButton,
+                      ],
+                    );
+                    if (discStage && !_lyrics) {
+                      return _MobileVinylBody(
+                        bounds: constraints,
+                        artworkAspectRatio: gramophonePage
+                            ? _artSize.aspectRatio
+                            : 1 / 1.2,
+                        artwork: (diameter) => gramophonePage
+                            ? IkPlayerDisc.gramophone(
+                                key: ValueKey(_songKey(song)),
+                                cover: coverImage,
+                                size: diameter,
+                                playing:
+                                    player.isPlaying &&
+                                    !busy &&
+                                    _discSheets == 0,
+                                armLowered: player.isPlaying && !busy,
+                                covered: _discSheets != 0,
+                              )
+                            : IkPlayerDisc.vinyl(
+                                key: ValueKey(_songKey(song)),
+                                cover: coverImage,
+                                size: diameter,
+                                playing:
+                                    player.isPlaying &&
+                                    !busy &&
+                                    _discSheets == 0,
+                                armLowered: player.isPlaying && !busy,
+                                covered: _discSheets != 0,
+                              ),
+                        metadata: metadata,
+                        lyrics: lyricsState!,
+                        position: lyricPosition,
+                        trackDuration: player.duration,
+                        estimatedWordPreview: estimatedWordPreview,
+                        renderMode: renderMode,
+                        activeIndex: lyricFrame?.ready == true
+                            ? lyricFrame!.index
+                            : null,
+                        playbackClock: lyricClock,
+                        playbackSongKey: _songKey(song),
+                        playbackSessionKey: lyricFrame?.sessionKey,
+                        lyricsOffset: lyricOffset,
+                        playing: player.isPlaying && !busy,
+                        speed: player.playbackSpeed,
+                        lyricStyle: _lyricsStyle,
+                        showTranslation: _showTranslation,
+                        onLyrics: () => setState(() => _lyrics = true),
+                        onRetry: () => ref.invalidate(lyricsProvider),
+                        likeIssue: likeAction.issue,
+                        playbackNotice: playbackNotice,
+                        onDetails: () => _withDiscCovered(
+                          () => showIkMobilePlaybackDetails(context),
+                        ),
+                      );
+                    }
+                    final returnToCover = TextButton.icon(
+                      key: const ValueKey('ik-mobile-player-show-cover'),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                      ),
+                      onPressed: () => setState(() => _lyrics = false),
+                      icon: const Icon(Icons.album_outlined),
+                      label: const Text(IkMobilePlaybackStrings.returnToCover),
+                    );
+                    return _lyrics
+                        ? GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTap: refined
+                                ? () => setState(() => _lyrics = false)
+                                : null,
+                            child: Column(
+                              children: [
+                                if (!refined) returnToCover,
+                                Expanded(
+                                  child: lyricsState?.hasError == true
+                                      ? SingleChildScrollView(
+                                          padding: const EdgeInsets.all(20),
+                                          child: Column(
+                                            children: [
+                                              const Text(
+                                                VideoStrings.lyricsRetry,
+                                              ),
+                                              TextButton(
+                                                key: const ValueKey(
+                                                  'ik-mobile-lyrics-retry',
+                                                ),
+                                                style: TextButton.styleFrom(
+                                                  minimumSize: const Size(
+                                                    48,
+                                                    48,
+                                                  ),
+                                                ),
+                                                onPressed: () => ref.invalidate(
+                                                  lyricsProvider,
+                                                ),
+                                                child: const Text(
+                                                  IkMobilePlaybackStrings
+                                                      .retryLyrics,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        )
+                                      : lyricsState?.isLoading == true
+                                      ? const Center(
+                                          child: Text(
+                                            VideoStrings.loadingLyrics,
+                                          ),
+                                        )
+                                      : _MobileLyrics(
+                                          key: ValueKey(
+                                            'ik-mobile-lyrics-${_songKey(song)}',
+                                          ),
+                                          document: lyricsState?.asData?.value,
+                                          position: lyricPosition,
+                                          duration: player.duration,
+                                          estimatedWordPreview:
+                                              estimatedWordPreview,
+                                          renderMode: renderMode,
+                                          busy: busy,
+                                          playing: player.isPlaying && !busy,
+                                          speed: player.playbackSpeed,
+                                          playbackClock: lyricClock,
+                                          playbackSongKey: _songKey(song),
+                                          playbackSessionKey:
+                                              lyricFrame?.sessionKey,
+                                          lyricsOffset: lyricOffset,
+                                          activeLyricIndex:
+                                              lyricFrame?.ready == true
+                                              ? lyricFrame!.index
+                                              : null,
+                                          refined: refined,
+                                          style: _lyricsStyle,
+                                          showTranslation: _showTranslation,
+                                          browseTime: ref.watch(
+                                            ikPlayerLyricBrowseTimeProvider,
+                                          ),
+                                          onSeek: notifier.seek,
+                                          onReturn: refined
+                                              ? () => setState(
+                                                  () => _lyrics = false,
+                                                )
+                                              : null,
+                                        ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : SingleChildScrollView(
+                            key: const ValueKey('ik-mobile-player-content'),
+                            padding: gramophonePage
+                                ? const EdgeInsets.fromLTRB(20, 12, 20, 8)
+                                : compact
+                                ? const EdgeInsets.fromLTRB(16, 4, 16, 8)
+                                : const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!compact) ...[
+                                  Center(child: cover),
+                                  const SizedBox(height: 12),
+                                  metadata,
+                                ] else if (constraints.maxWidth >= 500)
                                   Row(
                                     crossAxisAlignment:
-                                        CrossAxisAlignment.center,
+                                        CrossAxisAlignment.start,
                                     children: [
                                       cover,
                                       const SizedBox(width: 20),
                                       Expanded(child: metadata),
                                     ],
                                   )
-                                else ...[
-                                  Center(child: cover),
-                                  SizedBox(height: refined ? 10 : 16),
-                                  metadata,
-                                ],
-                              ] else if (!compact) ...[
-                                if (discEnabled)
-                                  SizedBox(
-                                    height: math.max(
-                                      discSize,
-                                      constraints.maxHeight * .65,
-                                    ),
-                                    child: Align(
-                                      alignment: const Alignment(0, .18),
-                                      child: cover,
-                                    ),
-                                  )
                                 else
-                                  Center(child: cover),
-                                const SizedBox(height: 12),
-                                metadata,
-                              ] else if (constraints.maxWidth >= 500)
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    cover,
-                                    const SizedBox(width: 20),
-                                    Expanded(child: metadata),
-                                  ],
-                                )
-                              else
-                                metadata,
-                              if (likeAction.issue != null)
-                                Text(likeAction.issue!),
-                              TextButton.icon(
-                                key: const ValueKey(
-                                  'ik-mobile-player-show-lyrics',
-                                ),
-                                style: TextButton.styleFrom(
-                                  minimumSize: const Size(48, 48),
-                                ),
-                                onPressed: () => setState(() => _lyrics = true),
-                                icon: const Icon(Icons.lyrics_outlined),
-                                label: const Text(
-                                  IkMobilePlaybackStrings.showLyrics,
-                                ),
-                              ),
-                              if (playbackNotice != null)
+                                  metadata,
+                                if (likeAction.issue != null)
+                                  Text(likeAction.issue!),
                                 TextButton.icon(
                                   key: const ValueKey(
-                                    'ik-mobile-player-details',
+                                    'ik-mobile-player-show-lyrics',
                                   ),
                                   style: TextButton.styleFrom(
                                     minimumSize: const Size(48, 48),
                                   ),
-                                  onPressed: () => _withDiscCovered(
-                                    () => showIkMobilePlaybackDetails(context),
+                                  onPressed: () =>
+                                      setState(() => _lyrics = true),
+                                  icon: const Icon(Icons.lyrics_outlined),
+                                  label: const Text(
+                                    IkMobilePlaybackStrings.showLyrics,
                                   ),
-                                  icon: const Icon(Icons.info_outline_rounded),
-                                  label: Text(playbackNotice),
                                 ),
-                            ],
-                          ),
-                        );
-                },
+                                if (playbackNotice != null)
+                                  TextButton.icon(
+                                    key: const ValueKey(
+                                      'ik-mobile-player-details',
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                    ),
+                                    onPressed: () => _withDiscCovered(
+                                      () =>
+                                          showIkMobilePlaybackDetails(context),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.info_outline_rounded,
+                                    ),
+                                    label: Text(playbackNotice),
+                                  ),
+                              ],
+                            ),
+                          );
+                  },
+                ),
               ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                4,
-                16,
-                (vinylEnabled ? 16 : 8) + edgeSpace,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IkPlaybackProgress(
-                    clock: lyricClock,
-                    songKey: _songKey(song),
-                    fallback: player.position,
-                    duration: player.duration,
-                    sliderKey: const ValueKey('ik-mobile-player-seek'),
-                    semanticFormatter: (value) =>
-                        _time(Duration(milliseconds: value.round())),
-                    onSeek: busy || player.duration <= Duration.zero
-                        ? null
-                        : notifier.seek,
-                    builder: (position, slider) => Row(
-                      children: [
-                        Text(
-                          _time(position),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        Expanded(child: slider),
-                        Text(
-                          _time(player.duration),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (gramophonePage && !refined)
-                    SizedBox(
-                      height: ((MediaQuery.sizeOf(context).height - 580) * .22)
-                          .clamp(0.0, 80.0),
-                    ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      modeButton,
-                      _icon(
-                        key: const ValueKey('ik-mobile-player-previous'),
-                        label: VideoStrings.previousSong,
-                        icon: Icons.skip_previous_rounded,
-                        onPressed: ikIosUiEnabled
-                            ? notifier.previousQueueEntry
-                            : notifier.previousFromControl,
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  4,
+                  16,
+                  (discStage ? 16 : 8) + edgeSpace,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IkPlaybackProgress(
+                      clock: lyricClock,
+                      songKey: _songKey(song),
+                      fallback: player.position,
+                      duration: player.duration,
+                      sliderKey: const ValueKey('ik-mobile-player-seek'),
+                      semanticFormatter: (value) =>
+                          _time(Duration(milliseconds: value.round())),
+                      onSeek: busy || player.duration <= Duration.zero
+                          ? null
+                          : notifier.seek,
+                      builder: (position, slider) => IkLiquidSeek(
+                        slider: slider,
+                        position: position,
+                        duration: player.duration,
                       ),
+                    ),
+                    if (gramophonePage && !refined)
                       SizedBox(
-                        width: 56,
-                        height: 56,
-                        child: IconButton.filled(
-                          key: const ValueKey('ik-mobile-player-toggle'),
-                          style: customStage
-                              ? IconButton.styleFrom(
-                                  backgroundColor: stageInk,
-                                  foregroundColor: _lyricsStyle.backgroundColor,
-                                )
-                              : null,
-                          tooltip: preparing
-                              ? IkPlaybackNoticeStrings.cancel
-                              : player.isPlaying
-                              ? VideoStrings.pause
-                              : VideoStrings.play,
-                          onPressed: preparing
-                              ? notifier.pause
-                              : busy
-                              ? null
-                              : notifier.togglePlay,
-                          icon: busy
-                              ? SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: preparing ? colors.onPrimary : null,
-                                  ),
-                                )
-                              : Icon(
-                                  player.isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  size: 32,
-                                ),
-                        ),
+                        height:
+                            ((MediaQuery.sizeOf(context).height - 580) * .22)
+                                .clamp(0.0, 80.0),
                       ),
-                      _icon(
-                        key: const ValueKey('ik-mobile-player-next'),
-                        label: VideoStrings.nextSong,
-                        icon: Icons.skip_next_rounded,
-                        onPressed: ikIosUiEnabled
-                            ? notifier.nextQueueEntry
-                            : notifier.nextFromControl,
-                      ),
-                      queueButton,
-                    ],
-                  ),
-                  if (quickControls) ...[
-                    SizedBox(height: size.height > size.width ? 16 : 8),
                     Row(
-                      key: const ValueKey('ik-mobile-player-shortcuts'),
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        IconButton(
-                          key: const ValueKey('ik-mobile-player-comments'),
-                          tooltip: IkSongCommentStrings.title,
-                          icon: const IkSongCommentIcon(),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(48),
-                          ),
-                          onPressed: () => _withDiscCovered(
-                            () =>
-                                showIkSongComments(context, song, mobile: true),
+                        modeButton,
+                        _icon(
+                          key: const ValueKey('ik-mobile-player-previous'),
+                          label: VideoStrings.previousSong,
+                          icon: Icons.skip_previous_rounded,
+                          onPressed: ikIosUiEnabled
+                              ? notifier.previousQueueEntry
+                              : notifier.previousFromControl,
+                        ),
+                        SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: IconButton.filled(
+                            key: const ValueKey('ik-mobile-player-toggle'),
+                            style: customStage
+                                ? IconButton.styleFrom(
+                                    backgroundColor: stageInk,
+                                    foregroundColor:
+                                        _lyricsStyle.backgroundColor,
+                                  )
+                                : null,
+                            tooltip: preparing
+                                ? IkPlaybackNoticeStrings.cancel
+                                : player.isPlaying
+                                ? VideoStrings.pause
+                                : VideoStrings.play,
+                            onPressed: preparing
+                                ? notifier.pause
+                                : busy
+                                ? null
+                                : () {
+                                    HapticFeedback.selectionClick();
+                                    unawaited(notifier.togglePlay());
+                                  },
+                            icon: busy
+                                ? SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: preparing
+                                          ? colors.onPrimary
+                                          : null,
+                                    ),
+                                  )
+                                : Icon(
+                                    player.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    size: 32,
+                                  ),
                           ),
                         ),
                         _icon(
-                          key: const ValueKey('ik-mobile-player-effects'),
-                          label: IkImpulseStrings.effects,
-                          icon: Icons.graphic_eq_rounded,
-                          onPressed: () => _withDiscCovered(_quickEffects),
+                          key: const ValueKey('ik-mobile-player-next'),
+                          label: VideoStrings.nextSong,
+                          icon: Icons.skip_next_rounded,
+                          onPressed: ikIosUiEnabled
+                              ? notifier.nextQueueEntry
+                              : notifier.nextFromControl,
                         ),
-                        _icon(
-                          key: const ValueKey('ik-mobile-player-more'),
-                          label: IkStrings.more,
-                          icon: Icons.more_horiz_rounded,
-                          onPressed: () => _withDiscCovered(() => _more(song)),
-                        ),
+                        if (!quickControls)
+                          queueButton
+                        else
+                          _icon(
+                            label: IkPlaybackNoticeStrings.detailsTitle,
+                            icon: Icons.info_outline_rounded,
+                            onPressed: () => _withDiscCovered(
+                              () => showIkMobilePlaybackDetails(context),
+                            ),
+                          ),
                       ],
                     ),
+                    if (quickControls) ...[
+                      SizedBox(height: size.height > size.width ? 16 : 8),
+                      Row(
+                        key: const ValueKey('ik-mobile-player-shortcuts'),
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          IkSpecularButton(
+                            key: const ValueKey(
+                              'ik-mobile-lyrics-style-toggle',
+                            ),
+                            tooltip: IkLyricsStyleStrings.style,
+                            onPressed: () => _withDiscCovered(_editLyricsStyle),
+                            child: const Icon(Icons.tune_rounded),
+                          ),
+                          IkSpecularButton(
+                            buttonKey: const ValueKey(
+                              'ik-mobile-player-effects',
+                            ),
+                            tooltip: IkImpulseStrings.effects,
+                            onPressed: () => _withDiscCovered(_quickEffects),
+                            child: const Icon(Icons.graphic_eq_rounded),
+                          ),
+                          IkSpecularButton(
+                            key: const ValueKey('ik-mobile-player-comments'),
+                            tooltip: IkSongCommentStrings.title,
+                            onPressed: () => _withDiscCovered(
+                              () => showIkSongComments(
+                                context,
+                                song,
+                                mobile: true,
+                              ),
+                            ),
+                            child: IkCommentBadge(song: song),
+                          ),
+                          IkSpecularButton(
+                            key: const ValueKey('ik-mobile-player-queue'),
+                            tooltip: IkStrings.nextUp,
+                            onPressed: () => _withDiscCovered(
+                              () => showIkMobileQueue(
+                                context,
+                                onSongMore: widget.onSongMore,
+                              ),
+                            ),
+                            child: const Icon(Icons.queue_music_rounded),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
     final theme = Theme.of(context);
@@ -1428,6 +1609,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
               ),
             )
           : IkArtworkBackdrop.palette(
+              mesh: true,
+              playing: player.isPlaying && !busy && _discSheets == 0,
               cover: coverImage,
               identity: song == null
                   ? ''
@@ -1461,8 +1644,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
   }
 }
 
-class _MobilePlayerDisc extends StatefulWidget {
-  const _MobilePlayerDisc({
+class IkPlayerDisc extends StatefulWidget {
+  const IkPlayerDisc({
     super.key,
     required this.cover,
     required this.size,
@@ -1471,7 +1654,7 @@ class _MobilePlayerDisc extends StatefulWidget {
        vinyl = false,
        covered = false;
 
-  const _MobilePlayerDisc.gramophone({
+  const IkPlayerDisc.gramophone({
     super.key,
     required this.cover,
     required this.size,
@@ -1480,7 +1663,7 @@ class _MobilePlayerDisc extends StatefulWidget {
     required this.covered,
   }) : vinyl = false;
 
-  const _MobilePlayerDisc.vinyl({
+  const IkPlayerDisc.vinyl({
     super.key,
     required this.cover,
     required this.size,
@@ -1497,10 +1680,10 @@ class _MobilePlayerDisc extends StatefulWidget {
   final bool vinyl;
 
   @override
-  State<_MobilePlayerDisc> createState() => _MobilePlayerDiscState();
+  State<IkPlayerDisc> createState() => _IkPlayerDiscState();
 }
 
-class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
+class _IkPlayerDiscState extends State<IkPlayerDisc>
     with SingleTickerProviderStateMixin {
   late final _rotation = AnimationController(
     vsync: this,
@@ -1512,14 +1695,14 @@ class _MobilePlayerDiscState extends State<_MobilePlayerDisc>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _motionAllowed =
-        !MediaQuery.disableAnimationsOf(context) &&
+        !ikReduceEffects(context) &&
         TickerMode.valuesOf(context).enabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
     _syncRotation();
   }
 
   @override
-  void didUpdateWidget(_MobilePlayerDisc oldWidget) {
+  void didUpdateWidget(IkPlayerDisc oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.playing != widget.playing) _syncRotation();
   }
@@ -1803,7 +1986,7 @@ class _MobileLyricsState extends State<_MobileLyrics> {
               widget.refined &&
               (initial ||
                   settleInitialIndex != null ||
-                  MediaQuery.disableAnimationsOf(context));
+                  ikReduceEffects(context));
           _positioned = true;
           if (widget.refined) {
             _scroll.followLine(line, alignment: .5, immediately: immediately);
@@ -1874,7 +2057,7 @@ class _MobileLyricsState extends State<_MobileLyrics> {
     }
     return TweenAnimationBuilder<TextStyle?>(
       tween: TextStyleTween(end: style),
-      duration: MediaQuery.disableAnimationsOf(context)
+      duration: ikReduceEffects(context)
           ? Duration.zero
           : IkLyricStageStyle.lineColorTransition,
       curve: IkLyricStageStyle.lineColorCurve,
@@ -1890,10 +2073,21 @@ class _MobileLyricsState extends State<_MobileLyrics> {
   @override
   Widget build(BuildContext context) {
     final lines = widget.document?.lines ?? const <LyricsLine>[];
-    if (lines.isEmpty) return const Center(child: Text(VideoStrings.noLyrics));
+    if (lines.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IkInterludeDots(playing: widget.playing),
+            const SizedBox(height: 10),
+            const Text(VideoStrings.noLyrics),
+          ],
+        ),
+      );
+    }
     final colors = Theme.of(context).colorScheme;
     final artworkAccent = IkArtworkBackdrop.accentColor(context);
-    final fontSize = widget.style.fontSize ?? 22;
+    final fontSize = widget.style.fontSize ?? 28;
     final active = _activeFor(widget);
     final currentColor = widget.refined
         ? IkLyricStageStyle.activeColor(
@@ -1930,21 +2124,24 @@ class _MobileLyricsState extends State<_MobileLyrics> {
               blurRadius: 8,
             ),
           ];
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = ikReduceEffects(context);
     Widget lyricPair(int index) {
       final line = lines[index];
       final current = index == active;
+      final distance = _timed && active >= 0
+          ? (active - index).abs().clamp(0, 3)
+          : 0;
       final textKey = ValueKey('ik-mobile-lyric-text-$index');
       final style = TextStyle(
         fontFamily: widget.style.fontFamily,
-        fontSize:
-            fontSize * (widget.refined || !_timed || current ? 1 : 18 / 22),
-        color: current ? currentColor : otherColor,
-        fontWeight: widget.refined
-            ? FontWeight.w500
-            : current
-            ? FontWeight.w600
-            : FontWeight.w400,
+        fontSize: fontSize * const [28, 20, 18, 17][distance] / 28,
+        color: current ? currentColor : otherColor.withValues(alpha: 1),
+        fontWeight: const [
+          FontWeight.w700,
+          FontWeight.w600,
+          FontWeight.w500,
+          FontWeight.w500,
+        ][distance],
         height: widget.refined ? 1.3 : 1.6,
         shadows: shadows,
       );
@@ -1990,13 +2187,14 @@ class _MobileLyricsState extends State<_MobileLyrics> {
             ),
         ],
       );
-      return widget.refined && _timed
-          ? IkLyricStageStyle.emphasize(
-              active: current,
-              reduceMotion: reduceMotion,
-              child: pair,
-            )
-          : pair;
+      if (_timed && current && line.text.trim().isEmpty) {
+        return IkInterludeDots(playing: widget.playing);
+      }
+      return IkLyricStageStyle.depth(
+        distance: distance,
+        reduceMotion: reduceMotion,
+        child: pair,
+      );
     }
 
     return ColoredBox(
@@ -2013,107 +2211,118 @@ class _MobileLyricsState extends State<_MobileLyrics> {
             _viewport = constraints.biggest;
             _follow();
           }
-          return Column(
+          return Stack(
+            fit: StackFit.expand,
             children: [
-              if (!_following && _timed)
-                TextButton(
-                  key: const ValueKey('ik-mobile-lyrics-follow'),
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: () {
-                    _resumeTimer?.cancel();
-                    setState(() => _following = true);
+              Listener(
+                onPointerDown: (event) {
+                  _pointers.add(event.pointer);
+                  _resumeTimer?.cancel();
+                },
+                onPointerUp: (event) {
+                  _pointers.remove(event.pointer);
+                  if (_following) {
                     _follow();
-                  },
-                  child: const Text(IkPlayerAlignmentStrings.browsing),
-                ),
-              Expanded(
-                child: Listener(
-                  onPointerDown: (event) {
-                    _pointers.add(event.pointer);
-                    _resumeTimer?.cancel();
-                  },
-                  onPointerUp: (event) {
-                    _pointers.remove(event.pointer);
-                    if (_following) {
-                      _follow();
-                    } else {
+                  } else {
+                    _scheduleResume();
+                  }
+                },
+                onPointerCancel: (event) {
+                  _pointers.remove(event.pointer);
+                  if (_following) {
+                    _follow();
+                  } else {
+                    _scheduleResume();
+                  }
+                },
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent) _browse();
+                },
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (notice) {
+                    if ((!widget.refined &&
+                            notice is ScrollStartNotification &&
+                            notice.dragDetails != null) ||
+                        (notice is ScrollUpdateNotification &&
+                            notice.dragDetails != null &&
+                            (!widget.refined ||
+                                (notice.scrollDelta ?? 0) != 0)) ||
+                        (!widget.refined &&
+                            notice is UserScrollNotification &&
+                            notice.direction != ScrollDirection.idle)) {
+                      _dragging = true;
+                      _browse();
+                    } else if (notice is ScrollEndNotification && _dragging) {
+                      _dragging = false;
                       _scheduleResume();
                     }
+                    return false;
                   },
-                  onPointerCancel: (event) {
-                    _pointers.remove(event.pointer);
-                    if (_following) {
-                      _follow();
-                    } else {
-                      _scheduleResume();
-                    }
-                  },
-                  onPointerSignal: (event) {
-                    if (event is PointerScrollEvent) _browse();
-                  },
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: (notice) {
-                      if ((!widget.refined &&
-                              notice is ScrollStartNotification &&
-                              notice.dragDetails != null) ||
-                          (notice is ScrollUpdateNotification &&
-                              notice.dragDetails != null &&
-                              (!widget.refined ||
-                                  (notice.scrollDelta ?? 0) != 0)) ||
-                          (!widget.refined &&
-                              notice is UserScrollNotification &&
-                              notice.direction != ScrollDirection.idle)) {
-                        _dragging = true;
-                        _browse();
-                      } else if (notice is ScrollEndNotification && _dragging) {
-                        _dragging = false;
-                        _scheduleResume();
-                      }
-                      return false;
-                    },
-                    child: decorateList(
-                      IkLyricBrowseList(
-                        scrollKey: const ValueKey('ik-mobile-lyrics-scroll'),
-                        controller: _scroll,
-                        enabled: widget.browseTime && _timed,
-                        browsing: !_following && _ready,
-                        lineKeys: _lines,
-                        targetFor: _targetFor,
-                        onJump: _jumpTo,
-                        color: currentColor,
-                        onLineMetricsChanged: widget.refined ? _follow : null,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: widget.refined ? 16 : 40,
-                        ),
-                        children: [
-                          for (final entry in lines.indexed)
-                            InkWell(
-                              key: _lines[entry.$1],
-                              onTap: widget.refined
-                                  ? widget.onReturn
-                                  : !_ready
-                                  ? null
-                                  : () => _jumpTo(entry.$1),
-                              child: Container(
-                                constraints: widget.refined
-                                    ? const BoxConstraints(minHeight: 40)
-                                    : null,
-                                alignment: widget.refined
-                                    ? Alignment.center
-                                    : null,
-                                padding: EdgeInsets.symmetric(
-                                  vertical: widget.refined ? 6 : 13,
-                                ),
-                                child: lyricPair(entry.$1),
-                              ),
-                            ),
-                        ],
+                  child: decorateList(
+                    IkLyricBrowseList(
+                      scrollKey: const ValueKey('ik-mobile-lyrics-scroll'),
+                      controller: _scroll,
+                      enabled: widget.browseTime && _timed,
+                      browsing: !_following && _ready,
+                      lineKeys: _lines,
+                      targetFor: _targetFor,
+                      onJump: _jumpTo,
+                      color: currentColor,
+                      onLineMetricsChanged: widget.refined ? _follow : null,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: widget.refined ? 16 : 40,
                       ),
+                      children: [
+                        for (final entry in lines.indexed)
+                          InkWell(
+                            key: _lines[entry.$1],
+                            onTap: widget.refined
+                                ? widget.onReturn
+                                : !_ready
+                                ? null
+                                : () => _jumpTo(entry.$1),
+                            child: Container(
+                              constraints: widget.refined
+                                  ? const BoxConstraints(minHeight: 40)
+                                  : null,
+                              alignment: widget.refined
+                                  ? Alignment.center
+                                  : null,
+                              padding: EdgeInsets.symmetric(
+                                vertical: widget.refined ? 6 : 13,
+                              ),
+                              child: lyricPair(entry.$1),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               ),
+              if (active < 0 && _timed)
+                Positioned(
+                  top: 6,
+                  left: 0,
+                  right: 0,
+                  child: IkInterludeDots(playing: widget.playing),
+                ),
+              if (!_following && _timed)
+                Positioned(
+                  right: 16,
+                  bottom: 12,
+                  child: IkGlassCapsule(
+                    child: TextButton(
+                      key: const ValueKey('ik-mobile-lyrics-follow'),
+                      onPressed: () {
+                        _resumeTimer?.cancel();
+                        setState(() => _following = true);
+                        _follow();
+                      },
+                      child: const Text('回到当前句'),
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -2135,43 +2344,48 @@ Future<T?> _showSheet<T>(
   useSafeArea: true,
   isScrollControlled: true,
   constraints: const BoxConstraints(maxWidth: double.infinity),
-  builder: (context) => Container(
-    key: ValueKey(sheetKey),
-    height: fitContent ? null : MediaQuery.sizeOf(context).height * .86,
-    constraints: BoxConstraints(
-      maxHeight: MediaQuery.sizeOf(context).height * .86,
-    ),
-    child: _playbackSafeArea(
-      context,
-      top: false,
-      child: Column(
-        mainAxisSize: fitContent ? MainAxisSize.min : MainAxisSize.max,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DefaultTextStyle.merge(
-                    style: Theme.of(context).textTheme.titleLarge,
-                    child: title,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  builder: (context) => IkGlassSurface(
+    radius: 22,
+    child: Container(
+      key: ValueKey(sheetKey),
+      height: fitContent ? null : MediaQuery.sizeOf(context).height * .86,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .86,
+      ),
+      child: _playbackSafeArea(
+        context,
+        top: false,
+        child: Column(
+          mainAxisSize: fitContent ? MainAxisSize.min : MainAxisSize.max,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: DefaultTextStyle.merge(
+                      style: Theme.of(context).textTheme.titleLarge,
+                      child: title,
+                    ),
                   ),
-                ),
-                _icon(
-                  key: ValueKey(closeKey),
-                  label: IkStrings.close,
-                  icon: Icons.close_rounded,
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
+                  _icon(
+                    key: ValueKey(closeKey),
+                    label: IkStrings.close,
+                    icon: Icons.close_rounded,
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          Flexible(
-            fit: fitContent ? FlexFit.loose : FlexFit.tight,
-            child: child,
-          ),
-        ],
+            const Divider(height: 1),
+            Flexible(
+              fit: fitContent ? FlexFit.loose : FlexFit.tight,
+              child: child,
+            ),
+          ],
+        ),
       ),
     ),
   ),

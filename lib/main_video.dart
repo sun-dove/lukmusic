@@ -84,6 +84,7 @@ import 'video_app/multi_source/source_candidates_v3.dart';
 import 'video_app/multi_source/balanced_source_planner.dart';
 import 'video_app/playback/video_platforms.dart';
 import 'video_app/playback/video_stream_state.dart';
+import 'video_app/ik/ik_glass.dart';
 import 'video_app/video_app.dart';
 import 'video_app/video_preferences.dart';
 import 'video_app/windows/ik_serialized_windows_lx_sandbox.dart';
@@ -91,6 +92,19 @@ import 'video_app/windows/ik_prewarmed_windows_lx_sandbox.dart';
 import 'video_app/windows/managed_windows_lx_sandbox.dart';
 import 'video_app/windows/windows_appearance.dart';
 import 'video_app/windows/windows_window_controller.dart';
+
+Future<void> _refreshGlassQuality() async {
+  try {
+    IkGlassSurface.powerSaving.value =
+        await const MethodChannel('lukmusic/glass')
+            .invokeMethod<bool>('reduceBlur') ??
+        false;
+  } on PlatformException {
+    IkGlassSurface.powerSaving.value = true;
+  } on MissingPluginException {
+    IkGlassSurface.powerSaving.value = true;
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -133,6 +147,9 @@ Future<void> main() async {
   await diagnostics.initialize();
   final preferences = VideoPreferences(settings);
   if (PlatformUtils.isAndroid) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await _refreshGlassQuality();
+    AppLifecycleListener(onResume: _refreshGlassQuality);
     await AudioServicePlayerController.instance.setAllowConcurrentPlayback(
       preferences.allowConcurrentPlayback,
     );
