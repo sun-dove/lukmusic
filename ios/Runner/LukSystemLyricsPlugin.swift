@@ -17,6 +17,10 @@ struct LukLyricsSceneDiscard {
 
   mutating func willConnect(role: UISceneSession.Role) {
     guard role == .windowApplication else { return }
+    invalidate()
+  }
+
+  mutating func invalidate() {
     pending = nil
     activeScene = nil
   }
@@ -29,18 +33,6 @@ struct LukLyricsSceneDiscard {
   }
 
 #if LUK_G12_FIX
-  static let willTerminate = Notification.Name("LukMusic.LyricsWillTerminate")
-  private(set) var terminating = false
-
-  // 应用代理与系统通知可先后到达。只有进程终止才可越过仍在归档中的主窗口。
-  mutating func beginTermination() -> Bool {
-    guard !terminating else { return false }
-    terminating = true
-    activeScene = nil
-    pending = nil
-    return true
-  }
-
   // 插件可能晚于首次前台通知注册。只能从唯一正在前台交互的主窗口补记。
   mutating func observeWindows(foreground: [String], open: Set<String>) {
     guard foreground.count == 1, let id = foreground.first else { return }
@@ -110,6 +102,23 @@ struct LukLyricsSceneDiscard {
     return result
   }
 }
+
+#if LUK_G12_FIX
+// 同一进程的多个插件可能依次收到丢弃、代理终止和系统通知。每次重查句柄，在调用 end 前认领。
+struct LukLyricsEndings {
+  static let willTerminate = Notification.Name("LukMusic.LyricsWillTerminate")
+  var terminating = false
+  private var started = Set<String>()
+
+  mutating func claim(_ id: String) -> Bool {
+    started.insert(id).inserted
+  }
+
+  mutating func finish(_ id: String) {
+    if !terminating { started.remove(id) }
+  }
+}
+#endif
 
 // UIKit 在主线程同步转交通知。重复注册时各插件分离自己的句柄，同一 ID 只提交一次。
 final class LukLyricsDiscardEvent {
@@ -219,10 +228,11 @@ struct LukLyricsPublication {
           previous.title == next.title, previous.artist == next.artist else { return next }
     var resumed = next
     if previous.playing {
-      guard let frozen = previous.islandResumeFraction, previous.lyricSchedule == data else { return next }
+      guard let frozen = previous.islandResumeFraction, previous.lyricSchedule == data,
+            previous.islandMotion?.fraction == motion.fraction else { return next }
       resumed.islandResumeFraction = frozen
     } else {
-      guard !force, pending == nil, previous == reported, let expiry = previous.displayUntil, date < expiry,
+      guard !force, previous == committed, previous == reported, let expiry = previous.displayUntil, date < expiry,
             let frozen = previous.islandMotion, frozen.duration == 0, (0...1).contains(frozen.fraction),
             next.liveSamples == true, motion.duration > 0, let start = motion.startFraction,
             motion.fraction > start else { return next }
@@ -231,7 +241,7 @@ struct LukLyricsPublication {
       guard abs(start - frozen.fraction) * span <= 0.15 else { return next }
       resumed.islandResumeFraction = frozen.fraction
     }
-    return LukLyricsSchedule.fits(data, in: resumed) ? resumed : next
+    return resumed == previous || LukLyricsSchedule.fits(data, in: resumed) ? resumed : next
   }
 
   // 暂停时位置样本仍可能相差约 1 毫秒。始终与上一次确认的位置比，防止吞掉累计拖动。
@@ -350,7 +360,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_LYRICS_SCENE_DISCARD
   private var sceneDiscard = LukLyricsSceneDiscard(processSession: LukSystemLyricsPlugin.activitySession)
 #if LUK_G12_FIX
+  private static var endings = LukLyricsEndings()
   private var cleanupTask: UIBackgroundTaskIdentifier = .invalid
+  private var cleanupTimer: Timer?
 #endif
 #endif
 
@@ -418,7 +430,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       name: LukLyricsDiscardEvent.notification, object: nil)
 #if LUK_G12_FIX
     NotificationCenter.default.addObserver(self, selector: #selector(terminating(_:)),
-      name: LukLyricsSceneDiscard.willTerminate, object: nil)
+      name: LukLyricsEndings.willTerminate, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(sceneDeactivating(_:)),
       name: UIScene.willDeactivateNotification, object: nil)
     observeForegroundWindow()
@@ -584,6 +596,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private func notify() { if ready { channel.invokeMethod("state", arguments: state) } }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    if Self.endings.terminating {
+      if call.method == "sync" { result(false) } else { result(state) }
+      return
+    }
+#endif
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
     case "ready":
@@ -792,7 +810,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   @objc private func terminating(_ notification: Notification) {
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
-    guard sceneDiscard.beginTermination() else { return }
+    Self.endings.terminating = true
+    sceneDiscard.invalidate()
 #endif
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("plugin.willTerminate", activity, detail: "source=\(notification.name.rawValue)")
@@ -836,7 +855,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard let self, self.sceneDiscard.pendingCheck == check else { return }
       self.recheckClosedScene(check, source: phase == .exit ? "loopExit" : "beforeWaiting")
     }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes)
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode.commonModes)
     DispatchQueue.main.async { [weak self] in self?.recheckClosedScene(check, source: "main") }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
       self?.recheckClosedScene(check, source: "delayed")
@@ -944,14 +963,18 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       finishSceneCleanup(ticket, reason: "denied")
       return
     }
-    // 断开后 Flutter 可能先释放插件。获批的这一秒内保留原观察者和本地活动句柄。
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+    // 断开后 Flutter 可能先释放插件。保留观察者至票据失效，重连时立即解除持有。
+    let timer = Timer(timeInterval: 1, repeats: false) { _ in
       self.finishSceneCleanup(ticket, reason: "timeout")
     }
+    cleanupTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
   }
 
   private func finishSceneCleanup(_ ticket: UUID, reason: String) {
     guard sceneDiscard.finishCleanup(ticket) else { return }
+    cleanupTimer?.invalidate()
+    cleanupTimer = nil
     let task = cleanupTask
     cleanupTask = .invalid
 #if LUK_LYRICS_DIAGNOSTICS
@@ -1154,16 +1177,30 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("retire.candidate", old, detail: "inFlight=\(retiring.contains(old.id))")
 #endif
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+    // 终止时允许接管还排在主队列、尚未调用 end 的普通关闭。
+    guard old.activityState != .dismissed, retiring.insert(old.id).inserted || Self.endings.terminating else { return }
+#else
     guard old.activityState != .dismissed, retiring.insert(old.id).inserted else { return }
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
     LukLyricsTrace.record("retire.submitted", old, detail: "discard=\(onDiscard)")
 #endif
     Self.submitRetirement(onDiscard: onDiscard) { [weak self] in
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+      guard Self.endings.claim(old.id) else {
+        self?.retiring.remove(old.id)
+        return
+      }
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("retire.task.begin", old)
       LukLyricsTrace.record("activity.end.call", old)
 #endif
       await old.end(ActivityContent(state: .retired, staleDate: nil), dismissalPolicy: .immediate)
+#if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
+      Self.endings.finish(old.id)
+#endif
 #if LUK_LYRICS_DIAGNOSTICS
       LukLyricsTrace.record("activity.end.return", old)
 #endif
@@ -1251,7 +1288,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 
   private func publish(force: Bool = false) {
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
-    guard !sceneDiscard.terminating else { return }
+    guard !Self.endings.terminating else { return }
 #endif
     guard let current = activity, !timeline.key.isEmpty else { return }
     guard !shouldSuspend else { retireForLock(); return }

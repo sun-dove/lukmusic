@@ -549,6 +549,7 @@ extension LukLyricsActivity.ContentState {
           next.islandMotion?.lineIndex == index else { return false }
     var comparable = next
     comparable.islandMotion = islandMotion
+    comparable.islandResumeFraction = islandResumeFraction
     comparable.islandStart = islandStart
     comparable.islandCursor = islandCursor
     return comparable == self
@@ -900,14 +901,15 @@ struct LukIslandBoundary: View {
         .labelsHidden()
         .tint(.white)
         .frame(width: 20 + pixel, height: 8)
-        .frame(width: pixel)
+        .frame(width: pixel, height: pixel)
         .clipped(antialiased: false)
         .background(Color.black)
         .compositingGroup()
         .brightness(-0.25)
         .contrast(30)
         .luminanceToAlpha()
-        .scaleEffect(x: 256 / pixel, y: 40)
+        .compositingGroup()
+        .scaleEffect(x: 256 / pixel, y: 32 / pixel)
         .id(date)
         .transition(.identity)
     } else {
@@ -1010,7 +1012,7 @@ struct LukIslandPage: View {
     let positions = resume?.positions ?? (scheduledStart == 0
       ? Self.foregroundPositions(in: layers, at: date, handoff: handoff) : [])
     let projected = layers.dropLast(positions.isEmpty ? 0 : 1)
-    let opening = Self.openingPositions(in: projected, after: positions, handoff: handoff)
+    let opening = Self.openingPositions(in: projected, after: positions, at: date, handoff: handoff)
 #if LUK_LYRICS_DIAGNOSTICS
     let _ = trace(segments, at: date, positions: positions, opening: opening.count, sliding: slide != nil, resume: resume)
 #endif
@@ -1153,10 +1155,15 @@ struct LukIslandPage: View {
   // 已过的字位不用再归档。当前行能放进剩余时钟时，直接在视口内逐个撤下实底文字，
   // 避免把行末的多个位置一起投回。排程截断或预算不足时仍由原条带绘制整行。
   static func foregroundPositions(in layers: [Segment], at date: Date, handoff: Date?) -> [Segment] {
-    guard let row = layers.last, let strip = row.strip, let start = row.start,
-          let end = row.end, end > strip.end else { return [] }
+    guard let row = layers.last, let start = row.start, let end = row.end else { return [] }
     let available = remainingTimers(after: layers.dropLast(), handoff: handoff)
     let visible = max(date, handoff ?? date)
+    // 恰在尾字重取时，让尾字独占一层，下一句仍可从首格直绘。
+    guard let strip = row.strip else {
+      if row.fraction == 1, end > visible, available > 0, layers.dropLast().last?.strip != nil { return [row] }
+      return []
+    }
+    guard end > strip.end else { return [] }
     var next = end
     var positions: [Segment] = []
     for index in (0...strip.count).reversed() {
@@ -1171,14 +1178,16 @@ struct LukIslandPage: View {
     return positions
   }
 
-  // 下一行未必能及时重新取景。把剩余时钟用于句首，之后露出同一日期的预排条带。
-  static func openingPositions(in layers: ArraySlice<Segment>, after positions: [Segment], handoff: Date?) -> [Segment] {
-    guard let change = positions.first?.end, let row = layers.last, row.start == change,
-          let strip = row.strip, let end = row.end, end > strip.end else { return [] }
+  // 未能直绘完整当前行时优先覆盖它的近期位置，否则覆盖下一句。用完余量后露出原日期条带。
+  static func openingPositions(in layers: ArraySlice<Segment>, after positions: [Segment], at date: Date,
+                               handoff: Date?) -> [Segment] {
+    guard let row = layers.last, let start = row.start, let strip = row.strip, let end = row.end,
+          end > strip.end, positions.isEmpty || positions.first?.end == start else { return [] }
     let room = remainingTimers(after: layers, handoff: handoff) - positions.count
-    guard room > 0 else { return [] }
-    return (0..<min(room, strip.count)).reversed().map { index in
-      Segment(text: row.text, start: index == 0 ? change : strip.boundary(index), end: strip.boundary(index + 1),
+    let visible = max(date, handoff ?? date)
+    guard room > 0, let first = (0..<strip.count).first(where: { strip.boundary($0 + 1) > visible }) else { return [] }
+    return (first..<min(first + room, strip.count)).reversed().map { index in
+      Segment(text: row.text, start: index == 0 ? start : strip.boundary(index), end: strip.boundary(index + 1),
               fraction: Double(index) / Double(strip.count), scheduledRow: row.scheduledRow)
     }
   }
@@ -1521,6 +1530,12 @@ struct LukIslandStrip<Content: View>: View {
         .frame(width: viewport, height: length)
         .clipped()
         .environment(\.layoutDirection, .leftToRight)
+        // 先把同一条进度边缘分到一侧，再取它与相邻投影的差，避免两格同时半亮。
+        .background(Color.black)
+        .compositingGroup()
+        .brightness(-0.0625)
+        .contrast(256)
+        .luminanceToAlpha()
       Color.clear.frame(height: slot)
     }
     .frame(width: viewport)

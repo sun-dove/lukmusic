@@ -6,7 +6,7 @@ import UIKit
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
   override func applicationWillTerminate(_ application: UIApplication) {
     // Flutter 3.47.5 的父类在此为空，插件由稍后的系统通知转发。先同步交付终止信号。
-    NotificationCenter.default.post(name: LukLyricsSceneDiscard.willTerminate, object: application)
+    NotificationCenter.default.post(name: LukLyricsEndings.willTerminate, object: application)
   }
 #endif
 
