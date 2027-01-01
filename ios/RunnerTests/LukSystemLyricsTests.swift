@@ -1728,8 +1728,9 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
-    // 安排独立的布局预热时间，避免首次布局耗时占用乙行的短衔接。
-    let built = Date.now.addingTimeInterval(1.5)
+    // 乙行只剩约 0.917 秒，首次抓图曾耗时 1.128 秒。先在同一页等待起步时取零位，
+    // 给布局和首张截图各留出时间，第二张仍在原速衔接中取样。
+    let built = Date.now.addingTimeInterval(3.6)
     let origin = built.addingTimeInterval(-position)
     var playing = try recordedState(at: 34.28, fullTrack: true, origin: origin, firstSampleAt: 34.28)
     playing.islandResumeFraction = 0
@@ -1742,7 +1743,7 @@ final class LukSystemLyricsTests: XCTestCase {
     host.view.layoutIfNeeded()
     // 只交付一次。先采完实速画面，再逐帧比对，避免比对耗时改变采样位置。
     var frames: [(row: Int, before: Double, after: Double, ink: Set<Int>)] = []
-    let samples = [(5, 0.0), (5, 0.54), (6, 1.62), (6, 2.53), (6, 3.53),
+    let samples = [(5, -1.6), (5, 0.54), (6, 1.62), (6, 2.53), (6, 3.53),
                    (7, 4.88), (7, 5.96), (7, 7.02), (8, 8.52), (8, 9.63), (8, 10.78)]
     for (row, time) in samples {
       let wait = max(1.0 / 60, built.addingTimeInterval(time).timeIntervalSinceNow)
