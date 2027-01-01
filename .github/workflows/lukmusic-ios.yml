@@ -250,7 +250,9 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedArchiveSharesOneClockPerMovingRowAcrossRetakes \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPartialOpeningCatchesUpAndHandsOffToTheSameStrip \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateResumeBoundsMovementAcrossDeliveryTimes \
-            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandClocksStartBeforeCapture \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandClocksWarmUpBeforeUse \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateSlidesDoNotLeaveAnEarlierTargetBehindTheNextRow \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedDistantRowsWarmUpWithoutChangingTheVisibleStep \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLatePageShowsEachRowWithoutInsertionAnimation \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSwitcherUsesAbsoluteStartDatesThroughDelayedCapture \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPartialAndLateResumesReplaceThePausedPage \
@@ -285,8 +287,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 65 or result['passedTests'] != 65 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 65 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 67 or result['passedTests'] != 67 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 67 项定向 XCTest 结果不完整')
           PY
 
   ios:
