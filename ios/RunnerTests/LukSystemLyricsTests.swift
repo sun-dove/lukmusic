@@ -1133,6 +1133,7 @@ final class LukSystemLyricsTests: XCTestCase {
         XCTAssertEqual(following.start, resume.positions.first?.end)
         XCTAssertNotNil(following.strip)
         if width == 3 {
+          let count = Double(strip.count)
           XCTAssertEqual(resume.capturedFraction, Double(captured) / count)
           let mounted = strip.boundary(shown).addingTimeInterval(0.01)
           XCTAssertGreaterThan(mounted, built)
