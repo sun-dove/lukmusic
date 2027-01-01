@@ -2315,7 +2315,9 @@ final class LukSystemLyricsTests: XCTestCase {
       let expected = try sample(single)
       let delta = zip(actual, expected).filter { ($0 > 127) != ($1 > 127) }.count
       let referenceInk = expected.filter { $0 > 127 }.count
-      print("3112 换句对照 \(row) 行 \(index) 步，参考亮点 \(referenceInk)，亮点差 \(delta)")
+      let actualInk = actual.filter { $0 > 127 }.count
+      let width = ceil((text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 9.5, weight: .medium)]).width)
+      print("3112 换句对照 \(row) 行 \(index) 步，宽 \(width)，参考 \(referenceInk)，实绘 \(actualInk)，亮点差 \(delta)")
       XCTAssertGreaterThan(referenceInk, 120)
       XCTAssertLessThan(delta, referenceInk / 10)
       XCTAssertGreaterThanOrEqual(actual.reduce(0, +), expected.reduce(0, +) * 9 / 10)

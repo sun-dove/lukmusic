@@ -1492,30 +1492,37 @@ struct LukIslandStrip<Content: View>: View {
     // 同列每格跨两个字位。超过八格时从第九格向上复制，最远只投八格。
     let step = -distance / CGFloat(strip.count)
     let advance = 2 * step
+    // 多次复制若落在小数像素上，每一层都会再插值一次。按整组的末格对齐像素，
+    // 相邻两组只取累计位移的差，避免把单步取整误差累加到尾字。
+    let pixels = max(1, scale)
+    func aligned(_ value: CGFloat) -> CGFloat { (value * pixels).rounded() / pixels }
     let dx = direction == .leftToRight ? advance : -advance
+    let pair = aligned(dx)
+    let fourShift = aligned(3 * dx)
+    let eightShift = aligned(7 * dx)
     let origin: CGFloat = count > 8 ? 8 : 0
     let four = content()
       .frame(width: viewport + distance, height: 13, alignment: .leading)
       .clipped()
       .frame(height: LukIslandGrid.cellHeight)
       .compositingGroup()
-      .shadow(color: .white, radius: 0, x: dx, y: pitch)
+      .shadow(color: .white, radius: 0, x: pair, y: pitch)
       .compositingGroup()
-      .shadow(color: .white, radius: 0, x: 2 * dx, y: 2 * pitch)
+      .shadow(color: .white, radius: 0, x: fourShift - pair, y: 2 * pitch)
     return Group {
       if count > 8 {
         four.compositingGroup()
-          .shadow(color: .white, radius: 0, x: 4 * dx, y: 4 * pitch)
+          .shadow(color: .white, radius: 0, x: eightShift - fourShift, y: 4 * pitch)
           .compositingGroup()
-          .shadow(color: .white, radius: 0, x: -8 * dx, y: -8 * pitch)
+          .shadow(color: .white, radius: 0, x: -aligned(8 * dx), y: -8 * pitch)
       } else if count > 4 {
         four.compositingGroup()
-          .shadow(color: .white, radius: 0, x: 4 * dx, y: 4 * pitch)
+          .shadow(color: .white, radius: 0, x: eightShift - fourShift, y: 4 * pitch)
       } else {
         four
       }
     }
-    .offset(x: CGFloat(first) * step + origin * advance, y: origin * pitch)
+    .offset(x: aligned(CGFloat(first) * step) + aligned(origin * advance), y: origin * pitch)
     .frame(width: viewport, height: CGFloat(count) * pitch, alignment: .topLeading)
     .clipped()
   }
