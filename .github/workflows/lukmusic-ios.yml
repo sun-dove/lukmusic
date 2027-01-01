@@ -248,6 +248,8 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedDelayedIslandEchoPreservesTheRetryAndEveryMeasuredRow \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPartialOpeningCatchesUpAndHandsOffToTheSameStrip \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateResumeBoundsMovementAcrossDeliveryTimes \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandClocksStartBeforeCapture \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLatePageShowsEachRowWithoutInsertionAnimation \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSwitcherUsesAbsoluteStartDatesThroughDelayedCapture \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPartialAndLateResumesReplaceThePausedPage \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRenderedIslandFitsCircularMask \
@@ -281,8 +283,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 61 or result['passedTests'] != 61 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 61 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 63 or result['passedTests'] != 63 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 63 项定向 XCTest 结果不完整')
           PY
 
   ios:
