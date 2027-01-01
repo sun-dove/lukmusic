@@ -645,7 +645,13 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(retaken.handoff, strip.boundary(13))
     XCTAssertEqual(retaken.positions.count, 10)
     XCTAssertEqual(retaken.projected.last?.scheduledRow, 6)
-    XCTAssertEqual(retaken.projectionStart, origin.addingTimeInterval(37.32))
+    // 衔接条带腾出的六格用于丙行开头。先换句，补绘完第 0～5 步才转入投影。
+    let following = try XCTUnwrap(retaken.projected.last?.strip)
+    XCTAssertEqual(retaken.openingStart, origin.addingTimeInterval(37.32))
+    XCTAssertEqual(retaken.opening.count, 6)
+    XCTAssertEqual(retaken.opening.last?.start, retaken.openingStart)
+    XCTAssertEqual(retaken.opening.first?.end, following.boundary(6))
+    XCTAssertEqual(retaken.projectionStart, following.boundary(6))
     for part in first.positions.dropLast() {
       let next = try XCTUnwrap(later.positions.first { $0.start == part.start })
       XCTAssertEqual(next.end, part.end)
@@ -683,7 +689,10 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertEqual(resume.target, 1)
       XCTAssertEqual(resume.bridge.count, index == 16 ? 10 : 22)
       XCTAssertEqual(resume.bridge.end.timeIntervalSince(recordingDate), 37.14, accuracy: 0.000001)
-      XCTAssertEqual(layers.openingStart, recordingDate.addingTimeInterval(37.32))
+      let change = try XCTUnwrap(layers.openingStart)
+      XCTAssertEqual(change, layers.opening.last?.start)
+      XCTAssertEqual(change, recordingDate.addingTimeInterval(position).addingTimeInterval(37.32 - position))
+      XCTAssertEqual(change.timeIntervalSince(recordingDate), 37.32, accuracy: 0.000001)
       for rate in [60.0, 30.0, 24.0, 20.0] {
         var largest = 0.0
         var smallest = Double.infinity
@@ -1633,7 +1642,8 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
-    let built = Date.now.addingTimeInterval(0.4)
+    // 安排独立的布局预热时间，避免首次布局耗时占用乙行的短衔接。
+    let built = Date.now.addingTimeInterval(1.5)
     let origin = built.addingTimeInterval(-position)
     var playing = try recordedState(at: 34.28, fullTrack: true, origin: origin, firstSampleAt: 34.28)
     playing.islandResumeFraction = 0
@@ -1649,8 +1659,8 @@ final class LukSystemLyricsTests: XCTestCase {
     let samples = [(5, 0.0), (5, 0.54), (6, 1.62), (6, 2.53), (6, 3.53),
                    (7, 4.88), (7, 5.96), (7, 7.02), (8, 8.52), (8, 9.63), (8, 10.78)]
     for (row, time) in samples {
-      let wait = built.addingTimeInterval(time).timeIntervalSinceNow
-      if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+      let wait = max(1.0 / 60, built.addingTimeInterval(time).timeIntervalSinceNow)
+      try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       let before = Date.now.timeIntervalSince(built)
       let ink = try capture()
       frames.append((row, before, Date.now.timeIntervalSince(built), ink))
