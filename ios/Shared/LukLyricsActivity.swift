@@ -1010,7 +1010,7 @@ struct LukIslandPage: View {
       "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next) " +
       "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
       "scheduledRow=\(parts.first?.scheduledRow ?? -1) direct=\(positions.count) first=\(positions.last?.fraction ?? -1) " +
-      "sliding=\(layers.slide != nil) catchUp=\(layers.resume?.duration ?? 0) opening=\(layers.opening.count) " +
+      "sliding=\(layers.slide != nil) catchUp=\(layers.resume?.duration ?? 0) opening=0 clocks=\(layers.clockCount) strips=\(layers.stripCount) " +
       "capturedFirst=\(layers.resume?.capturedFraction ?? -1) bridgeSteps=\(layers.resume?.bridge.count ?? 0) " +
       "bridgeEnd=\(layers.resume?.bridge.end.timeIntervalSinceReferenceDate ?? 0) " +
       "reveal=\(layers.projectionStart?.timeIntervalSinceReferenceDate ?? 0) fixed=\(layers.fixed.count) " +
@@ -1107,7 +1107,7 @@ struct LukIslandPage: View {
   }
 
 #if LUK_G10_FIX && LUK_G12_FIX
-  // 由近到远，首个位立即绘制，后续字位和行各在自己的绝对起点覆盖旧画面。
+  // 每行只用一套日期进度。剩余不超过三个位置时直接画字，省去整行选格和投影。
   // 数组按时间倒序保存，末项是最近的可见位置。
   struct PlaybackLayers {
     let capturedAt: Date
@@ -1116,12 +1116,15 @@ struct LukIslandPage: View {
     let resume: Resume?
     let handoff: Date?
     let positions: [Segment]
-    let opening: [Segment]
     let projected: ArraySlice<Segment>
     let fixed: ArraySlice<Segment>
 
-    var openingStart: Date? { positions.first?.end ?? handoff }
-    var projectionStart: Date? { opening.first?.end ?? openingStart }
+    var projectionStart: Date? { positions.first?.end ?? handoff }
+    var stripCount: Int { projected.compactMap(\.strip).count + (resume == nil ? 0 : 1) }
+    var clockCount: Int {
+      let rows = positions.count + projected.count + fixed.count
+      return rows + stripCount - (rows > 0 && handoff == nil ? 1 : 0)
+    }
     var fixedStart: Date? { projected.isEmpty ? projectionStart : fixed.last?.start }
 
     @MainActor
@@ -1131,18 +1134,20 @@ struct LukIslandPage: View {
       scheduledStart = onClock ? 0 : 1
       let scheduled = segments.dropFirst(scheduledStart)
       let layers = LukIslandPage.projectedSegments(scheduled)
-      resume = animated && !isStale && onClock ? Resume(state: state, layers: layers, at: date) : nil
+      // 每层一个起点，另加选格进度。没有衔接或平移时首层立即可见，省下一个起点。
+      let clocks = layers.count + layers.compactMap(\.strip).count
+      let spare = LukLyricsActivity.ContentState.islandTimerLimit - clocks
+      resume = animated && !isStale && onClock && spare >= 1 ? Resume(state: state, layers: layers, at: date) : nil
       slide = animated && resume == nil ? segments.first?.slide : nil
       let start = resume?.bridge.end ?? slide?.end ?? (onClock ? nil : scheduled.first?.start)
       handoff = start
-      positions = resume?.positions ?? (onClock
+      // 只排一次。3128 会把多余的时钟全用来重画已有条带的句首，另加一层交接遮罩。
+      let visible = resume?.positions ?? (onClock
         ? LukIslandPage.foregroundPositions(in: layers, at: date, handoff: start) : [])
-
-      // 只直绘句首时，保留本行从最后一个直绘位置的截止开始接管。
-      let complete = !positions.isEmpty && positions.first?.end == layers.last?.end
-      let remaining = layers.dropLast(complete ? 1 : 0)
-      opening = LukIslandPage.openingPositions(in: remaining, after: positions, at: date, handoff: handoff,
-                                               reserved: resume == nil ? 0 : 1)
+      // 一个条带原占起点和选格两个时钟。续播多用一个时钟，第三个直绘位置只能用余量。
+      let extra = spare + (start == nil ? 1 : 0) - (resume == nil ? 0 : 1)
+      positions = visible.count <= min(3, 2 + extra) ? visible : []
+      let remaining = layers.dropLast(positions.isEmpty ? 0 : 1)
       // 末个运动行以后的固定歌词和到期占位只需要一行高，不参与整张位置表的投影。
       let split = remaining.firstIndex { $0.strip != nil } ?? remaining.endIndex
       projected = remaining[split...]
@@ -1152,26 +1157,21 @@ struct LukIslandPage: View {
 
   func playbackLayers(_ layers: PlaybackLayers, viewport: CGFloat) -> some View {
     ZStack {
+      if let resume = layers.resume, let current = resume.positions.last {
+        // 衔接结束后，原排程按同一绝对日期接管，不为下一句额外铺一次字位。
+        let distance = overflow(current.text, viewport: viewport)
+        let travel = distance * CGFloat(resume.target - resume.fraction)
+        LukIslandProjection(viewport: viewport, rows: resume.bridge.rows) {
+          LukIslandStrip(strip: resume.bridge, viewport: viewport, distance: travel, capturedAt: layers.capturedAt) {
+            lyricText(current.text).offset(x: -distance * CGFloat(resume.fraction))
+          }
+        }
+        .transition(.identity)
+      }
       if let current = layers.positions.last {
         let distance = overflow(current.text, viewport: viewport)
-        if let resume = layers.resume {
-          // 首次挂载可以省略入场动画。用同一条系统进度把冻结位置送到原排程的交接点。
-          let travel = distance * CGFloat(resume.target - resume.fraction)
-          LukIslandProjection(viewport: viewport, rows: resume.bridge.rows) {
-            LukIslandStrip(strip: resume.bridge, viewport: viewport, distance: travel, capturedAt: layers.capturedAt) {
-              lyricText(current.text).offset(x: -distance * CGFloat(resume.fraction))
-            }
-          }
-          .transition(.identity)
-        }
         LukIslandPositions(positions: layers.positions, firstStart: layers.handoff, capturedAt: layers.capturedAt) {
           fixedLine($0, distance: distance, viewport: viewport)
-        }
-      }
-      if let first = layers.opening.last {
-        let advance = overflow(first.text, viewport: viewport)
-        LukIslandPositions(positions: layers.opening, firstStart: layers.openingStart, capturedAt: layers.capturedAt) {
-          fixedLine($0, distance: advance, viewport: viewport)
         }
       }
       if let rows = layers.projected.compactMap({ $0.strip?.rows }).max() {
@@ -1181,8 +1181,10 @@ struct LukIslandPage: View {
           .transition(.identity)
       }
       if !layers.fixed.isEmpty {
-        scheduledLayers(layers.fixed, viewport: viewport, rows: nil, capturedAt: layers.capturedAt,
-                        firstStart: layers.fixedStart)
+        LukIslandPositions(positions: Array(layers.fixed), firstStart: layers.fixedStart,
+                           capturedAt: layers.capturedAt) { part in
+          fixedLine(part, distance: overflow(part.text, viewport: viewport), viewport: viewport)
+        }
       }
     }
   }
@@ -1215,22 +1217,16 @@ struct LukIslandPage: View {
             let current = layers.last, let strip = current.strip, let end = current.end,
             let row = state.islandMotion?.lineIndex, current.scheduledRow == row,
             current.text == state.lyricLabel, end.timeIntervalSince(date) >= 0.4 else { return nil }
-      let whole = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil)
-      let available = whole.isEmpty
-        ? LukIslandPage.openingPositions(in: layers[...], after: [], at: date, handoff: nil) : whole
-      guard let first = available.last?.fraction, first - frozen > 1 / Double(strip.count),
-            let coveredUntil = available.first?.end, coveredUntil.timeIntervalSince(date) >= 0.4 else { return nil }
+      let available = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil)
+      guard let first = available.last?.fraction, first - frozen > 1 / Double(strip.count) else { return nil }
 
-      // 直绘部分越过约 0.9 秒时，沿用第一个原定边界。剩余不足时接到最末直绘字位。
+      // 取约 0.9 秒后的首个原定步界，接近行末时接到尾字。
       let aim = date.addingTimeInterval(0.9)
       let index = available.lastIndex { ($0.start ?? .distantPast) >= aim } ?? 0
       guard let handoff = available[index].start, let to = available[index].fraction else { return nil }
-      // 除了留下的直绘位置，还要给衔接条带本身保留一个时钟。末两格也能借用下一行的补绘余量。
       let remaining = handoff.timeIntervalSince(date)
-      let scheduled = layers.dropLast(whole.isEmpty ? 0 : 1)
-      let room = LukIslandPage.remainingTimers(after: scheduled, handoff: handoff)
       let frame = 1.0 / 20
-      guard index + 2 <= room, remaining >= 4 * frame else { return nil }
+      guard remaining >= 4 * frame else { return nil }
 
       // 按取景到上屏最多 330 ms、相邻画面相隔 50 ms 回放。常规衔接每帧最多两步，
       // 离交接太近时改为每帧一步，保留至少四步。进度在预留时间内已运行。
@@ -1245,25 +1241,13 @@ struct LukIslandPage: View {
     }
   }
 
-  private static func remainingTimers(after layers: ArraySlice<Segment>, handoff: Date?) -> Int {
-    var available = LukLyricsActivity.ContentState.islandTimerLimit
-    if handoff != nil { available -= 1 }
-    for layer in layers {
-      if layer.end != nil { available -= 1 }
-      if layer.strip != nil { available -= 1 }
-    }
-    return available
-  }
-
-  // 已过的字位不用再归档。当前行能放进剩余时钟时，直接在视口内逐个显示实底文字，
-  // 避免把行末的多个位置一起投回。排程截断或预算不足时仍由原条带绘制整行。
+  // 仅计算当前行还可见的字位和日期，供续播选择交接点。长段始终由原条带绘制。
   static func foregroundPositions(in layers: [Segment], at date: Date, handoff: Date?) -> [Segment] {
     guard let row = layers.last, let start = row.start, let end = row.end else { return [] }
-    let available = remainingTimers(after: layers.dropLast(), handoff: handoff)
     let visible = max(date, handoff ?? date)
-    // 恰在尾字重取时，让尾字独占一层，下一句仍可从首格直绘。
+    // 恰在尾字重取时，让它留在普通视口，不随下一行一起投影。
     guard let strip = row.strip else {
-      if row.fraction == 1, end > visible, available > 0, layers.dropLast().last?.strip != nil { return [row] }
+      if row.fraction == 1, end > visible, layers.dropLast().last?.strip != nil { return [row] }
       return []
     }
     guard end > strip.end else { return [] }
@@ -1271,7 +1255,6 @@ struct LukIslandPage: View {
     var positions: [Segment] = []
     for index in (0...strip.count).reversed() {
       if next <= visible { break }
-      guard positions.count < available else { return [] }
       let fraction = Double(index) / Double(strip.count)
       let boundary = index == 0 ? start : strip.boundary(index)
       positions.append(Segment(text: row.text, start: boundary, end: next, fraction: fraction,
@@ -1279,25 +1262,6 @@ struct LukIslandPage: View {
       next = boundary
     }
     return positions
-  }
-
-  // 未能直绘完整当前行时优先覆盖它的近期位置，否则覆盖下一句。用完余量后接回原日期条带。
-  static func openingPositions(in layers: ArraySlice<Segment>, after positions: [Segment], at date: Date,
-                               handoff: Date?, reserved: Int = 0) -> [Segment] {
-    guard let row = layers.last, let start = row.start, let strip = row.strip, let end = row.end,
-          end > strip.end, positions.isEmpty || positions.first?.end == start else { return [] }
-    let room = remainingTimers(after: layers, handoff: handoff) - positions.count - reserved
-    let visible = max(date, handoff ?? date)
-    guard room > 0, let first = (0..<strip.count).first(where: { strip.boundary($0 + 1) > visible }) else { return [] }
-    let limit = min(strip.count, first + room)
-    var opening: [Segment] = []
-    for index in (first..<limit).reversed() {
-      let begin = index == 0 ? start : strip.boundary(index)
-      let next = strip.boundary(index + 1)
-      let fraction = Double(index) / Double(strip.count)
-      opening.append(Segment(text: row.text, start: begin, end: next, fraction: fraction, scheduledRow: row.scheduledRow))
-    }
-    return opening
   }
 
   func projectedLayers(_ layers: ArraySlice<Segment>, viewport: CGFloat, rows: Int,
@@ -1315,14 +1279,14 @@ struct LukIslandPage: View {
   }
 
   private func scheduledLayers(_ parts: ArraySlice<LukLyricsActivity.ContentState.DisplaySegment>,
-                               viewport: CGFloat, rows: Int?, capturedAt: Date, firstStart: Date? = nil) -> some View {
-    let width = rows == nil ? viewport : 2 * viewport
-    let height = rows.map { CGFloat($0) * LukIslandGrid.pitch } ?? 13
+                               viewport: CGFloat, rows: Int, capturedAt: Date) -> some View {
+    let width = 2 * viewport
+    let height = CGFloat(rows) * LukIslandGrid.pitch
     return ZStack {
       ForEach(parts.reversed(), id: \.start) { part in
-        let boundary = part.start == parts.last?.start ? firstStart : part.start
+        let boundary = part.start == parts.last?.start ? nil : part.start
         scheduledLine(part, viewport: viewport, capturedAt: capturedAt)
-          .frame(height: part.strip == nil && rows != nil ? LukIslandGrid.cellHeight : nil)
+          .frame(height: part.strip == nil ? LukIslandGrid.cellHeight : nil)
           .frame(width: width, height: height, alignment: .topLeading)
           .background(Color.black)
           .mask {

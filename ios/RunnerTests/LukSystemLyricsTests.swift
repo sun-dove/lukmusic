@@ -598,9 +598,107 @@ final class LukSystemLyricsTests: XCTestCase {
     print("3112 延迟回读，含一次补发 \(rows)")
   }
 
+  func testRecordedModeSwitchKeepsRetryWhenEchoIsAnOlderPause() throws {
+    // 3128 加测 374～382 票。先定位到甲，起播后从前台转到后台，系统仍回读第 12 行暂停。
+    let origin = Date(timeIntervalSinceReferenceDate: 820_496_042.2622939)
+    let start = Date(timeIntervalSinceReferenceDate: 820_496_073.021722)
+    let first = start.timeIntervalSince(origin)
+    let old = LukLyricsActivity.ContentState(title: "LM628Pulse", artist: "", line: fullRecording[12].1,
+      detail: fullRecording[13].1, playing: false,
+      islandMotion: .init(fraction: 0.23763736263736313, duration: 0, lineIndex: 12),
+      displayUntil: Date(timeIntervalSinceReferenceDate: 820_496_086))
+    var updates = LukLyricsPublication()
+    updates.restore(old, staleDate: old.displayUntil)
+    var paused = old
+    paused.line = recordedRows[0].1
+    paused.detail = recordedRows[1].1
+    paused.displayUntil = Date(timeIntervalSinceReferenceDate: 820_496_096)
+    for (time, fraction) in [(820_496_066.063726, 0.8191394658753709), (820_496_068.27256, 0.8191394658753709),
+                             (820_496_069.250822, 0.5250741839762612), (820_496_071.287163, 0.5250741839762612)] {
+      paused.islandMotion = .init(fraction: fraction, duration: 0, lineIndex: 4)
+      let ticket = try XCTUnwrap(updates.request(paused, staleDate: paused.displayUntil, reported: old,
+        reportedDate: old.displayUntil, now: Date(timeIntervalSinceReferenceDate: time)))
+      updates.finish(ticket)
+    }
+    var delivered: [Int] = []
+    for delay in [0.0, 1.500715, 2.01, 2.5, 3.400815, 5.500106, 6.601185] {
+      let now = start.addingTimeInterval(delay)
+      var state = try recordedState(at: now.timeIntervalSince(origin), fullTrack: true, origin: origin, firstSampleAt: first)
+      state.displayUntil = Date(timeIntervalSinceReferenceDate: 820_496_163)
+      let row = try XCTUnwrap(state.islandMotion?.lineIndex)
+      let due = origin.addingTimeInterval(fullRecording[row + 1].0)
+      let next = updates.resumingIsland(state, reported: old, at: now, force: false)
+      XCTAssertNil(next.islandResumeFraction)
+      if delay == 1.500715 {
+        XCTAssertEqual(next.islandMotion?.fraction, 1)
+        var foreground = updates
+        XCTAssertNotNil(foreground.request(next, staleDate: due, reported: old, reportedDate: old.displayUntil, now: now))
+      }
+      let ticket = updates.request(next, staleDate: due, reported: old, reportedDate: old.displayUntil,
+                                   now: now, preferIslandClock: delay > 0)
+      if delivered.last != row || delay == 2.01 || delay == 5.500106 {
+        updates.finish(try XCTUnwrap(ticket, "漏交 \(delay)"))
+        delivered.append(row)
+      } else {
+        XCTAssertNil(ticket, "切换模式重启了补发窗口 \(delay)")
+      }
+      XCTAssertFalse(updates.canSampleIsland(reported: old, reportedDate: old.displayUntil, at: now))
+    }
+    XCTAssertEqual(delivered, [4, 4, 5, 5, 6])
+    print("3128 旧暂停回读，第 4、5 行各补发一次，交付 \(delivered)")
+  }
+
+  @MainActor
+  func testRecordedArchiveSharesOneClockPerMovingRowAcrossRetakes() throws {
+    // 3128 单开主屏首次衔接。用三列进度的起点减半步和甲行起点还原媒体时钟。
+    let capture = Date(timeIntervalSinceReferenceDate: 820_494_872.084679)
+    let origin = Date(timeIntervalSinceReferenceDate: 820_494_867.6915407 - 6.74 / 48 - 27.18)
+    let position = 27.18 + 0.5250741839762612 * 6.74
+    var state = try recordedState(at: position, fullTrack: true, origin: origin, firstSampleAt: position)
+    state.islandResumeFraction = 0.5250741839762612
+    state.displayUntil = Date(timeIntervalSinceReferenceDate: 820_494_961)
+    for columns in 2...4 {
+      var maximum = 0
+      for time in [capture.timeIntervalSince(origin), 34.07, 34.2, 37.6, 40.71, 41.72, 42.55, 43.90, 46.0] {
+        let date = origin.addingTimeInterval(time)
+        for (stale, animated) in [(false, true), (false, false), (true, true)] {
+          let parts = state.renderSegments(at: date, columns: columns, isStale: stale)
+          let page = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: stale, animated: animated)
+          let active = page.projected.compactMap { $0.scheduledRow }
+          XCTAssertEqual(Set(active).count, active.count)
+          XCTAssertTrue(page.positions.allSatisfy { $0.scheduledRow != page.projected.last?.scheduledRow })
+          XCTAssertLessThanOrEqual(page.positions.count, 3)
+          XCTAssertLessThanOrEqual(page.clockCount, 34)
+          maximum = max(maximum, page.clockCount)
+          XCTAssertEqual(page.fixed.first?.start, state.displayUntil)
+          XCTAssertEqual(page.fixed.first?.text, "♫")
+          XCTAssertEqual(page.fixed.last?.start, page.projected.first?.end)
+          if time < 34, columns == 3, animated, !stale {
+            let bridge = try XCTUnwrap(page.resume)
+            XCTAssertEqual(bridge.capturedFraction, 16.0 / 24)
+            XCTAssertEqual(bridge.target, 20.0 / 24)
+            XCTAssertEqual(bridge.bridge.end.timeIntervalSinceReferenceDate, 820_494_873.1677909, accuracy: 0.000002)
+          }
+          // 丁行原先可能先补绘、再换条带。核对前一份排程和重取位置每一步的日期。
+          if time < 43 {
+            let fourth = try XCTUnwrap(page.projected.first { $0.scheduledRow == 7 })
+            let strip = try XCTUnwrap(fourth.strip)
+            XCTAssertEqual(strip.movement.lowerBound.timeIntervalSince(origin), 40.72, accuracy: 0.000001)
+            XCTAssertEqual(strip.end.timeIntervalSince(origin), 43.92, accuracy: 0.000001)
+            for step in 0...strip.count {
+              let elapsed = strip.boundary(step).timeIntervalSince(origin)
+              XCTAssertEqual(elapsed, 40.72 + 3.2 * Double(step) / Double(strip.count), accuracy: 0.000001)
+            }
+          }
+        }
+      }
+      print("3128 \(columns) 列，9 次取景 × 3 种显示，最多 \(maximum) 个时钟")
+    }
+  }
+
   @MainActor
   func testRecordedPartialOpeningCatchesUpAndHandsOffToTheSameStrip() throws {
-    // 184→185 首两次三列取景相差 64 毫秒，余量恰好从只够前段变成足够画到尾字。
+    // 184→185 两次取景相差 64 毫秒。过去会从补绘切到直绘，现在始终使用同一行钟。
     let origin = Date(timeIntervalSinceReferenceDate: 820_395_007.8144192)
     let submitted = Date(timeIntervalSinceReferenceDate: 820_395_042.03491)
     let date = submitted.addingTimeInterval(0.690425)
@@ -622,42 +720,33 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(strip.count, 22)
     XCTAssertEqual(resume.capturedFraction, 4.0 / 22)
     XCTAssertEqual(resume.fraction, 0)
-    XCTAssertEqual(first.positions.count, 8)
-    XCTAssertEqual(first.positions.last?.fraction, 12.0 / 22)
-    XCTAssertEqual(first.positions.first?.fraction, 19.0 / 22)
     XCTAssertNil(first.slide)
-    XCTAssertTrue(first.opening.isEmpty)
-    XCTAssertEqual(first.projected.last?.scheduledRow, 5)
-    XCTAssertEqual(first.projectionStart, strip.boundary(20))
     XCTAssertEqual(first.handoff, strip.boundary(12))
     XCTAssertEqual(resume.bridge.end, first.handoff)
-    XCTAssertEqual(resume.target, first.positions.last?.fraction)
-    for reduced in [quiet, old] {
-      XCTAssertNil(reduced.slide)
-      XCTAssertNil(reduced.resume)
-      XCTAssertEqual(reduced.opening.count, 16)
-      XCTAssertEqual(reduced.opening.last?.fraction, 4.0 / 22)
-      XCTAssertEqual(reduced.opening.prefix(8).map(\.start), first.positions.map(\.start))
-      XCTAssertEqual(reduced.projectionStart, first.projectionStart)
-    }
+    XCTAssertEqual(resume.target, 12.0 / 22)
     XCTAssertEqual(later.capturedFraction, 5.0 / 22)
     XCTAssertEqual(later.fraction, resume.fraction)
     XCTAssertEqual(retaken.handoff, strip.boundary(13))
-    XCTAssertEqual(retaken.positions.count, 10)
-    XCTAssertEqual(retaken.projected.last?.scheduledRow, 6)
-    // 衔接条带腾出的六格用于丙行开头。先换句，补绘完第 0～5 步才转入投影。
-    let following = try XCTUnwrap(retaken.projected.last?.strip)
-    XCTAssertEqual(retaken.openingStart, origin.addingTimeInterval(37.32))
-    XCTAssertEqual(retaken.opening.count, 6)
-    XCTAssertEqual(retaken.opening.last?.start, retaken.openingStart)
-    XCTAssertEqual(retaken.opening.first?.end, following.boundary(6))
-    XCTAssertEqual(retaken.projectionStart, following.boundary(6))
-    for part in first.positions.dropLast() {
-      let next = try XCTUnwrap(later.positions.first { $0.start == part.start })
-      XCTAssertEqual(next.end, part.end)
-      XCTAssertEqual(next.fraction, part.fraction)
+    for page in [first, retaken, quiet, old] {
+      XCTAssertTrue(page.positions.isEmpty)
+      XCTAssertEqual(page.projected.last?.scheduledRow, 5)
+      XCTAssertEqual(page.projected.last?.strip?.interval, strip.interval)
+      XCTAssertEqual(page.projectionStart, page.handoff)
+      XCTAssertEqual(page.projected.dropLast().last?.start, origin.addingTimeInterval(37.32))
+      XCTAssertLessThanOrEqual(page.clockCount, 34)
+      if page.resume == nil {
+        XCTAssertNil(page.slide)
+        XCTAssertNil(page.projectionStart)
+      }
     }
-    print("3112 乙行第 4 步取景，交到第 12 步，第 20 步接回，重取直绘 \(retaken.positions.count) 格")
+    XCTAssertNil(quiet.resume)
+    XCTAssertNil(old.resume)
+    for part in later.positions {
+      let original = try XCTUnwrap(resume.positions.first { $0.start == part.start })
+      XCTAssertEqual(original.end, part.end)
+      XCTAssertEqual(original.fraction, part.fraction)
+    }
+    print("3112 乙行第 4、5 步取景，衔接到第 12、13 步后共用原条带，时钟 \(first.clockCount)、\(retaken.clockCount)")
   }
 
   @MainActor
@@ -689,8 +778,9 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertEqual(resume.target, 1)
       XCTAssertEqual(resume.bridge.count, index == 16 ? 10 : 22)
       XCTAssertEqual(resume.bridge.end.timeIntervalSince(recordingDate), 37.14, accuracy: 0.000001)
-      let change = try XCTUnwrap(layers.openingStart)
-      XCTAssertEqual(change, layers.opening.last?.start)
+      let change = try XCTUnwrap(layers.projectionStart)
+      XCTAssertEqual(change, layers.projected.last?.start)
+      XCTAssertEqual(layers.projected.last?.scheduledRow, 6)
       XCTAssertEqual(change, recordingDate.addingTimeInterval(position).addingTimeInterval(37.32 - position))
       XCTAssertEqual(change.timeIntervalSince(recordingDate), 37.32, accuracy: 0.000001)
       for rate in [60.0, 30.0, 24.0, 20.0] {
@@ -749,12 +839,12 @@ final class LukSystemLyricsTests: XCTestCase {
             gates += parts.dropLast().compactMap(\.start)
           }
           add(layers.positions[...], first: layers.handoff)
-          add(layers.opening[...], first: layers.openingStart)
           add(layers.projected, first: layers.projectionStart)
           add(layers.fixed, first: layers.fixedStart)
           XCTAssertEqual(gates.max(), state.displayUntil)
           XCTAssertEqual(Set(gates).count, gates.count)
-          XCTAssertLessThanOrEqual(gates.count + strips.count, 48)
+          XCTAssertEqual(gates.count + strips.count, layers.clockCount)
+          XCTAssertLessThanOrEqual(layers.clockCount, 34)
           for date in gates {
             let gate = LukIslandBoundary(date: date, capturedAt: capture)
             let range = try XCTUnwrap(gate.interval)
@@ -779,7 +869,7 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
-    // 两列只剩甲行第 23 步和尾字时，仍可衔接到第 24 步，下一行让出一个补绘位。
+    // 两列只剩甲行第 23 步和尾字时，仍可衔接到第 24 步。
     let late = Date(timeIntervalSinceReferenceDate: 820_459_193.66528)
     let tail = Date(timeIntervalSinceReferenceDate: 820_459_193.9282504)
     var state = try recordedState(at: 30.5, fullTrack: true, origin: tail.addingTimeInterval(-33.92), firstSampleAt: 30.5)
@@ -794,7 +884,8 @@ final class LukSystemLyricsTests: XCTestCase {
     XCTAssertEqual(resumed.bridge.end.timeIntervalSince(tail), 0, accuracy: 0.000001)
     XCTAssertEqual(page.positions.count, 1)
     let rows = page.projected.count + page.fixed.count
-    XCTAssertEqual(rows + page.projected.compactMap(\.strip).count + page.opening.count + 2, 48)
+    XCTAssertEqual(rows + page.projected.compactMap(\.strip).count + 2, page.clockCount)
+    XCTAssertLessThanOrEqual(page.clockCount, 34)
 
     // 单开续播第 12 行取景，最远条带在 32 秒后。前补 200 步时仍要在未来才开始。
     let captured = Date(timeIntervalSinceReferenceDate: 820_458_920.39986)
@@ -830,7 +921,7 @@ final class LukSystemLyricsTests: XCTestCase {
     latest.displayUntil = expiry
     let rows = fullRecording
     for columns in 2...4 {
-      // 按绘制顺序展开四组实际起点。首格立即可见，之后每格只有一次交接。
+      // 按绘制顺序展开实际起点。首格立即可见，之后每行只有一次交接。
       func archive(_ state: LukLyricsActivity.ContentState, at date: Date, stale: Bool) -> [(Date, Segment)] {
         let parts = state.renderSegments(at: date, columns: columns, isStale: stale)
         let layers = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: stale, animated: false)
@@ -844,14 +935,15 @@ final class LukSystemLyricsTests: XCTestCase {
           }
         }
         append(layers.positions[...], start: layers.handoff)
-        append(layers.opening[...], start: layers.openingStart)
         append(layers.projected, start: layers.projectionStart)
         append(layers.fixed, start: layers.fixedStart)
         XCTAssertTrue(layers.fixed.allSatisfy { $0.strip == nil })
         XCTAssertGreaterThan(layers.fixed.count, 10)
         XCTAssertLessThanOrEqual(layers.projected.count, 9)
+        XCTAssertEqual(layers.projected.count, layers.stripCount)
         let clocks = ordered.count - 1 + layers.projected.compactMap(\.strip).count
-        XCTAssertLessThanOrEqual(clocks, 48)
+        XCTAssertEqual(clocks, layers.clockCount)
+        XCTAssertLessThanOrEqual(clocks, 34)
         XCTAssertEqual(ordered.last?.0, expiry)
         XCTAssertEqual(ordered.last?.1.text, "♫")
         print("3112 \(columns) 列，取景延迟 \(date.timeIntervalSince(start))，投影 \(layers.projected.count)，固定 \(layers.fixed.count)，时钟 \(clocks)")
@@ -862,7 +954,10 @@ final class LukSystemLyricsTests: XCTestCase {
       let fresh = archive(latest, at: late, stale: false)
       for build in [delayed, fresh] {
         XCTAssertEqual(build.first?.1.scheduledRow, 8)
-        if columns == 3 { XCTAssertEqual(build.first?.1.fraction, 2.0 / 20) }
+        if columns == 3 {
+          let current = try XCTUnwrap(build.first?.1)
+          XCTAssertEqual(try recordedPosition(current, shownAt: late, now: late), 2.0 / 20)
+        }
       }
       for row in 4...8 {
         let begin = max(start, origin.addingTimeInterval(rows[row].0))
@@ -927,13 +1022,14 @@ final class LukSystemLyricsTests: XCTestCase {
         XCTAssertEqual(layers.dropLast().last?.start, tail.end)
         XCTAssertEqual(layers.first?.start, state.displayUntil)
         XCTAssertEqual(layers.first?.text, "♫")
-        let future = layers.dropLast()
-        let timers = future.compactMap(\.end).count + future.compactMap(\.strip).count + positions.count
-        XCTAssertLessThanOrEqual(timers, 48)
+        let page = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: false, animated: true)
+        XCTAssertEqual(page.projected.last?.strip?.interval, strip.interval)
+        XCTAssertTrue(page.positions.isEmpty)
+        XCTAssertLessThanOrEqual(page.clockCount, 34)
         if columns == 3 {
           XCTAssertEqual(strip.count, row == 5 ? 22 : 20)
           XCTAssertEqual(first.fraction, Double(index) / Double(strip.count))
-          print("3072 取景 \(rendered)，行 \(row)，起步 \(index)/\(strip.count)，直绘 \(positions.count)，计时 \(timers)")
+          print("3072 取景 \(rendered)，行 \(row)，起步 \(index)/\(strip.count)，剩余 \(positions.count) 个字位，计时 \(page.clockCount)")
         }
         for (later, earlier) in zip(positions, positions.dropFirst()) { XCTAssertEqual(earlier.end, later.start) }
         let end = try XCTUnwrap(current.end)
@@ -947,13 +1043,16 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
-    // 三列整曲从乙行起点展开 23 个位置会超额。启用平移可跳过前半句，截止截断则保留条带。
+    // 三列整曲乙行的 23 个位置共用原条带。启用平移可跳过前半句，截止截断则保留条带。
     let state = try recordedState(at: 34.2, fullTrack: true)
     let date = recordingDate.addingTimeInterval(34.2)
     let parts = state.renderSegments(at: date, columns: 3, isStale: false)
     var layers = LukIslandPage.projectedSegments(parts[...])
     let slide = try XCTUnwrap(layers.last?.slide)
-    XCTAssertTrue(LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil).isEmpty)
+    let page = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: false, animated: false)
+    XCTAssertTrue(page.positions.isEmpty)
+    XCTAssertEqual(page.projected.last?.strip?.count, 22)
+    XCTAssertNil(page.projectionStart)
     let afterSlide = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: slide.end)
     XCTAssertEqual(afterSlide.last?.start, slide.end)
     XCTAssertEqual(afterSlide.last?.fraction, slide.to)
@@ -964,15 +1063,15 @@ final class LukSystemLyricsTests: XCTestCase {
   @MainActor
   func testRecordedResumeBridgesTheFrozenPositionAndKeepsAbsoluteRows() throws {
     // 3104 的六次首票。由三列取景的起止日期减去半格，还原提交时的媒体位置。
-    let cases: [(Double, Double, Double, Double, Int, Int, Int)] = [
-      (30.536334, 0.487091988, 1.101144, 120.2978507, 15, 17, 8),
-      (34.284208, 0.0, 1.255459, 124.1458387, 9, 15, 4),
-      (30.408034, 0.477893175, 1.157949, 120.3588396, 15, 18, 8),
-      (34.182228, 0.0, 1.393135, 124.0306747, 9, 16, 4),
-      (30.363844, 0.458011869, 1.465862, 120.2208086, 16, 18, 9),
-      (34.485443, 0.038461538, 1.491794, 123.7418171, 13, 17, 9),
+    let cases: [(Double, Double, Double, Double, Int, Int)] = [
+      (30.536334, 0.487091988, 1.101144, 120.2978507, 15, 17),
+      (34.284208, 0.0, 1.255459, 124.1458387, 9, 15),
+      (30.408034, 0.477893175, 1.157949, 120.3588396, 15, 18),
+      (34.182228, 0.0, 1.393135, 124.0306747, 9, 16),
+      (30.363844, 0.458011869, 1.465862, 120.2208086, 16, 18),
+      (34.485443, 0.038461538, 1.491794, 123.7418171, 13, 17),
     ]
-    for (position, frozen, delay, expiry, captured, shown, expectedOpening) in cases {
+    for (position, frozen, delay, expiry, captured, shown) in cases {
       let submitted = recordingDate.addingTimeInterval(position)
       let built = submitted.addingTimeInterval(delay)
       let row = position < 34.1 ? 4 : 5
@@ -1027,22 +1126,13 @@ final class LukSystemLyricsTests: XCTestCase {
         }
         XCTAssertEqual(try XCTUnwrap(resume.positions.first?.end).timeIntervalSince(change), 0, accuracy: 0.000001)
         XCTAssertNil(LukIslandPage.Resume(state: next, layers: layers, at: built))
-        let future = layers.dropLast()
         let page = LukIslandPage.PlaybackLayers(state: decoded, segments: parts, at: built, isStale: false, animated: true)
-        let opening = page.opening
-        let scheduled = future.compactMap(\.end).count + future.compactMap(\.strip).count
-        let clocks = scheduled + resume.positions.count + opening.count + 2
-        XCTAssertLessThanOrEqual(clocks, 48)
-        if row == 4 {
-          XCTAssertGreaterThanOrEqual(opening.count, 5)
-          XCTAssertEqual(opening.last?.start, resume.positions.first?.end)
-          XCTAssertEqual(opening.first?.end, future.last?.strip?.boundary(opening.count))
-          XCTAssertTrue(opening.allSatisfy { $0.scheduledRow == 5 })
-        }
+        XCTAssertLessThanOrEqual(page.clockCount, 34)
+        XCTAssertEqual(page.projected.filter { $0.scheduledRow == row + 1 }.count, 1)
+        let following = try XCTUnwrap(page.projected.first { $0.scheduledRow == row + 1 })
+        XCTAssertEqual(following.start, resume.positions.first?.end)
+        XCTAssertNotNil(following.strip)
         if width == 3 {
-          let count = Double(strip.count)
-          let released = Int((resume.target * count).rounded()) - captured - 2
-          XCTAssertEqual(opening.count, expectedOpening + released)
           XCTAssertEqual(resume.capturedFraction, Double(captured) / count)
           let mounted = strip.boundary(shown).addingTimeInterval(0.01)
           XCTAssertGreaterThan(mounted, built)
@@ -1060,7 +1150,7 @@ final class LukSystemLyricsTests: XCTestCase {
           let late = try resumedPosition(resume, captured: built, at: mounted)
           XCTAssertGreaterThanOrEqual(late, frozen)
           XCTAssertLessThanOrEqual(late, Double(shown) / count)
-          print("3104 送样 \(position)，取景 \(captured)，原上屏点 \(shown) 时为 \(late)，下一行直绘 \(opening.count)，时钟 \(clocks)")
+          print("3104 送样 \(position)，取景 \(captured)，原上屏点 \(shown) 时为 \(late)，时钟 \(page.clockCount)")
         }
         let later = decoded.renderSegments(at: change.addingTimeInterval(0.001), columns: width, isStale: false)
         XCTAssertEqual(later.first?.scheduledRow, row + 1)
@@ -1068,25 +1158,20 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
-    // 单开主屏同一份排程还在甲尾、乙首各被重取一次，此时乙行 23 个位置无法一次放下。
+    // 同一份排程在甲尾、乙首各重取一次，乙行共用整条进度，不因取景时间变化而换时钟。
     var archive = try recordedState(at: 30.536334, fullTrack: true, firstSampleAt: 30.536334)
     archive.displayUntil = recordingDate.addingTimeInterval(120.2978507)
-    for (time, count) in [(34.0688397, 16), (34.2018018, 17)] {
+    for time in [34.0688397, 34.2018018] {
       let date = recordingDate.addingTimeInterval(time)
       let parts = archive.renderSegments(at: date, columns: 3, isStale: false)
-      let layers = LukIslandPage.projectedSegments(parts[...])
-      let direct = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil)
-      let projected = layers.dropLast(direct.isEmpty ? 0 : 1)
-      let opening = LukIslandPage.openingPositions(in: projected, after: direct, at: date, handoff: nil)
-      XCTAssertEqual(opening.count, count)
-      XCTAssertEqual(opening.last?.fraction, 0)
-      XCTAssertTrue(opening.allSatisfy { $0.scheduledRow == 5 })
-      for (later, earlier) in zip(opening, opening.dropFirst()) { XCTAssertEqual(later.start, earlier.end) }
-      XCTAssertEqual(opening.first?.end, projected.last?.strip?.boundary(count))
-      let scheduled = projected.compactMap(\.end).count + projected.compactMap(\.strip).count
-      let used = scheduled + direct.count + opening.count
-      XCTAssertEqual(used, 48)
-      print("3104 重取 \(time)，乙首直绘 \(opening.count)，时钟 \(used)")
+      let page = LukIslandPage.PlaybackLayers(state: archive, segments: parts, at: date, isStale: false, animated: true)
+      let second = try XCTUnwrap(page.projected.last)
+      XCTAssertEqual(second.scheduledRow, 5)
+      XCTAssertEqual(second.strip?.count, 22)
+      XCTAssertEqual(second.start?.timeIntervalSince(recordingDate) ?? 0, 34.10, accuracy: 0.000001)
+      XCTAssertEqual(second.end?.timeIntervalSince(recordingDate) ?? 0, 37.32, accuracy: 0.000001)
+      XCTAssertLessThanOrEqual(page.clockCount, 34)
+      print("3104 重取 \(time)，乙行单条带，时钟 \(page.clockCount)")
     }
   }
 
@@ -2213,8 +2298,9 @@ final class LukSystemLyricsTests: XCTestCase {
       let built = b.addingTimeInterval(1_070)
       let layers = LukIslandPage.PlaybackLayers(state: playing.state, segments: [first, second, future],
         at: built, isStale: false, animated: false)
-      XCTAssertEqual(layers.openingStart, change)
-      XCTAssertEqual(layers.projectionStart, second.strip?.end)
+      XCTAssertNil(layers.projectionStart)
+      XCTAssertEqual(layers.projected.last?.end, change)
+      XCTAssertEqual(layers.projected.first?.start, change)
       XCTAssertEqual(layers.fixedStart, c)
       let text = try XCTUnwrap([first, second, future].first { $0.scheduledRow == row }?.text)
       let reference = Segment(text: text, start: b, end: nil, fraction: Double(index) / (row == 5 ? 22 : 20))

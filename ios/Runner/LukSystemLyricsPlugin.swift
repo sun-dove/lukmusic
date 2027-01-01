@@ -351,7 +351,9 @@ struct LukLyricsPublication {
     let ticket = request(next, force: true)
 #if LUK_G10_FIX && LUK_G12_FIX
     if let staleDate { islandDeadline = next.islandClockDeadline(at: now, rowEnd: staleDate) }
-    if preferIslandClock, islandDeadline != nil, reported != next, let reportedDate, now < reportedDate,
+    // 前台起播也要记住提交前的回读。若此后转到后台，不能把同句的下一段当成首次交付。
+    // 是否合并仍按收到下一次样本时的模式决定，前台平移不受影响。
+    if islandDeadline != nil, reported != next, let reportedDate, now < reportedDate,
        let until = reported.displayUntil, now < until, reported.title == next.title, reported.artist == next.artist,
        reported.playback?.trackID == next.playback?.trackID {
       priorReport = (reported, reportedDate)
