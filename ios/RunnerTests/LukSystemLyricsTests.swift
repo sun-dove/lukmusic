@@ -770,10 +770,35 @@ final class LukSystemLyricsTests: XCTestCase {
       }
     }
 
+    // 两列只剩甲行第 23 步和尾字时，仍可衔接到第 24 步，下一行让出一个补绘位。
+    let late = Date(timeIntervalSinceReferenceDate: 820_459_193.66528)
+    let tail = Date(timeIntervalSinceReferenceDate: 820_459_193.9282504)
+    var state = try recordedState(at: 30.5, fullTrack: true, origin: tail.addingTimeInterval(-33.92), firstSampleAt: 30.5)
+    state.islandResumeFraction = 0.498961424332344
+    state.displayUntil = Date(timeIntervalSinceReferenceDate: 820_459_280)
+    let parts = state.renderSegments(at: late, columns: 2, isStale: false)
+    let page = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: late, isStale: false, animated: true)
+    let resumed = try XCTUnwrap(page.resume)
+    XCTAssertEqual(resumed.capturedFraction, 23.0 / 24)
+    XCTAssertEqual(resumed.target, 1)
+    XCTAssertEqual(resumed.bridge.count, 4)
+    XCTAssertEqual(resumed.bridge.end.timeIntervalSince(tail), 0, accuracy: 0.000001)
+    XCTAssertEqual(page.positions.count, 1)
+    let rows = page.projected.count + page.fixed.count
+    XCTAssertEqual(rows + page.projected.compactMap(\.strip).count + page.opening.count + 2, 48)
+
+    // 单开续播第 12 行取景，最远条带在 32 秒后。前补 200 步时仍要在未来才开始。
+    let captured = Date(timeIntervalSinceReferenceDate: 820_458_920.39986)
+    let end = Date(timeIntervalSinceReferenceDate: 820_458_924.1341447 + 32)
+    let far = LukLyricsActivity.ContentState.IslandStrip(count: 24, movement: end.addingTimeInterval(-3.64)...end)
+    let timing = far.progress(at: captured)
+    XCTAssertLessThan(timing.start, captured)
+    XCTAssertEqual(timing.steps, 238)
+
     let short = LukLyricsActivity.ContentState.IslandStrip(count: 24,
       movement: recordingDate...recordingDate.addingTimeInterval(0.01))
     let padded = short.progress(at: recordingDate.addingTimeInterval(-60))
-    XCTAssertEqual(padded.steps, 224)
+    XCTAssertEqual(padded.steps, 256)
     XCTAssertEqual(short.interval.upperBound.timeIntervalSince(padded.start) / Double(padded.steps),
                    0.01 / 24, accuracy: 0.000001)
     XCTAssertNil(LukIslandBoundary(date: recordingDate, capturedAt: recordingDate).interval)

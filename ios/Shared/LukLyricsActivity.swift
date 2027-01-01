@@ -505,8 +505,8 @@ extension LukLyricsActivity.ContentState {
     func progress(at capture: Date) -> (start: Date, steps: Int) {
       let step = interval.upperBound.timeIntervalSince(interval.lowerBound) / Double(count)
       let wait = interval.lowerBound.timeIntervalSince(capture)
-      // 9 pt 一步，含可见的至多 24 步，限制极短行和遥远日期的布局宽度。
-      let lead = step > 0 ? min(200, max(1, ceil(wait / step) + 1)) : 1
+      // 每步 9 pt，连同可见的至多 24 步，极短行和远期行的原生布局最多 256 步。
+      let lead = step > 0 ? min(232, max(1, ceil(wait / step) + 1)) : 1
       return (interval.lowerBound.addingTimeInterval(-lead * step), count + Int(lead))
     }
 
@@ -1218,21 +1218,25 @@ struct LukIslandPage: View {
       let whole = LukIslandPage.foregroundPositions(in: layers, at: date, handoff: nil)
       let available = whole.isEmpty
         ? LukIslandPage.openingPositions(in: layers[...], after: [], at: date, handoff: nil) : whole
-      guard let first = available.last?.fraction, first - frozen > 1 / Double(strip.count) else { return nil }
+      guard let first = available.last?.fraction, first - frozen > 1 / Double(strip.count),
+            let coveredUntil = available.first?.end, coveredUntil.timeIntervalSince(date) >= 0.4 else { return nil }
 
       // 直绘部分越过约 0.9 秒时，沿用第一个原定边界。剩余不足时接到最末直绘字位。
-      // 至少替换两个位置，给衔接条带和首个直绘位置的日期各留一个时钟。
       let aim = date.addingTimeInterval(0.9)
       let index = available.lastIndex { ($0.start ?? .distantPast) >= aim } ?? 0
-      guard index + 2 < available.count, let handoff = available[index].start, let to = available[index].fraction,
-            handoff.timeIntervalSince(date) >= 0.4 else { return nil }
-      // 按取景到上屏最多 330 ms、相邻画面相隔 50 ms 回放。常规衔接每帧最多两步，
-      // 离交接太近时改为每帧一步，避免一次走三步。进度在预留时间内已运行。
+      guard let handoff = available[index].start, let to = available[index].fraction else { return nil }
+      // 除了留下的直绘位置，还要给衔接条带本身保留一个时钟。末两格也能借用下一行的补绘余量。
       let remaining = handoff.timeIntervalSince(date)
+      let scheduled = layers.dropLast(whole.isEmpty ? 0 : 1)
+      let room = LukIslandPage.remainingTimers(after: scheduled, handoff: handoff)
       let frame = 1.0 / 20
+      guard index + 2 <= room, remaining >= 4 * frame else { return nil }
+
+      // 按取景到上屏最多 330 ms、相邻画面相隔 50 ms 回放。常规衔接每帧最多两步，
+      // 离交接太近时改为每帧一步，保留至少四步。进度在预留时间内已运行。
       let dense = remaining >= 0.33 - frame + Double(strip.count) * frame / 2
-      let delay = min(remaining / 2, 0.33 - (dense ? frame : 2 * frame))
-      let steps = dense ? strip.count : Int((remaining - delay) / frame)
+      let delay = min(remaining - 4 * frame, 0.33 - (dense ? frame : 2 * frame))
+      let steps = dense ? strip.count : max(4, Int((remaining - delay) / frame))
       fraction = frozen
       capturedFraction = first
       target = to
