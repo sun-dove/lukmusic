@@ -670,8 +670,9 @@ final class LukSystemLyricsTests: XCTestCase {
 
   @MainActor
   func testRecordedLateResumeBoundsMovementAcrossDeliveryTimes() throws {
-    // 3112 的 385 票及 3120 双开主屏迟到的第 16 步。冻结在乙首，取景后 0～330 ms 才上屏。
-    for (position, lag, index) in [(34.3008759, 2.000901, 15), (34.28, 2.108420, 16)] {
+    // 3112 的 385 票及 3120 双开主屏迟到的第 16 步。先按提交延迟，再按取景进度还原。
+    let late = 820_459_075.084395 - (820_459_073.0261538 - 0.065)
+    for (position, lag, index) in [(34.3008759, 2.000901, 15), (34.28, 2.108420, 16), (34.28, late, 16)] {
       let captured = recordingDate.addingTimeInterval(position + lag)
       var state = try recordedState(at: position, fullTrack: true, firstSampleAt: position)
       state.islandResumeFraction = 0
@@ -680,9 +681,10 @@ final class LukSystemLyricsTests: XCTestCase {
       let resume = try XCTUnwrap(layers.resume)
       XCTAssertEqual(resume.capturedFraction, Double(index) / 22)
       XCTAssertEqual(resume.target, 1)
+      XCTAssertEqual(resume.bridge.count, index == 16 ? 10 : 22)
       XCTAssertEqual(resume.bridge.end.timeIntervalSince(recordingDate), 37.14, accuracy: 0.000001)
       XCTAssertEqual(layers.openingStart, recordingDate.addingTimeInterval(37.32))
-      for rate in [60.0, 30.0, 24.0] {
+      for rate in [60.0, 30.0, 24.0, 20.0] {
         var largest = 0.0
         var smallest = Double.infinity
         for delay in 0...330 {
@@ -698,7 +700,7 @@ final class LukSystemLyricsTests: XCTestCase {
           }
           XCTAssertEqual(previous, 282)
         }
-        print("乙行第 \(index) 步，模拟 \(rate) Hz，331 种上屏延迟，最小 \(smallest)，最大 \(largest) px")
+        print("乙行第 \(index) 步，延时 \(lag)，模拟 \(rate) Hz，331 种上屏延迟，最小 \(smallest)，最大 \(largest) px")
         XCTAssertGreaterThanOrEqual(smallest, 0)
         XCTAssertLessThanOrEqual(largest, 28.5)
       }
@@ -707,12 +709,16 @@ final class LukSystemLyricsTests: XCTestCase {
 
   @MainActor
   func testRecordedIslandClocksStartBeforeCapture() throws {
-    // 3120 双开主屏相邻两次起播相距 288.396 ms。用两份可能的锚点重现取到的 7、7、16 步。
+    // 3120 双开主屏，按三列进度起点减去半步还原每份视图的锚点。取景日志没有票号。
     let position = 34.28
-    for (delay, shift, index) in [(0.626427, 0.288396, 7), (0.734990, 0.288396, 7), (2.108420, 0.0, 16)] {
-      let capture = recordingDate.addingTimeInterval(position + delay)
-      let anchor = recordingDate.addingTimeInterval(-shift)
+    let captures = [(820_459_073.602402, 820_459_072.7544354, 7),
+                    (820_459_073.710965, 820_459_072.7544354, 7),
+                    (820_459_075.084395, 820_459_073.0261538, 16)]
+    for (time, from, index) in captures {
+      let capture = Date(timeIntervalSinceReferenceDate: time)
+      let anchor = Date(timeIntervalSinceReferenceDate: from - 0.065 - position)
       var state = try recordedState(at: position, fullTrack: true, origin: anchor, firstSampleAt: position)
+      state.displayUntil = Date(timeIntervalSinceReferenceDate: 820_459_162)
       state.islandResumeFraction = 0
       for columns in 2...4 {
         let segments = state.renderSegments(at: capture, columns: columns, isStale: false)
@@ -758,7 +764,7 @@ final class LukSystemLyricsTests: XCTestCase {
             }
           }
           if columns == 3 {
-            print("3120 取景 \(delay) 秒，原第 \(index) 步，衔接 \(animated)，边界 \(gates.count)，条带 \(strips.count)")
+            print("3120 取景 \(time)，原第 \(index) 步，衔接 \(animated)，边界 \(gates.count)，条带 \(strips.count)")
           }
         }
       }
@@ -1547,6 +1553,8 @@ final class LukSystemLyricsTests: XCTestCase {
     typealias Layout = LukIslandPage.PlaybackLayers
     let sample = try recordedState(at: 34.28, fullTrack: true, firstSampleAt: 34.28)
     let page = LukIslandPage(state: sample, sizeClass: .minimal)
+    let position = 34.28 + (820_459_075.084395 - (820_459_073.0261538 - 0.065))
+    func count(_ row: Int) -> Int { row == 5 ? 10 : 20 }
     func view(_ page: LukIslandPage, _ layers: Layout) -> some View {
       page.playbackLayers(layers, viewport: 32)
         .foregroundStyle(.white)
@@ -1558,7 +1566,7 @@ final class LukSystemLyricsTests: XCTestCase {
         }
     }
     func reference(row: Int, step: Int) -> Layout {
-      let fraction = Double(step) / (row == 5 ? 22 : 20)
+      let fraction = Double(step) / Double(count(row))
       let part = LukIslandPage.Segment(text: fullRecording[row].1, start: recordingDate, end: nil, fraction: fraction)
       return Layout(state: sample, segments: [part], at: recordingDate, isStale: false, animated: false)
     }
@@ -1591,7 +1599,7 @@ final class LukSystemLyricsTests: XCTestCase {
     }
     var templates: [(row: Int, step: Int, ink: Set<Int>)] = []
     for row in 5...8 {
-      for step in 0...(row == 5 ? 22 : 20) {
+      for step in 0...count(row) {
         host.rootView = view(page, reference(row: row, step: step))
         host.view.layoutIfNeeded()
         let ink = try capture()
@@ -1601,12 +1609,13 @@ final class LukSystemLyricsTests: XCTestCase {
     }
 
     let built = Date.now.addingTimeInterval(0.4)
-    let origin = built.addingTimeInterval(-36.388420)
+    let origin = built.addingTimeInterval(-position)
     var playing = try recordedState(at: 34.28, fullTrack: true, origin: origin, firstSampleAt: 34.28)
     playing.islandResumeFraction = 0
     let parts = playing.renderSegments(at: built, columns: 3, isStale: false)
     let layers = Layout(state: playing, segments: parts, at: built, isStale: false, animated: true)
     XCTAssertEqual(layers.resume?.capturedFraction, 16.0 / 22)
+    XCTAssertEqual(layers.resume?.bridge.count, count(5))
     XCTAssertEqual(layers.positions.last?.fraction, 1)
     host.rootView = view(LukIslandPage(state: playing, sizeClass: .minimal), layers)
     host.view.layoutIfNeeded()
@@ -1633,9 +1642,9 @@ final class LukSystemLyricsTests: XCTestCase {
         }
       }
       let row = frame.row
-      let start = row == 5 ? 0.28 : fullRecording[row].0 + 0.18 - 36.388420
-      let span = row == 5 ? 0.47158 : fullRecording[row + 1].0 - fullRecording[row].0 - 0.36
-      let steps = row == 5 ? 22 : 20
+      let start = row == 5 ? 0.23 : fullRecording[row].0 + 0.18 - position
+      let span = fullRecording[row + 1].0 - 0.18 - position - start
+      let steps = count(row)
       func expected(_ elapsed: Double) -> Int {
         min(steps, max(0, Int(floor((elapsed - start) / span * Double(steps)))))
       }

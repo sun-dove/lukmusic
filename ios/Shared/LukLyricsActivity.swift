@@ -1011,7 +1011,8 @@ struct LukIslandPage: View {
       "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
       "scheduledRow=\(parts.first?.scheduledRow ?? -1) direct=\(positions.count) first=\(positions.last?.fraction ?? -1) " +
       "sliding=\(layers.slide != nil) catchUp=\(layers.resume?.duration ?? 0) opening=\(layers.opening.count) " +
-      "capturedFirst=\(layers.resume?.capturedFraction ?? -1) bridgeEnd=\(layers.resume?.bridge.end.timeIntervalSinceReferenceDate ?? 0) " +
+      "capturedFirst=\(layers.resume?.capturedFraction ?? -1) bridgeSteps=\(layers.resume?.bridge.count ?? 0) " +
+      "bridgeEnd=\(layers.resume?.bridge.end.timeIntervalSinceReferenceDate ?? 0) " +
       "reveal=\(layers.projectionStart?.timeIntervalSinceReferenceDate ?? 0) fixed=\(layers.fixed.count) " +
       "reduceMotion=\(reduceMotion) reducedLuminance=\(reducedLuminance)"
     Self.log.notice("LukMusic.LyricsDiag61 island.render \(state.islandTrace, privacy: .public) \(detail, privacy: .public)")
@@ -1225,12 +1226,17 @@ struct LukIslandPage: View {
       let index = available.lastIndex { ($0.start ?? .distantPast) >= aim } ?? 0
       guard index + 2 < available.count, let handoff = available[index].start, let to = available[index].fraction,
             handoff.timeIntervalSince(date) >= 0.4 else { return nil }
-      // 预留取景到上屏的时间。进度条在此期间已运行，最先选中的仍是暂停字位。
-      let delay = min(0.28, handoff.timeIntervalSince(date) / 2)
+      // 按取景到上屏最多 330 ms、相邻画面相隔 50 ms 回放。常规衔接每帧最多两步，
+      // 离交接太近时改为每帧一步，避免一次走三步。进度在预留时间内已运行。
+      let remaining = handoff.timeIntervalSince(date)
+      let frame = 1.0 / 20
+      let dense = remaining >= 0.33 - frame + Double(strip.count) * frame / 2
+      let delay = min(remaining / 2, 0.33 - (dense ? frame : 2 * frame))
+      let steps = dense ? strip.count : Int((remaining - delay) / frame)
       fraction = frozen
       capturedFraction = first
       target = to
-      bridge = .init(count: strip.count, movement: date.addingTimeInterval(delay)...handoff)
+      bridge = .init(count: steps, movement: date.addingTimeInterval(delay)...handoff)
       positions = Array(available[...index])
     }
   }
