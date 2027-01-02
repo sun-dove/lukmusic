@@ -1949,16 +1949,20 @@ final class LukSystemLyricsTests: XCTestCase {
         host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
       }
       host.view.layoutIfNeeded()
+      print(String(format: "暂停基准 %.3f 秒，续播布局完成 %.3f 秒",
+                   lastCapture.timeIntervalSince(start), Date.now.timeIntervalSince(start)))
     }
     let pausedInk = previous
-    // 抓图本身可能持续几百毫秒。过点后不可在同一轮主线程连续补抓旧帧。
-    for elapsed in samples {
-      let due = max(start.addingTimeInterval(elapsed), lastCapture.addingTimeInterval(0.45))
+    // 整页布局本身可能用完暂停抓图后的刷新间隔。首帧要从换页完成起让出主线程，
+    // 再同步读取新视图。后续各帧只读已显示内容，仍按绝对日期和上次抓图间隔取样。
+    var previousEnd = paused == nil ? Date.distantPast : Date.now
+    for (index, elapsed) in samples.enumerated() {
+      let due = max(start.addingTimeInterval(elapsed), previousEnd.addingTimeInterval(0.45))
       let wait = due.timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
       let began = Date.now
-      // 只有暂停基准需要等待新布局。播放中读取已显示帧，避免重绘挡住续播更新。
-      let lit = try capture(afterUpdates: false)
+      let lit = try capture(afterUpdates: paused != nil && index == 0)
+      previousEnd = lastCapture
       let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
       let expected = expectedWidth(elapsed)
