@@ -1833,9 +1833,9 @@ final class LukSystemLyricsTests: XCTestCase {
     let gray = try XCTUnwrap(CGContext(data: nil, width: 96, height: 39, bitsPerComponent: 8,
       bytesPerRow: 96, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
     let pixels = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
-    func capture() throws -> Set<Int> {
+    func capture(afterUpdates: Bool = true) throws -> Set<Int> {
       let image = renderer.image { _ in
-        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: afterUpdates))
       }
       gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: 96, height: 39))
       return Set((0..<(96 * 39)).filter { pixels[$0] > 127 })
@@ -1872,7 +1872,9 @@ final class LukSystemLyricsTests: XCTestCase {
       let wait = max(1.0 / 60, built.addingTimeInterval(time).timeIntervalSinceNow)
       try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       let before = Date.now.timeIntervalSince(built)
-      let ink = try capture()
+      // 模板每次都换视图，需要等布局完成。实速阶段只读已显示画面，避免同步
+      // 重绘整份排程占用主线程近一秒，挤掉两次取样之间的正常刷新。
+      let ink = try capture(afterUpdates: false)
       frames.append((row, before, Date.now.timeIntervalSince(built), ink))
     }
     for (index, frame) in frames.enumerated() {
