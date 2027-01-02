@@ -1913,7 +1913,19 @@ final class LukSystemLyricsTests: XCTestCase {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
     let window = UIWindow(windowScene: scene)
     defer { window.isHidden = true }
-    let host = UIHostingController(rootView: (paused ?? page).foregroundStyle(.white).background(Color.black).ignoresSafeArea())
+    // 上边缘的独立标尺随宿主换页。只从标尺判断首个播放画面能否取样，不看歌词。
+    func mounted(_ content: LukIslandPage) -> some View {
+      content.foregroundStyle(.white).background(Color.black)
+        .overlay(alignment: .top) {
+          if paused != nil {
+            Color.white.frame(width: 2, height: 3)
+              .offset(x: content.state.playing ? 10 : -10)
+              .animation(.linear(duration: 0.2), value: content.state.playing)
+          }
+        }
+        .ignoresSafeArea()
+    }
+    let host = UIHostingController(rootView: mounted(paused ?? page))
     host.safeAreaRegions = []
     let container = UIViewController()
     window.rootViewController = container
@@ -1930,7 +1942,7 @@ final class LukSystemLyricsTests: XCTestCase {
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
     let stride = 2 * width
     var lastCapture = Date.distantPast
-    func capture(afterUpdates: Bool) throws -> Set<Int> {
+    func capture(afterUpdates: Bool) throws -> (ink: Set<Int>, marker: Int) {
       let image = renderer.image { _ in
         XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: afterUpdates))
       }
@@ -1939,29 +1951,50 @@ final class LukSystemLyricsTests: XCTestCase {
         bytesPerRow: stride, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
       gray.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: stride, height: 72))
       let data = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
-      return Set((0..<(stride * 72)).filter { data[$0] > 100 })
+      // 上下各留 4 pt，保留中间完整的歌词视口，同时兼容位图纵轴翻转。
+      let inset = paused == nil ? 0 : 8
+      let ink = Set((stride * inset ..< stride * (72 - inset)).filter { data[$0] > 100 })
+      let marker = (0..<stride).first { data[stride * 3 + $0] > 100 || data[stride * 68 + $0] > 100 }
+      return (ink, marker ?? -1)
     }
     var previous = Set<Int>()
     if paused != nil {
-      previous = try capture(afterUpdates: true)
+      let baseline = try capture(afterUpdates: true)
+      XCTAssertEqual(baseline.marker, stride / 2 - 22, accuracy: 2)
+      previous = baseline.ink
       XCTAssertGreaterThan(previous.count, 80)
       withAnimation(.linear(duration: 1)) {
-        host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
+        host.rootView = mounted(page)
       }
       host.view.layoutIfNeeded()
-      print(String(format: "暂停基准 %.3f 秒，续播布局完成 %.3f 秒",
+      print(String(format: "暂停基准 %.3f 秒，宿主换页请求 %.3f 秒",
                    lastCapture.timeIntervalSince(start), Date.now.timeIntervalSince(start)))
     }
     let pausedInk = previous
-    // 整页布局本身可能用完暂停抓图后的刷新间隔。首帧要从换页完成起让出主线程，
-    // 再同步读取新视图。后续各帧只读已显示内容，仍按绝对日期和上次抓图间隔取样。
-    var previousEnd = paused == nil ? Date.distantPast : Date.now
+    // layoutIfNeeded 返回时，SwiftUI 可能还未开始取景。只在首次换页检查标尺，
+    // 保留绝对取样时刻和抓图间隔。标尺到位后即使歌词未动也必须按原阈值验收。
+    let requested = Date.now
+    var previousEnd = paused == nil ? Date.distantPast : requested
     for (index, elapsed) in samples.enumerated() {
       let due = max(start.addingTimeInterval(elapsed), previousEnd.addingTimeInterval(0.45))
       let wait = due.timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-      let began = Date.now
-      let lit = try capture(afterUpdates: paused != nil && index == 0)
+      var began = Date.now
+      var frame = try capture(afterUpdates: false)
+      if paused != nil && index == 0 {
+        let target = stride / 2 + 18
+        while abs(frame.marker - target) > 2 && lastCapture.timeIntervalSince(requested) < 4 {
+          print(String(format: "宿主标尺未到位 %.3f～%.3f 秒，横坐标 %d，目标 %d，亮点变化 %d",
+                       began.timeIntervalSince(start), lastCapture.timeIntervalSince(start), frame.marker, target,
+                       frame.ink.symmetricDifference(pausedInk).count))
+          try await Task.sleep(nanoseconds: 100_000_000)
+          began = Date.now
+          frame = try capture(afterUpdates: false)
+        }
+        print("宿主首帧标尺 \(frame.marker)，目标 \(target)")
+        XCTAssertEqual(frame.marker, target, accuracy: 2, "宿主未切到播放页")
+      }
+      let lit = frame.ink
       previousEnd = lastCapture
       let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
