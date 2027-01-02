@@ -1930,9 +1930,9 @@ final class LukSystemLyricsTests: XCTestCase {
     let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
     let stride = 2 * width
     var lastCapture = Date.distantPast
-    func capture() throws -> Set<Int> {
+    func capture(afterUpdates: Bool) throws -> Set<Int> {
       let image = renderer.image { _ in
-        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: afterUpdates))
       }
       lastCapture = Date.now
       let gray = try XCTUnwrap(CGContext(data: nil, width: stride, height: 72, bitsPerComponent: 8,
@@ -1943,7 +1943,7 @@ final class LukSystemLyricsTests: XCTestCase {
     }
     var previous = Set<Int>()
     if paused != nil {
-      previous = try capture()
+      previous = try capture(afterUpdates: true)
       XCTAssertGreaterThan(previous.count, 80)
       withAnimation(.linear(duration: 1)) {
         host.rootView = page.foregroundStyle(.white).background(Color.black).ignoresSafeArea()
@@ -1957,7 +1957,8 @@ final class LukSystemLyricsTests: XCTestCase {
       let wait = due.timeIntervalSinceNow
       if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
       let began = Date.now
-      let lit = try capture()
+      // 只有暂停基准需要等待新布局。播放中读取已显示帧，避免重绘挡住续播更新。
+      let lit = try capture(afterUpdates: false)
       let columns = lit.map { $0 % stride }
       let width = (columns.max() ?? 0) - (columns.min() ?? 0) + 1
       let expected = expectedWidth(elapsed)
