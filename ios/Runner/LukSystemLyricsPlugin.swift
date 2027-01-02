@@ -8,7 +8,7 @@ struct LukLyricsSceneDiscard {
   typealias Item = (id: String, session: UUID, state: ActivityKit.ActivityState)
 
   private let processSession: UUID
-  private var activeScene: (id: String, observedOpen: Bool)?
+  private var activeScene: (id: String, observedOpen: Bool, connectedForeground: Bool)?
   private var pending: (scene: String, ids: Set<String>, check: UUID?)?
 
   init(processSession: UUID) {
@@ -28,8 +28,8 @@ struct LukLyricsSceneDiscard {
   mutating func activate(_ id: String, role: UISceneSession.Role, observedOpen: Bool = false) {
     guard role == .windowApplication else { return }
     pending = nil
-    let alreadyOpen = activeScene?.id == id && activeScene?.observedOpen == true
-    activeScene = (id, observedOpen || alreadyOpen)
+    let prior = activeScene?.id == id ? activeScene : nil
+    activeScene = (id, observedOpen || prior?.observedOpen == true, prior?.connectedForeground == true)
   }
 
 #if LUK_G12_FIX
@@ -37,6 +37,8 @@ struct LukLyricsSceneDiscard {
   mutating func observeWindows(foreground: [String], open: Set<String>) {
     guard foreground.count == 1, let id = foreground.first else { return }
     activate(id, role: .windowApplication, observedOpen: open.contains(id))
+    // 单独记录 connectedScenes 中实际活跃的主窗口，不能把即将进前台当作已经连接。
+    activeScene?.connectedForeground = open.isEmpty || open.contains(id)
   }
 
   mutating func observeBackground(_ id: String, open: Set<String>) {
@@ -45,18 +47,21 @@ struct LukLyricsSceneDiscard {
   }
 
   // 后台任务只给窗口补查和 end 留出执行时间。是否关闭仍由断开快照和 UIKit 决定。
-  private(set) var cleanup: (ticket: UUID, activity: String)?
+  private(set) var cleanup: (ticket: UUID, activity: String, scene: String)?
 
   mutating func beginCleanup(_ id: String, local: Item, retiring: Set<String>) -> UUID? {
-    guard cleanup == nil, activeScene?.id == id, activeScene?.observedOpen == true,
+    guard cleanup == nil, let activeScene, activeScene.id == id,
+          activeScene.observedOpen || activeScene.connectedForeground,
           ids(local: local, listed: [], retiring: retiring).contains(local.id) else { return nil }
     let ticket = UUID()
-    cleanup = (ticket, local.id)
+    cleanup = (ticket, local.id, id)
     return ticket
   }
 
   mutating func finishCleanup(_ ticket: UUID) -> Bool {
     guard cleanup?.ticket == ticket else { return false }
+    // 仅依赖前台连接的复查不能跨过退后台的首秒。保留正式丢弃通知要用的快照。
+    if pending?.check == ticket { pending?.check = nil }
     cleanup = nil
     return true
   }
@@ -70,9 +75,18 @@ struct LukLyricsSceneDiscard {
   mutating func disconnect(_ id: String, role: UISceneSession.Role, ids: Set<String>) -> DisconnectResult {
     guard role == .windowApplication, let activeScene, activeScene.id == id else { return .unrelated }
     self.activeScene = nil
-    pending = (id, ids, activeScene.observedOpen && !ids.isEmpty ? UUID() : nil)
+    var check = activeScene.observedOpen && !ids.isEmpty ? UUID() : nil
+#if LUK_G12_FIX
+    // 3184 首进程在多次前台切换后仍未看到 openSessions。只为同一窗口本次退后台
+    // 已获准的清理任务和唯一活动补查，断开本身不结束活动。归档或仍连接时继续保留。
+    if check == nil, activeScene.connectedForeground, let cleanup, cleanup.scene == id,
+       ids == [cleanup.activity] {
+      check = cleanup.ticket
+    }
+#endif
+    pending = (id, ids, check)
     if ids.isEmpty { return .noActivity }
-    return activeScene.observedOpen ? .ready : .unobserved
+    return check == nil ? .unobserved : .ready
   }
 
   mutating func take(_ id: String, role: UISceneSession.Role, current: Set<String>) -> Set<String> {
@@ -1037,7 +1051,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
             scene.activationState == .foregroundActive else { return nil }
       return scene.session.persistentIdentifier
     }
-    sceneDiscard.observeWindows(foreground: foreground, open: openWindowIDs)
+    let open = openWindowIDs
+    sceneDiscard.observeWindows(foreground: foreground, open: open)
+#if LUK_LYRICS_DIAGNOSTICS
+    LukLyricsTrace.record("scene.windows", activity,
+      detail: "foreground=\(foreground.count) open=\(open.count) matched=\(foreground.contains(where: open.contains))")
+#endif
   }
 
   @objc private func sceneDeactivating(_ notification: Notification) {
@@ -1111,7 +1130,12 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   @objc private func sceneEnteredBackground(_ notification: Notification) {
 #if LUK_LYRICS_SCENE_DISCARD && LUK_G12_FIX
     if let scene = notification.object as? UIWindowScene, scene.session.role == .windowApplication {
-      sceneDiscard.observeBackground(scene.session.persistentIdentifier, open: openWindowIDs)
+      let open = openWindowIDs
+      sceneDiscard.observeBackground(scene.session.persistentIdentifier, open: open)
+#if LUK_LYRICS_DIAGNOSTICS
+      LukLyricsTrace.record("scene.background.windows", activity, scene: scene.session,
+        detail: "open=\(open.count) matched=\(open.contains(scene.session.persistentIdentifier))")
+#endif
       beginSceneCleanup(scene.session)
     }
 #endif
@@ -1130,6 +1154,9 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
 #if LUK_G12_FIX
     let open = openWindowIDs.contains(scene.session.persistentIdentifier)
     sceneDiscard.activate(scene.session.persistentIdentifier, role: scene.session.role, observedOpen: open)
+    if scene.session.role == .windowApplication, notification.name == UIScene.didActivateNotification {
+      observeForegroundWindow()
+    }
     if scene.session.role == .windowApplication, let cleanup = sceneDiscard.cleanup {
       finishSceneCleanup(cleanup.ticket, reason: "foreground")
     }

@@ -231,6 +231,8 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClaimsEachIDOnceAcrossObserversAndLaterTermination \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardClosedRecheckRequiresObservedSessionAndNoReplacement \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardKeepsOpenEvidenceForOneConnectionOnly \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardRechecksConnectedForegroundDuringFirstBackgroundSecond \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testSceneConnectedFallbackRequiresTheSameLiveCleanupAndSingleHandle \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardRecoversLateRegistrationWithoutInferringForegroundFromBackground \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardDefersToStopOrTerminateAlreadyInFlight \
             -only-testing:RunnerTests/LukSystemLyricsTests/testSceneDiscardRechecksOwnershipAndKeepsNewHandle \
@@ -253,6 +255,8 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedIslandClocksWarmUpBeforeUse \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateSlidesDoNotLeaveAnEarlierTargetBehindTheNextRow \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedDistantRowsWarmUpWithoutChangingTheVisibleStep \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedNextRowSlideStartsAtCaptureAndReturnsToTheSameStrip \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedNextRowDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLatePageShowsEachRowWithoutInsertionAnimation \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSwitcherUsesAbsoluteStartDatesThroughDelayedCapture \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedPartialAndLateResumesReplaceThePausedPage \
@@ -287,8 +291,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 67 or result['passedTests'] != 67 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 67 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 71 or result['passedTests'] != 71 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 71 项定向 XCTest 结果不完整')
           PY
 
   ios:
