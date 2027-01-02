@@ -1061,7 +1061,7 @@ struct LukIslandPage: View {
     let segments = state.renderSegments(at: date, columns: sizeClass.scheduledColumns, isStale: isStale)
     let layers = PlaybackLayers(state: state, segments: segments, at: date, isStale: isStale,
                                 animated: !reduceMotion && !reducedLuminance)
-    let slide = layers.resumeSlide ?? layers.slide
+    let slide = layers.opening
     let scheduledStart = layers.scheduledStart
 #if LUK_LYRICS_DIAGNOSTICS
     let _ = trace(segments, at: date, layers: layers)
@@ -1125,6 +1125,8 @@ struct LukIslandPage: View {
     }
     .clipped()
 #if LUK_G10_FIX && LUK_G12_FIX
+    // 已过期的重取只有一个静态音符，也要挡住整块旧歌词。
+    .background(Color.black)
     // 系统刷新整份播放排程时也不能给不同句子补淡变。内层只显式驱动位移。
     .compositingGroup()
     .transition(.identity)
@@ -1157,9 +1159,12 @@ struct LukIslandPage: View {
     var stripCount: Int { projected.compactMap(\.strip).count + (resume == nil ? 0 : 1) }
     var clockCount: Int {
       let rows = positions.count + projected.count + fixed.count
-      return rows + stripCount - (rows > 0 && handoff == nil ? 1 : 0)
+      return rows + stripCount - (rows > 0 && (handoff == nil || slide != nil) ? 1 : 0)
     }
     var fixedStart: Date? { projected.isEmpty ? projectionStart : fixed.last?.start }
+    var opening: LukLyricsActivity.ContentState.IslandSlide? { resumeSlide ?? slide }
+    var remainingRows: ArraySlice<Segment> { projected.dropLast(slide == nil ? 0 : 1) }
+    var remainingStart: Date? { slide == nil ? projectionStart : remainingRows.last?.start }
 
     @MainActor
     init(state: LukLyricsActivity.ContentState, segments: [Segment], at date: Date, isStale: Bool, animated: Bool) {
@@ -1177,9 +1182,10 @@ struct LukIslandPage: View {
       } else {
         resumeSlide = nil
       }
-      // 迟到但尚未到期的旧段仍不入场，避免直接呈现旧终点。已过期才从新段接续。
-      if animated, resume == nil, let candidate = segments.first?.slide, let strip = segments.first?.strip,
-         candidate.from - (state.islandMotion?.startFraction ?? 0) < 1 / Double(strip.count) {
+      // 系统省略入场动画时直接展示原条带。迟到一格以上但余时足够时也可从当前进度平移。
+      if animated, !isStale, resume == nil, let candidate = segments.first?.slide, let strip = segments.first?.strip,
+         candidate.end <= (state.displayUntil ?? .distantFuture),
+         candidate.duration >= 0.8 || candidate.from - (state.islandMotion?.startFraction ?? 0) < 1 / Double(strip.count) {
         slide = candidate
       } else if animated, onClock, !isStale, resume == nil, state.liveSamples == true,
                 let motion = state.islandMotion, let submitted = motion.lineIndex, let current = segments.first,
@@ -1187,16 +1193,16 @@ struct LukIslandPage: View {
                 row > submitted || (row == submitted && motion.duration > 0 &&
                   date >= strip.movement.lowerBound.addingTimeInterval(
                     strip.end.timeIntervalSince(strip.movement.lowerBound) * motion.fraction)) {
-        slide = .init(scheduled: strip, at: date)
+        let next = LukLyricsActivity.ContentState.IslandSlide(scheduled: strip, at: date)
+        slide = next.flatMap { $0.end <= (state.displayUntil ?? .distantFuture) ? $0 : nil }
       } else {
         slide = nil
       }
       let start = resume?.bridge.end ?? slide?.end ?? (onClock ? nil : scheduled.first?.start)
       handoff = start
       // 只排一次。3128 会把多余的时钟全用来重画已有条带的句首，另加一层交接遮罩。
-      // 迟到取景的平移仅遮住当前行。即使目标是尾字也保留原条带，后续换句独立覆盖。
-      let lateSlide = slide != nil && segments.first?.slide == nil
-      let visible = resume?.positions ?? (onClock && !lateSlide
+      // 平移交接不能只保留终点。首次直接挂载和跳过动画时仍需当前行的完整条带。
+      let visible = resume?.positions ?? (onClock && slide == nil
         ? LukIslandPage.foregroundPositions(in: layers, at: date, handoff: start) : [])
       // 一个条带原占起点和选格两个时钟。续播多用一个时钟，第三个直绘位置只能用余量。
       let extra = spare + (start == nil ? 1 : 0) - (resume == nil ? 0 : 1)
@@ -1225,18 +1231,26 @@ struct LukIslandPage: View {
           .background(Color.black)
           .id(resume.bridge.end)
           .transition(.asymmetric(insertion: .offset(x: 2 * viewport, y: 0), removal: .identity))
+        } else if let slide = layers.slide, let row = layers.projected.last {
+          // 以前直到交接才揭开首行，系统跳过动画时会先看到静止终点。
+          // 只在动画确实执行时让位。直接挂载时从首帧就按日期选格。
+          scheduledLine(row, viewport: viewport, capturedAt: layers.capturedAt)
+            .clipped()
+            .background(Color.black)
+            .id(slide.end)
+            .transition(.asymmetric(insertion: .offset(x: 2 * viewport, y: 0), removal: .identity))
         }
       }
-      .animation(layers.resumeSlide.map { Animation.linear(duration: 0.001).delay($0.duration) },
-                 value: layers.resumeSlide?.end)
+      .animation(layers.opening.map { Animation.linear(duration: 0.001).delay($0.delay + $0.duration) },
+                 value: layers.opening?.end)
       if let current = layers.positions.last {
         let distance = overflow(current.text, viewport: viewport)
         LukIslandPositions(positions: layers.positions, firstStart: layers.handoff, capturedAt: layers.capturedAt) {
           fixedLine($0, distance: distance, viewport: viewport)
         }
       }
-      if !layers.projected.isEmpty {
-        projectedLayers(layers.projected, viewport: viewport, firstStart: layers.projectionStart,
+      if !layers.remainingRows.isEmpty {
+        projectedLayers(layers.remainingRows, viewport: viewport, firstStart: layers.remainingStart,
                         capturedAt: layers.capturedAt)
       }
       if !layers.fixed.isEmpty {
@@ -1290,7 +1304,14 @@ struct LukIslandPage: View {
       // 按取景到上屏最多 330 ms、相邻画面相隔 50 ms 回放。常规衔接每帧最多两步，
       // 离交接太近时改为每帧一步，保留至少四步。进度在预留时间内已运行。
       let dense = remaining >= 0.33 - frame + Double(strip.count) * frame / 2
-      let delay = min(remaining - 4 * frame, 0.33 - (dense ? frame : 2 * frame))
+      var delay = min(remaining - 4 * frame, 0.33 - (dense ? frame : 2 * frame))
+      if dense {
+        // 按实际追赶距离反推起步时间。330 ms 内最多追上原行两格，
+        // 暂停位置只落后少量时不必同样等 280 ms 才开始走。
+        let travel = (to - frozen) * Double(strip.count)
+        delay = travel * 0.33 <= 2 * remaining ? 0
+          : min(delay, (travel * 0.33 - 2 * remaining) / (travel - 2))
+      }
       let steps = dense ? strip.count : max(4, Int((remaining - delay) / frame))
       fraction = frozen
       capturedFraction = first

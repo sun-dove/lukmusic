@@ -222,11 +222,15 @@ struct LukLyricsPublication {
     return Date(timeIntervalSinceReferenceDate: start + window.lifetime)
   }
 
-  func nextDisplayDeadline(at date: Date, scheduled: Bool, playing: Bool, keepLyricsOnLock: Bool) -> Date {
+  func nextDisplayDeadline(at date: Date, scheduled: Bool, playing: Bool, keepLyricsOnLock: Bool,
+                           measured: Bool = false) -> Date {
 #if LUK_G10_FIX && LUK_G12_FIX
     if #available(iOS 18.0, *), keepLyricsOnLock {
       // 从本轮播放或暂停的提交起算。等待回执时也复用截止，避免刚续播就跨过全局续期点。
-      let window = Self.displayWindow(scheduled: scheduled)
+      // 3208 退出时已经调用 end，系统仍保留了上一份歌词。连续实测播放每份最多
+      // 显示 16 秒，剩余 10 秒时续期。只收回文字，不据此推断场景已关闭。
+      let window = measured && scheduled && playing
+        ? (lifetime: 16.0, step: 6.0) : Self.displayWindow(scheduled: scheduled)
       if let previous = pending ?? committed, previous.playing == playing,
          (previous.lyricSchedule != nil) == scheduled, let expiry = previous.displayUntil {
         let remaining = expiry.timeIntervalSince(date)
@@ -1391,7 +1395,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     if #available(iOS 18.0, *), keepLyricsOnLock, state.playing {
       // 压缩前计入新字段的大小，避免长歌超出实时活动的内容上限。
       state.displayUntil = updates.nextDisplayDeadline(at: timestamp, scheduled: true, playing: state.playing,
-                                                      keepLyricsOnLock: keepLyricsOnLock)
+                                                      keepLyricsOnLock: keepLyricsOnLock, measured: timeline.measuredLyrics)
       scheduleCache.attach(to: &state, timeline: timeline, uptime: now, date: timestamp)
       if state.lyricSchedule != nil, let fallback = timeline.islandFallbackDeadline(at: now) {
         let due = timestamp.addingTimeInterval(fallback - now)
