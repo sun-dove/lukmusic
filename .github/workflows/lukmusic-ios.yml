@@ -161,7 +161,10 @@ jobs:
           xcrun lipo "$app/Runner" -verify_arch arm64
           xcrun lipo "$widget" -verify_arch arm64
           xcrun dwarfdump --uuid "$app/Runner" "$widget"
-          shasum -a 256 "$app/Runner" "$widget"
+          dart_image="$app/Frameworks/App.framework/App"
+          xcrun lipo "$dart_image" -verify_arch arm64
+          xcrun dwarfdump --uuid "$dart_image"
+          shasum -a 256 "$app/Runner" "$widget" "$dart_image" "$app/Frameworks/Flutter.framework/Flutter"
       - uses: actions/upload-artifact@v4
         if: env.LYRICS_DEVICE == 'true'
         with:
@@ -169,8 +172,14 @@ jobs:
           path: |
             build/ios/iphoneos/Runner.app/Runner
             build/ios/iphoneos/Runner.app/PlugIns/LukMusicWidgets.appex/LukMusicWidgets
+            build/ios/iphoneos/Runner.app/Frameworks/App.framework/App
           if-no-files-found: error
           retention-days: 1
+      - name: 检查覆盖安装后的本地歌词、播放记忆和目录恢复
+        if: env.LYRICS_DEVICE != 'true'
+        run: |
+          flutter test --no-pub --reporter expanded --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true \
+            ios/acceptance/ios_playback_restore_test.dart ios/acceptance/ios_share_folder_test.dart ios/acceptance/ios_system_lyrics_test.dart
       - name: 选择并等待可用的 iPhone 模拟器
         if: env.LYRICS_DEVICE != 'true'
         run: |
@@ -256,6 +265,9 @@ jobs:
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateSlidesDoNotLeaveAnEarlierTargetBehindTheNextRow \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedDistantRowsWarmUpWithoutChangingTheVisibleStep \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedNextRowSlideStartsAtCaptureAndReturnsToTheSameStrip \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateCaptureMovesPastExpiredTargetsWithoutMovingRowBoundaries \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedResumeInterpolatesFromEchoAndKeepsClockFallback \
+            -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLateCaptureDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedNextRowDrawsIntermediatePositionsOnUpdate \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedLatePageShowsEachRowWithoutInsertionAnimation \
             -only-testing:RunnerTests/LukSystemLyricsTests/testRecordedSwitcherUsesAbsoluteStartDatesThroughDelayedCapture \
@@ -291,8 +303,8 @@ jobs:
           python3 - "$RUNNER_TEMP/Lyrics.json" <<'PY'
           import json, sys
           result = json.load(open(sys.argv[1]))
-          if result['totalTestCount'] != 71 or result['passedTests'] != 71 or result['skippedTests'] or result['failedTests']:
-              raise SystemExit('系统歌词 71 项定向 XCTest 结果不完整')
+          if result['totalTestCount'] != 74 or result['passedTests'] != 74 or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词 74 项定向 XCTest 结果不完整')
           PY
 
   ios:

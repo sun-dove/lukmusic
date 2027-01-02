@@ -210,6 +210,7 @@ Future<void> _startIos() async {
     isResolving: () => container.read(playerProvider).isTransitioning,
     isLocalImportBusy: () => localSourceBridge.busy,
   );
+  final documents = await getApplicationDocumentsDirectory();
   final support = await getApplicationSupportDirectory();
   localSourceBridge = IkLocalLxSourceBridge.bundled(
     settings: sourceSettings,
@@ -459,7 +460,10 @@ Future<void> _startIos() async {
                 onProgress: (value) =>
                     ref.read(sourcePlaybackViewProvider.notifier).state = value,
                 legacyFallback: playbackCustomSourceFallback,
-                playbackMemoryStore: HivePlayerPlaybackMemoryStore(),
+                playbackMemoryStore: HivePlayerPlaybackMemoryStore(
+                  restoreLocalPath: (path) =>
+                      IosLocalMusicPicker.restorePath(path, documents),
+                ),
                 isOfflineModeEnabled: () =>
                     ref.read(offlineCacheSettingsProvider).offlineMode,
                 offlineFilePathResolver: (song) =>

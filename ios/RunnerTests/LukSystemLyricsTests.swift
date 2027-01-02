@@ -881,8 +881,88 @@ final class LukSystemLyricsTests: XCTestCase {
       XCTAssertNil(page(at: capture, animated: false).slide)
       XCTAssertNil(page(at: slide.end.addingTimeInterval(-0.2)).slide)
       XCTAssertNil(page(at: strip.end).slide)
-      XCTAssertNil(page(at: origin.addingTimeInterval(44.6)).slide)
+      let fifth = page(at: origin.addingTimeInterval(44.6))
+      let fifthStrip = try XCTUnwrap(fifth.projected.last?.strip)
+      XCTAssertEqual(fifth.projected.last?.scheduledRow, 8)
+      let fifthSlide = try XCTUnwrap(fifth.slide)
+      XCTAssertGreaterThan(fifthSlide.end, strip.end)
+      XCTAssertEqual(fifthSlide.end, fifthStrip.boundary(Int(ceil(Double(fifthStrip.count) / 3))))
       print("3184 \(columns) 列，丁行从 \(slide.from) 平移至 \(slide.to)，余时 \(slide.duration)")
+    }
+  }
+
+  @MainActor
+  func testRecordedLateCaptureMovesPastExpiredTargetsWithoutMovingRowBoundaries() throws {
+    // 3192 双开主屏的乙、居中补录的戊。后一次提交还是丙，取景已经跨了两行。
+    let cases: [(Double, Double, Double, Int, Int)] = [
+      (34.2, 34.28, 1.651, 5, 5),
+      (37.6, 44.28, 820_576_721.765681 - (820_576_719.4047014 - 3.54 / 40), 6, 8),
+    ]
+    for (sample, start, elapsed, submitted, row) in cases {
+      let state = try recordedState(at: sample, fullTrack: true, firstSampleAt: 30.4)
+      XCTAssertEqual(state.islandMotion?.lineIndex, submitted)
+      let date = recordingDate.addingTimeInterval(start + elapsed)
+      for columns in 2...4 {
+        func page(_ date: Date, stale: Bool = false, animated: Bool = true) -> LukIslandPage.PlaybackLayers {
+          let parts = state.renderSegments(at: date, columns: columns, isStale: stale)
+          return .init(state: state, segments: parts, at: date, isStale: stale, animated: animated)
+        }
+        let layers = page(date)
+        let part = try XCTUnwrap(layers.projected.last)
+        XCTAssertEqual(part.scheduledRow, row)
+        XCTAssertNil(part.slide)
+        let strip = try XCTUnwrap(part.strip)
+        let movement = try XCTUnwrap(layers.slide)
+        XCTAssertEqual(movement.to, 1)
+        XCTAssertEqual(movement.end, strip.end)
+        XCTAssertEqual(movement.duration, strip.end.timeIntervalSince(date), accuracy: 0.000001)
+        XCTAssertEqual(movement.from, elapsed / (row == 5 ? 2.86 : 3.54), accuracy: 0.000001)
+        XCTAssertEqual(layers.handoff, strip.end)
+        XCTAssertEqual(layers.projected.dropLast().last?.start, part.end)
+        XCTAssertEqual(layers.fixed.first?.start, state.displayUntil)
+        XCTAssertLessThanOrEqual(layers.clockCount, LukLyricsActivity.ContentState.islandTimerLimit)
+        let retake = try XCTUnwrap(page(date.addingTimeInterval(0.1)).slide)
+        XCTAssertEqual(retake.end, strip.end)
+        XCTAssertGreaterThan(retake.from, movement.from)
+        XCTAssertNil(page(date, stale: true).slide)
+        XCTAssertNil(page(date, animated: false).slide)
+        XCTAssertNil(page(strip.end.addingTimeInterval(-0.7)).slide)
+        print("3192 \(columns) 列，提交 \(submitted)，取景 \(row)，从 \(movement.from) 平移至尾字，余时 \(movement.duration)")
+      }
+    }
+  }
+
+  @MainActor
+  func testRecordedResumeInterpolatesFromEchoAndKeepsClockFallback() throws {
+    // 3192 单开主屏续播，三列取景已超过乙行中点。保留不执行过渡时的独立条带。
+    let frozen = 0.0632867132867123
+    let position = 34.28 + frozen * 2.86
+    let origin = Date(timeIntervalSinceReferenceDate: 820_576_271.784268 - 2.86 / 44 - 34.28)
+    let date = Date(timeIntervalSinceReferenceDate: 820_576_273.248524)
+    var state = try recordedState(at: position, fullTrack: true, origin: origin, firstSampleAt: position)
+    state.islandResumeFraction = frozen
+    for columns in 2...4 {
+      let parts = state.renderSegments(at: date, columns: columns, isStale: false)
+      let layers = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: false, animated: true)
+      let bridge = try XCTUnwrap(layers.resume)
+      let motion = try XCTUnwrap(layers.resumeSlide)
+      XCTAssertEqual(motion.delay, 0)
+      XCTAssertEqual(motion.from, frozen)
+      XCTAssertEqual(motion.to, bridge.target)
+      XCTAssertEqual(motion.end, bridge.bridge.end)
+      XCTAssertEqual(motion.end, layers.handoff)
+      XCTAssertEqual(motion.duration, motion.end.timeIntervalSince(date), accuracy: 0.000001)
+      XCTAssertGreaterThan(bridge.bridge.movement.lowerBound, date)
+      XCTAssertEqual(try resumedPosition(bridge, captured: date, at: date), frozen)
+      XCTAssertEqual(try resumedPosition(bridge, captured: date, at: motion.end), motion.to)
+      if columns == 3 {
+        XCTAssertEqual(motion.end.timeIntervalSinceReferenceDate, 820_576_274.189268, accuracy: 0.000002)
+      }
+      for (stale, animated) in [(true, true), (false, false)] {
+        let quiet = LukIslandPage.PlaybackLayers(state: state, segments: parts, at: date, isStale: stale, animated: animated)
+        XCTAssertNil(quiet.resumeSlide)
+      }
+      print("3192 续播 \(columns) 列，平移 \(motion.from) → \(motion.to)，时长 \(motion.duration)，条带 \(bridge.bridge.count) 步")
     }
   }
 
@@ -2124,6 +2204,17 @@ final class LukSystemLyricsTests: XCTestCase {
     var initial = state
     initial.liveSamples = false
     try await checkIslandUpdate(from: initial, to: state, start: start, first: 0.23, interval: 0.07, sizeClass: .minimal)
+  }
+
+  @MainActor
+  func testRecordedLateCaptureDrawsIntermediatePositionsOnUpdate() async throws {
+    let start = Date.now.addingTimeInterval(0.9)
+    let origin = start.addingTimeInterval(0.1 - 44.28 - 2.44948)
+    var state = try recordedState(at: 37.6, fullTrack: true, origin: origin, firstSampleAt: 30.4)
+    state.displayUntil = origin.addingTimeInterval(48)
+    var initial = state
+    initial.liveSamples = false
+    try await checkIslandUpdate(from: initial, to: state, start: start, first: 0.21, interval: 0.066, sizeClass: .minimal)
   }
 
   @MainActor

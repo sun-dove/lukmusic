@@ -474,9 +474,8 @@ extension LukLyricsActivity.ContentState {
       self.init(strip: strip, target: motion.fraction, at: date)
     }
 
-    // 组件取景已进入下一行时，提交的位移终点仍属于上一行。按当前行的绝对日期
-    // 选择与播放器相同的分段，不从取景时重新计时。接近段尾时直接沿用日期条带。
-    init?(nextRow strip: IslandStrip, at date: Date) {
+    // 取景已跨段或跨行时，旧终点不再适用。用当前行的绝对日期重新选段。
+    init?(scheduled strip: IslandStrip, at date: Date) {
       let start = strip.movement.lowerBound
       let span = strip.end.timeIntervalSince(start)
       guard span > 0, date < strip.end else { return nil }
@@ -484,6 +483,17 @@ extension LukLyricsActivity.ContentState {
       let index = floor(max(0, date.timeIntervalSince(start)) / (span / segments))
       self.init(strip: strip, target: (index + 1) / segments, at: date)
       guard duration >= 0.8 else { return nil }
+    }
+
+    // 平移从暂停实测位置立即出发。绝对日期的衔接条带仍保留自己的上屏缓冲。
+    init?(frozen: Double, target: Double, at date: Date, until deadline: Date) {
+      let remaining = deadline.timeIntervalSince(date)
+      guard frozen < target, (0.4...2).contains(remaining) else { return nil }
+      from = frozen
+      to = target
+      delay = 0
+      duration = remaining
+      end = deadline
     }
 
     private init?(strip: IslandStrip, target: Double, at date: Date) {
@@ -1031,7 +1041,8 @@ struct LukIslandPage: View {
       "parts=\(parts.count) cells=\(strip?.count ?? 0) from=\(start) to=\(stop) next=\(next) " +
       "slide=\(parts.first?.slide?.duration ?? 0) slideEnd=\(parts.first?.slide?.end.timeIntervalSinceReferenceDate ?? 0) " +
       "scheduledRow=\(parts.first?.scheduledRow ?? -1) direct=\(positions.count) first=\(positions.last?.fraction ?? -1) " +
-      "sliding=\(layers.slide != nil) nextSlide=\(layers.slide != nil && parts.first?.slide == nil) " +
+      "sliding=\(layers.slide != nil) nextSlide=\(layers.slide != nil && parts.first?.scheduledRow != state.islandMotion?.lineIndex) " +
+      "resumeSlide=\(layers.resumeSlide != nil) lateSlide=\(layers.slide != nil && parts.first?.slide == nil) " +
       "catchUp=\(layers.resume?.duration ?? 0) opening=0 clocks=\(layers.clockCount) strips=\(layers.stripCount) " +
       "capturedFirst=\(layers.resume?.capturedFraction ?? -1) bridgeSteps=\(layers.resume?.bridge.count ?? 0) " +
       "bridgeEnd=\(layers.resume?.bridge.end.timeIntervalSinceReferenceDate ?? 0) " +
@@ -1050,7 +1061,7 @@ struct LukIslandPage: View {
     let segments = state.renderSegments(at: date, columns: sizeClass.scheduledColumns, isStale: isStale)
     let layers = PlaybackLayers(state: state, segments: segments, at: date, isStale: isStale,
                                 animated: !reduceMotion && !reducedLuminance)
-    let slide = layers.slide
+    let slide = layers.resumeSlide ?? layers.slide
     let scheduledStart = layers.scheduledStart
 #if LUK_LYRICS_DIAGNOSTICS
     let _ = trace(segments, at: date, layers: layers)
@@ -1136,6 +1147,7 @@ struct LukIslandPage: View {
     let scheduledStart: Int
     let slide: LukLyricsActivity.ContentState.IslandSlide?
     let resume: Resume?
+    let resumeSlide: LukLyricsActivity.ContentState.IslandSlide?
     let handoff: Date?
     let positions: [Segment]
     let projected: ArraySlice<Segment>
@@ -1160,24 +1172,31 @@ struct LukIslandPage: View {
       let clocks = layers.count + layers.compactMap(\.strip).count
       let spare = LukLyricsActivity.ContentState.islandTimerLimit - clocks
       resume = animated && !isStale && onClock && spare >= 1 ? Resume(state: state, layers: layers, at: date) : nil
-      // 迟到的入场动画可能直接呈现旧段终点。超过原段第一步后只读绝对日期，
-      // 不再在整条排程下面留下这个终点。已确认的暂停续播仍优先衔接。
+      if let resume {
+        resumeSlide = .init(frozen: resume.fraction, target: resume.target, at: date, until: resume.bridge.end)
+      } else {
+        resumeSlide = nil
+      }
+      // 迟到但尚未到期的旧段仍不入场，避免直接呈现旧终点。已过期才从新段接续。
       if animated, resume == nil, let candidate = segments.first?.slide, let strip = segments.first?.strip,
          candidate.from - (state.islandMotion?.startFraction ?? 0) < 1 / Double(strip.count) {
         slide = candidate
       } else if animated, onClock, !isStale, resume == nil, state.liveSamples == true,
-                let submitted = state.islandMotion?.lineIndex, let current = segments.first,
-                let row = current.scheduledRow, row > 0, row - 1 == submitted, let strip = current.strip {
-        slide = .init(nextRow: strip, at: date)
+                let motion = state.islandMotion, let submitted = motion.lineIndex, let current = segments.first,
+                let row = current.scheduledRow, let strip = current.strip,
+                row > submitted || (row == submitted && motion.duration > 0 &&
+                  date >= strip.movement.lowerBound.addingTimeInterval(
+                    strip.end.timeIntervalSince(strip.movement.lowerBound) * motion.fraction)) {
+        slide = .init(scheduled: strip, at: date)
       } else {
         slide = nil
       }
       let start = resume?.bridge.end ?? slide?.end ?? (onClock ? nil : scheduled.first?.start)
       handoff = start
       // 只排一次。3128 会把多余的时钟全用来重画已有条带的句首，另加一层交接遮罩。
-      // 跨行取景的平移仅遮住当前行。即使目标是尾字也保留原条带，后续换句独立覆盖。
-      let nextRowSlide = slide != nil && segments.first?.slide == nil
-      let visible = resume?.positions ?? (onClock && !nextRowSlide
+      // 迟到取景的平移仅遮住当前行。即使目标是尾字也保留原条带，后续换句独立覆盖。
+      let lateSlide = slide != nil && segments.first?.slide == nil
+      let visible = resume?.positions ?? (onClock && !lateSlide
         ? LukIslandPage.foregroundPositions(in: layers, at: date, handoff: start) : [])
       // 一个条带原占起点和选格两个时钟。续播多用一个时钟，第三个直绘位置只能用余量。
       let extra = spare + (start == nil ? 1 : 0) - (resume == nil ? 0 : 1)
@@ -1192,17 +1211,24 @@ struct LukIslandPage: View {
 
   func playbackLayers(_ layers: PlaybackLayers, viewport: CGFloat) -> some View {
     ZStack {
-      if let resume = layers.resume, let current = resume.positions.last {
-        // 衔接结束后，原排程按同一绝对日期接管，不为下一句额外铺一次字位。
-        let distance = overflow(current.text, viewport: viewport)
-        let travel = distance * CGFloat(resume.target - resume.fraction)
-        LukIslandProjection(viewport: viewport, rows: resume.bridge.rows) {
-          LukIslandStrip(strip: resume.bridge, viewport: viewport, distance: travel, capturedAt: layers.capturedAt) {
-            lyricText(current.text).offset(x: -distance * CGFloat(resume.fraction))
+      // 系统执行入场动画时让出视口给下层的连续平移。若直接挂载最终布局，
+      // 不透明的日期条带立即盖住平移终点，仍能独立从暂停位置向前走。
+      ZStack {
+        if let resume = layers.resume, let current = resume.positions.last {
+          let distance = overflow(current.text, viewport: viewport)
+          let travel = distance * CGFloat(resume.target - resume.fraction)
+          LukIslandProjection(viewport: viewport, rows: resume.bridge.rows) {
+            LukIslandStrip(strip: resume.bridge, viewport: viewport, distance: travel, capturedAt: layers.capturedAt) {
+              lyricText(current.text).offset(x: -distance * CGFloat(resume.fraction))
+            }
           }
+          .background(Color.black)
+          .id(resume.bridge.end)
+          .transition(.asymmetric(insertion: .offset(x: 2 * viewport, y: 0), removal: .identity))
         }
-        .transition(.identity)
       }
+      .animation(layers.resumeSlide.map { Animation.linear(duration: 0.001).delay($0.duration) },
+                 value: layers.resumeSlide?.end)
       if let current = layers.positions.last {
         let distance = overflow(current.text, viewport: viewport)
         LukIslandPositions(positions: layers.positions, firstStart: layers.handoff, capturedAt: layers.capturedAt) {

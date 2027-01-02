@@ -28,6 +28,25 @@ class IosLocalMusicPicker implements LocalMusicPicker {
     ...LocalMusicRepository.supportedLyricsExtensions,
   };
 
+  // 覆盖安装会更换数据容器。只迁移应用曲库内的相对路径，保留授权目录层级。
+  static final _containerLibrary = RegExp(
+    r'^/(?:private/)?var/mobile/Containers/Data/Application/'
+    r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/Documents/local_music/',
+  );
+
+  static String restorePath(String saved, Directory documents) {
+    final match = _containerLibrary.firstMatch(saved);
+    if (match == null) return saved;
+    final parts = saved.substring(match.end).split('/');
+    if (parts.any((part) => part.isEmpty || part == '.' || part == '..') ||
+        !LocalMusicRepository.supportedAudioExtensions.contains(
+          p.posix.extension(parts.last).toLowerCase(),
+        )) {
+      return saved;
+    }
+    return p.joinAll([documents.path, 'local_music', ...parts]);
+  }
+
   Future<Directory> _library() async {
     final documents = await _documentsDirectory();
     return Directory(p.join(documents.path, 'local_music'));
@@ -218,6 +237,15 @@ class IosFolderLibraryNotifier extends LocalMusicNotifier {
     });
     _tail = next.catchError((Object _) {});
     return next;
+  }
+
+  @override
+  Future<void> initialize() async {
+    await super.initialize();
+    if (!mounted || state.selectedDirectory?.isNotEmpty == true) return;
+    // 通过“文件”放入的本地曲库可能从未用选择器登记过扫描目录。
+    final library = await iosPicker._library();
+    if (await library.exists() && mounted) await rescan();
   }
 
   @override

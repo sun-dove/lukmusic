@@ -74,13 +74,17 @@ class PlayerPlaybackMemory {
     };
   }
 
-  static PlayerPlaybackMemory? fromJson(dynamic value) {
+  static PlayerPlaybackMemory? fromJson(
+    dynamic value, {
+    String Function(String)? restoreLocalPath,
+  }) {
+    Song? decodeSong(dynamic row) => _songFromJson(row, restoreLocalPath);
     if (value is! Map) return null;
-    final song = _songFromJson(value['currentSong']);
+    final song = decodeSong(value['currentSong']);
     if (song == null) return null;
     final rawPlaylist = value['playlist'];
     final playlist = rawPlaylist is List
-        ? rawPlaylist.map(_songFromJson).whereType<Song>().toList()
+        ? rawPlaylist.map(decodeSong).whereType<Song>().toList()
         : <Song>[];
     final name = value['playlistName'];
     final effectivePlaylist = playlist.isEmpty
@@ -151,7 +155,10 @@ class PlayerPlaybackMemory {
     };
   }
 
-  static Song? _songFromJson(dynamic value) {
+  static Song? _songFromJson(
+    dynamic value,
+    String Function(String)? restoreLocalPath,
+  ) {
     if (value is! Map) return null;
     final id = value['id']?.toString() ?? '';
     final name = value['name']?.toString() ?? '';
@@ -166,7 +173,9 @@ class PlayerPlaybackMemory {
         : <Artist>[];
     final album = _albumFromJson(value['album']);
     return Song(
-      id: id,
+      id: platform == PlatformType.local && restoreLocalPath != null
+          ? restoreLocalPath(id)
+          : id,
       platform: platform,
       name: name,
       artists: artists.isEmpty ? const [Artist(id: '', name: '')] : artists,
@@ -280,13 +289,19 @@ class NoopPlayerPlaybackMemoryStore implements PlayerPlaybackMemoryStore {
 }
 
 class HivePlayerPlaybackMemoryStore implements PlayerPlaybackMemoryStore {
+  HivePlayerPlaybackMemoryStore({this.restoreLocalPath});
+
+  final String Function(String)? restoreLocalPath;
   static const _boxName = 'player_memory';
   static const _lastPlaybackKey = 'last_playback';
 
   @override
   Future<PlayerPlaybackMemory?> load() async {
     final box = await Hive.openBox(_boxName);
-    return PlayerPlaybackMemory.fromJson(box.get(_lastPlaybackKey));
+    return PlayerPlaybackMemory.fromJson(
+      box.get(_lastPlaybackKey),
+      restoreLocalPath: restoreLocalPath,
+    );
   }
 
   @override
